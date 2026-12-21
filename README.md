@@ -1,12 +1,14 @@
 # Tact
 
-Phase 1: a Cloudflare Worker API with a Vite + React SPA, backed by D1 and R2.
+A personal Kanban board built with React, Vite, Hono and Cloudflare D1.
+Phase 2 includes boards, lists, cards, Markdown descriptions, archiving,
+and drag and drop. The Worker serves the frontend and the API.
 
 ## Structure
 
 - `apps/web` — Vite + React SPA (built to `apps/web/dist`), dev server on `5173` proxying `/api` to `127.0.0.1:8787`.
-- `apps/api` — Worker entry (`src/index.ts`) serving `GET /api/me`; D1 migrations in `apps/api/migrations`.
-- `packages/shared` — Zod schemas and types (`UserSchema`, `User`, `ApiErrorSchema`, `ApiError`).
+- `apps/api` — Worker entry (`src/index.ts`) serving the authenticated REST API under `/api`. D1 migrations live in `apps/api/migrations`.
+- `packages/shared` — Zod schemas, TypeScript types and fractional ordering helpers.
 - `wrangler.jsonc` — local/dev Worker config (Static Assets SPA, `run_worker_first` for `/api`, `APP_ENV=development`).
 
 ## Prerequisites
@@ -32,7 +34,18 @@ back to `DEV_USER_EMAIL` from `.dev.vars` for the current user. In every other
 environment it requires a valid Cloudflare Access JWT. Never put real credentials in
 tracked files.
 
-Useful commands:
+## Using Tact
+
+Select **Create board**, add a list, then use **+** in its header to add cards.
+Click a card to edit its title and Markdown description. Use the three-dot menu
+to rename or archive a board or list. Archiving hides the item and its children.
+
+Drag list headers or cards to reorder them. On touchscreens, press and hold
+before dragging. With a card or list header focused, use **Alt + arrow keys**.
+The server verifies the destination and stores a decimal position between the
+neighbors. A rejected move rolls back and shows an error.
+
+## Checks
 
 ```bash
 npm run typecheck        # typecheck every workspace

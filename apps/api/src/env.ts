@@ -13,3 +13,5 @@ export interface Env extends AuthEnv {
 export interface Variables {
   email: string;
 }
+
+export type AppEnv = { Bindings: Env; Variables: Variables };

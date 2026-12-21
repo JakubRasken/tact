@@ -1,14 +1,13 @@
 import { Hono } from 'hono';
 import { createMiddleware } from 'hono/factory';
-import { drizzle } from 'drizzle-orm/d1';
-import { eq } from 'drizzle-orm';
-import type { User } from '@tact/shared';
-import { users } from './db/schema';
-import type { Env, Variables } from './env';
+import type { AppEnv } from './env';
 import { authMiddleware } from './auth';
 import { apiError } from './errors';
-
-type AppEnv = { Bindings: Env; Variables: Variables };
+import { getDb } from './db/client';
+import { getOrCreateUser } from './db/users';
+import { boardRoutes } from './routes/boards';
+import { listRoutes } from './routes/lists';
+import { cardRoutes } from './routes/cards';
 
 const cacheControl = createMiddleware<AppEnv>(async (c, next) => {
   c.header('Cache-Control', 'private, no-store');
@@ -17,52 +16,22 @@ const cacheControl = createMiddleware<AppEnv>(async (c, next) => {
 
 const app = new Hono<AppEnv>();
 
-app.use('/api', cacheControl);
 app.use('/api/*', cacheControl);
-app.use('/api', authMiddleware);
 app.use('/api/*', authMiddleware);
 
 app.get('/api/me', async (c) => {
-  const email = c.get('email');
-
   try {
-    const db = drizzle(c.env.DB);
-    const existing = await db
-      .select()
-      .from(users)
-      .where(eq(users.email, email))
-      .limit(1);
-    let row = existing[0];
-
-    if (!row) {
-      const inserted = await db
-        .insert(users)
-        .values({
-          id: crypto.randomUUID(),
-          email,
-          createdAt: new Date().toISOString(),
-        })
-        .onConflictDoNothing()
-        .returning();
-      row =
-        inserted[0] ??
-        (await db.select().from(users).where(eq(users.email, email)).limit(1))[0];
-    }
-
-    if (!row) {
-      return c.json(apiError('INTERNAL_ERROR', 'Unable to load account.'), 500);
-    }
-
-    const user: User = {
-      id: row.id,
-      email: row.email,
-      createdAt: row.createdAt,
-    };
+    const db = getDb(c.env);
+    const user = await getOrCreateUser(db, c.get('email'));
     return c.json(user, 200);
   } catch {
     return c.json(apiError('INTERNAL_ERROR', 'Unable to load account.'), 500);
   }
 });
+
+app.route('/api', boardRoutes);
+app.route('/api', listRoutes);
+app.route('/api', cardRoutes);
 
 app.notFound((c) => {
   const { pathname } = new URL(c.req.url);
