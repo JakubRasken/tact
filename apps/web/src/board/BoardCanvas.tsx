@@ -18,8 +18,8 @@ import { Actions } from '../components/Controls';
 import type { Edit } from '../components/Editor';
 import { stripMarkdown } from './description';
 import { boardQueryKey } from './keys';
+import { useEdgeScroll } from './useEdgeScroll';
 import {
-  detectColumn,
   projectMove,
   targetFor,
   type Column,
@@ -42,6 +42,9 @@ export default function BoardCanvas({
   onEdit,
 }: Props) {
   const [active, setActive] = useState<DragItem>();
+  const { canvas, canScroll, revealDrop, collisionDetection } = useEdgeScroll(
+    active?.kind === 'card',
+  );
   const [target, setTarget] = useState<Target>();
   const [adding, setAdding] = useState<string>();
   const cache = useQueryClient();
@@ -95,9 +98,9 @@ export default function BoardCanvas({
   const destColumn = board.lists.findIndex((l) => l.id === target?.listId);
   return (
     <DndContext
-      autoScroll={{ threshold: { x: 0.065, y: 0.12 } }}
+      autoScroll={{ threshold: { x: 0.065, y: 0.12 }, canScroll }}
       sensors={sensors}
-      collisionDetection={detectColumn}
+      collisionDetection={collisionDetection}
       onDragStart={(e) => {
         setActive(e.active.data.current as DragItem);
         setTarget(undefined);
@@ -107,7 +110,10 @@ export default function BoardCanvas({
       onDragCancel={reset}
       onDragEnd={(e) => {
         const dest = targetFor(e);
-        if (active && dest) commit(active, dest);
+        if (active && dest) {
+          if (active.kind === 'card') revealDrop(dest.listId);
+          commit(active, dest);
+        }
         reset();
       }}
       accessibility={{
@@ -116,7 +122,7 @@ export default function BoardCanvas({
         },
       }}
     >
-      <div className={s.canvas}>
+      <div ref={canvas} className={s.canvas}>
         {board.lists.map((list, i) => (
           <Lane
             key={list.id}
@@ -224,6 +230,7 @@ function Lane({
   return (
     <section
       className={s.lane}
+      data-lane={list.id}
       ref={setNodeRef}
       aria-label={list.title}
       data-marker={marker}

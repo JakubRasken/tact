@@ -12,19 +12,22 @@ export interface Target {
 
 // Measure the gap against the original layout. Inserting a placeholder into
 // the DOM here would move the next target under a stationary pointer.
-export const detectColumn: CollisionDetection = ({
-  pointerCoordinates: point,
-  droppableContainers,
-  active,
-}) => {
+export function detectColumn(
+  {
+    pointerCoordinates: point,
+    droppableContainers,
+    active,
+  }: Parameters<CollisionDetection>[0],
+  edgeLane?: string,
+) {
   if (!point) return [];
   for (const container of droppableContainers) {
+    if (edgeLane && container.id !== edgeLane) continue;
     const node = container.node.current;
     if (!node) continue;
     const r = node.getBoundingClientRect();
     if (
-      point.x < r.left - 7 ||
-      point.x > r.right + 7 ||
+      (!edgeLane && (point.x < r.left - 7 || point.x > r.right + 7)) ||
       point.y < r.top ||
       point.y > r.bottom
     )
@@ -41,7 +44,7 @@ export const detectColumn: CollisionDetection = ({
     return [{ id: container.id, data: { index } }];
   }
   return [];
-};
+}
 export function targetFor({ collisions }: DragMoveEvent): Target | undefined {
   const hit = collisions?.[0];
   if (hit && typeof hit.data?.index === 'number')

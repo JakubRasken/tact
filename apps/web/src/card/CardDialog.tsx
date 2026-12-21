@@ -188,6 +188,7 @@ export default function CardDialog({
   const [error, setError] = useState('');
   const [confirming, setConfirming] = useState<Confirmation>();
   const [showComments, setShowComments] = useState(true);
+  const discussion = useRef<HTMLDivElement>(null);
   const [adding, setAdding] = useState(false);
   const cache = useQueryClient();
   const path = '/cards/' + summary.id;
@@ -342,12 +343,14 @@ export default function CardDialog({
           aria-label="Comments"
           aria-pressed={showComments}
           onClick={() => {
-            setShowComments(!showComments);
-            if (!showComments)
+            const stacked = window.matchMedia('(max-width: 850px)').matches;
+            setShowComments(stacked || !showComments);
+            // On phones, leave the keyboard closed until the user taps the input.
+            if (stacked || !showComments)
               requestAnimationFrame(() =>
-                ref.current
-                  ?.querySelector('aside')
-                  ?.scrollIntoView({ block: 'nearest' }),
+                discussion.current?.scrollIntoView({
+                  block: stacked ? 'start' : 'nearest',
+                }),
               );
           }}
         >
@@ -390,7 +393,11 @@ export default function CardDialog({
               <Files />
               <Checklist adding={adding} stop={() => setAdding(false)} />
             </div>
-            <div hidden={!showComments} className={s.commentsPane}>
+            <div
+              ref={discussion}
+              hidden={!showComments}
+              className={s.commentsPane}
+            >
               <Comments hide={() => setShowComments(false)} />
             </div>
           </div>
