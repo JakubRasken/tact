@@ -1,0 +1,4 @@
+# Local Worker variables for `npm run dev`. Copy to .dev.vars (gitignored).
+# APP_ENV=development is provided by wrangler.jsonc vars locally; do not set it here.
+# Set DEV_USER_EMAIL to the local fallback user (any valid email address).
+DEV_USER_EMAIL=

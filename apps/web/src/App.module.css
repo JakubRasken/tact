@@ -1,0 +1,236 @@
+.app {
+  min-height: 100%;
+  display: flex;
+  flex-direction: column;
+}
+
+/* ---------- Header ---------- */
+
+.header {
+  padding: clamp(18px, 3vw, 30px) clamp(20px, 5vw, 48px) 0;
+}
+
+.topbar {
+  max-width: var(--maxw);
+  margin: 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-4);
+}
+
+.controls {
+  display: flex;
+  align-items: center;
+  gap: clamp(8px, 1.4vw, 14px);
+  min-width: 0;
+}
+
+/* ---------- Main column ---------- */
+
+.main {
+  flex: 1 1 auto;
+  width: 100%;
+  max-width: var(--maxw);
+  margin: 0 auto;
+  padding: clamp(34px, 6vw, 78px) clamp(20px, 5vw, 48px)
+    clamp(56px, 9vw, 108px);
+}
+
+/* ---------- Hero ---------- */
+
+.hero {
+  display: grid;
+  grid-template-columns: minmax(0, 1.04fr) minmax(0, 0.96fr);
+  gap: clamp(32px, 6vw, 84px);
+  align-items: center;
+}
+
+.copy {
+  min-width: 0;
+  animation: rise 560ms cubic-bezier(0.2, 0.6, 0.2, 1) both;
+}
+
+.kicker {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  font-family: var(--font-mono);
+  font-size: 0.75rem;
+  font-weight: 500;
+  letter-spacing: 0.2em;
+  text-transform: uppercase;
+  color: var(--accent);
+}
+
+.kicker::before {
+  content: "";
+  width: 26px;
+  height: 1px;
+  background: currentColor;
+  opacity: 0.65;
+}
+
+.title {
+  margin-top: clamp(14px, 2vw, 20px);
+  font-family: var(--font-display);
+  font-weight: 500;
+  font-size: var(--step-3);
+  line-height: 0.99;
+  letter-spacing: -0.02em;
+  text-wrap: balance;
+  color: var(--text);
+}
+
+.title em {
+  font-style: italic;
+  font-weight: 500;
+  color: var(--accent);
+}
+
+.lede {
+  margin-top: clamp(16px, 2.4vw, 24px);
+  max-width: 35ch;
+  font-size: var(--step-1);
+  line-height: 1.55;
+  color: var(--muted);
+  text-wrap: pretty;
+}
+
+/* ---------- Graphic ---------- */
+
+.graphic {
+  min-width: 0;
+  display: flex;
+  justify-content: center;
+  animation: rise 560ms cubic-bezier(0.2, 0.6, 0.2, 1) 90ms both;
+}
+
+.graphicCard {
+  position: relative;
+  width: 100%;
+  max-width: 560px;
+  padding: clamp(12px, 2.4vw, 22px);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-xl);
+  background: linear-gradient(158deg, var(--surface-2), var(--surface));
+  box-shadow: var(--shadow-md);
+}
+
+.graphicCard svg {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+
+.statTag {
+  position: absolute;
+  top: -14px;
+  right: clamp(14px, 4%, 32px);
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 13px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+  box-shadow: var(--shadow-sm);
+  font-family: var(--font-mono);
+  font-size: 0.7rem;
+  font-weight: 500;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--text-soft);
+}
+
+.statDot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--accent);
+  box-shadow: 0 0 0 4px var(--accent-soft);
+}
+
+/* ---------- Footer ---------- */
+
+.footer {
+  width: 100%;
+  max-width: var(--maxw);
+  margin: 0 auto;
+  padding: var(--space-5) clamp(20px, 5vw, 48px) var(--space-7);
+  border-top: 1px solid var(--border);
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  font-size: var(--step--1);
+  color: var(--muted);
+  letter-spacing: 0.01em;
+}
+
+.footerBrand {
+  font-family: var(--font-display);
+  font-weight: 600;
+  color: var(--text-soft);
+}
+
+.footerDot {
+  color: var(--accent);
+}
+
+/* ---------- Motion ---------- */
+
+@keyframes rise {
+  from {
+    opacity: 0;
+    transform: translateY(14px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+/* ---------- Responsive ---------- */
+
+@media (max-width: 900px) {
+  .hero {
+    grid-template-columns: 1fr;
+    gap: clamp(36px, 8vw, 56px);
+  }
+
+  .copy {
+    order: 1;
+  }
+
+  .graphic {
+    order: 2;
+  }
+
+  .lede {
+    max-width: 46ch;
+  }
+
+  .graphicCard {
+    max-width: 520px;
+    margin: 0 auto;
+  }
+}
+
+@media (max-width: 560px) {
+  .topbar {
+    gap: var(--space-3);
+  }
+
+  .title {
+    line-height: 1.02;
+  }
+
+  .graphicCard {
+    border-radius: var(--radius-lg);
+  }
+
+  .footer {
+    padding-bottom: var(--space-6);
+  }
+}

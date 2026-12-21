@@ -1,0 +1,41 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "tact",
+  "main": "apps/api/src/index.ts",
+  "compatibility_date": "2025-09-01",
+  "workers_dev": false,
+  "preview_urls": false,
+  "assets": {
+    "directory": "apps/web/dist",
+    "not_found_handling": "single-page-application",
+    "run_worker_first": ["/api", "/api/*"]
+  },
+  "routes": [
+    {
+      "pattern": "CHANGE_ME.example.com",
+      "custom_domain": true
+    }
+  ],
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "CHANGE_ME_D1_DATABASE_NAME",
+      "database_id": "CHANGE_ME_D1_DATABASE_ID",
+      "migrations_dir": "apps/api/migrations"
+    }
+  ],
+  "r2_buckets": [
+    {
+      "binding": "ATTACHMENTS",
+      "bucket_name": "CHANGE_ME_R2_BUCKET_NAME"
+    }
+  ],
+  "vars": {
+    "APP_ENV": "production",
+    "ACCESS_TEAM_DOMAIN": "CHANGE_ME_TEAM.cloudflareaccess.com",
+    "ACCESS_AUD": "CHANGE_ME_ACCESS_AUD"
+  },
+  "dev": {
+    "port": 8787
+  }
+}

@@ -1,0 +1,15 @@
+export interface AuthEnv {
+  APP_ENV?: string;
+  DEV_USER_EMAIL?: string;
+  ACCESS_TEAM_DOMAIN?: string;
+  ACCESS_AUD?: string;
+}
+
+export interface Env extends AuthEnv {
+  DB: D1Database;
+  ATTACHMENTS: R2Bucket;
+}
+
+export interface Variables {
+  email: string;
+}
