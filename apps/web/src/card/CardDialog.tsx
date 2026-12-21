@@ -193,7 +193,11 @@ export default function CardDialog({
   const cache = useQueryClient();
   const path = '/cards/' + summary.id;
   const queryKey = ['card', summary.id];
-  const detail = useQuery({ queryKey, queryFn: () => api<CardDetail>(path) });
+  const detail = useQuery({
+    queryKey,
+    queryFn: () => api<CardDetail>(path),
+    gcTime: 0,
+  });
   const card = detail.data;
   const change = useMutation({
     scope: { id: summary.id },

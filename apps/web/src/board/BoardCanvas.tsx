@@ -1,5 +1,5 @@
 import { CardBadges, Chip } from '../card/Badges';
-import { useState, type KeyboardEvent } from 'react';
+import { useEffect, useState, type KeyboardEvent } from 'react';
 import { useQueryClient, useMutation } from '@tanstack/react-query';
 import {
   DndContext,
@@ -30,6 +30,7 @@ import s from './BoardCanvas.module.css';
 
 interface Props {
   board: BoardDetail;
+  openCardId?: string;
   onOpenCard: (id: string) => void;
   onError: (message: string) => void;
   onEdit: (edit: Edit) => void;
@@ -37,6 +38,7 @@ interface Props {
 
 export default function BoardCanvas({
   board,
+  openCardId,
   onOpenCard,
   onError,
   onEdit,
@@ -45,6 +47,13 @@ export default function BoardCanvas({
   const { canvas, canScroll, revealDrop, collisionDetection } = useEdgeScroll(
     active?.kind === 'card',
   );
+  // A search result or direct link can open a card outside the current view.
+  useEffect(() => {
+    if (!openCardId) return;
+    canvas.current
+      ?.querySelector(`[data-card="${CSS.escape(openCardId)}"]`)
+      ?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  }, [canvas, openCardId]);
   const [target, setTarget] = useState<Target>();
   const [adding, setAdding] = useState<string>();
   const cache = useQueryClient();

@@ -18,7 +18,7 @@ boardRoutes.get('/boards', async (c) => {
   const user = await getOrCreateUser(db, c.get('email'));
 
   const rows = await db
-    .select({ id: boards.id, title: boards.title })
+    .select({ id: boards.id, title: boards.title, role: boardMembers.role })
     .from(boards)
     .innerJoin(boardMembers, eq(boardMembers.boardId, boards.id))
     .where(and(eq(boardMembers.userId, user.id), isNull(boards.archivedAt)))
@@ -59,7 +59,7 @@ boardRoutes.post('/boards', async (c) => {
     }),
   ]);
 
-  const board: Board = { id, title: parsed.data.title };
+  const board: Board = { id, title: parsed.data.title, role: 'owner' };
   return c.json(board, 201);
 });
 
@@ -90,6 +90,7 @@ boardRoutes.get('/boards/:id', async (c) => {
   const detail: BoardDetail = {
     id: board.id,
     title: board.title,
+    role: board.role,
     lists: listRows.map((list) => ({
       id: list.id,
       boardId: list.boardId,
@@ -143,6 +144,6 @@ boardRoutes.patch('/boards/:id', async (c) => {
     .set({ title, updatedAt: now })
     .where(eq(boards.id, boardId));
 
-  const updated: Board = { id: board.id, title };
+  const updated: Board = { id: board.id, title, role: board.role };
   return c.json(updated, 200);
 });

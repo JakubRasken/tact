@@ -19,10 +19,14 @@ import {
   Sun,
   X,
   LoaderCircle,
+  Search as SearchIcon,
+  Users,
 } from 'lucide-react';
 import { api, client } from './lib/api';
 import { Actions, Toast } from './components/Controls';
 import { Editor, type Edit } from './components/Editor';
+import { Share } from './components/Share';
+import { Search } from './components/Search';
 import { boardQueryKey } from './board/keys';
 const CardDialog = lazy(() => import('./card/CardDialog'));
 const BoardCanvas = lazy(() => import('./board/BoardCanvas'));
@@ -80,6 +84,7 @@ function Workspace() {
   const { boardId, cardId } = useParams();
   const navigate = useNavigate();
   const [drawer, setDrawer] = useState(false);
+  const [dialog, setDialog] = useState<'share' | 'search'>();
   const [edit, setEdit] = useState<Edit>();
   const [error, setError] = useState('');
   const me = useQuery({
@@ -90,22 +95,24 @@ function Workspace() {
   const boards = useQuery({
     queryKey: ['boards'],
     queryFn: () => api<Board[]>('/boards'),
+    refetchOnWindowFocus: true,
   });
   const current = useQuery({
     queryKey: boardQueryKey(boardId ?? ''),
     queryFn: () => api<BoardDetail>('/boards/' + boardId),
     enabled: !!boardId,
+    refetchOnWindowFocus: true,
+    gcTime: 0,
   });
-  const board = current.data;
+  const board = current.error ? undefined : current.data;
   const card = cardId
     ? board?.lists.flatMap((l) => l.cards).find((c) => c.id === cardId)
     : undefined;
   const modal = edit;
-  const failure =
-    me.error ?? boards.error ?? (current.isLoadingError ? current.error : null);
+  const failure = me.error ?? boards.error ?? current.error;
   useEffect(() => {
-    if (current.isRefetchError) setError(current.error.message);
-  }, [current.isRefetchError, current.error]);
+    setDialog(undefined);
+  }, [boardId, cardId]);
   useEffect(() => {
     setDrawer(false);
     setEdit(undefined);
@@ -133,6 +140,7 @@ function Workspace() {
   }, [error]);
   const email = me.data?.email;
   function actions(item: Board) {
+    if (item.role !== 'owner') return null;
     return (
       <Actions
         name={item.title}
@@ -198,6 +206,28 @@ function Workspace() {
             {boardId ? board?.title : 'Boards'}
           </h1>
           {board && actions(board)}
+          <div className={styles.tools}>
+            <button
+              title="Search cards"
+              aria-label="Search cards"
+              onClick={() => setDialog('search')}
+            >
+              <SearchIcon />
+              <span>Search</span>
+            </button>
+            {board && (
+              <button
+                title={board.role === 'owner' ? 'Share board' : 'Board members'}
+                aria-label={
+                  board.role === 'owner' ? 'Share board' : 'Board members'
+                }
+                onClick={() => setDialog('share')}
+              >
+                <Users />
+                <span>{board.role === 'owner' ? 'Share' : 'Members'}</span>
+              </button>
+            )}
+          </div>
           <Theme />
         </header>
         {failure ? (
@@ -219,6 +249,7 @@ function Workspace() {
             <BoardCanvas
               key={board.id}
               board={board}
+              openCardId={card?.id}
               onEdit={setEdit}
               onError={setError}
               onOpenCard={(id) =>
@@ -247,6 +278,18 @@ function Workspace() {
           </div>
         )}
       </main>
+      {dialog === 'search' && <Search close={() => setDialog(undefined)} />}
+      {dialog === 'share' && board && me.data && (
+        <Share
+          board={board}
+          userId={me.data.id}
+          close={() => setDialog(undefined)}
+          leave={() => {
+            setDialog(undefined);
+            navigate('/', { replace: true });
+          }}
+        />
+      )}
       {card && board && me.data && (
         <Suspense fallback={null}>
           <CardDialog

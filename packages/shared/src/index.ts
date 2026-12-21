@@ -28,12 +28,35 @@ const DescriptionSchema = z
   .string()
   .max(20000, 'Description must be 20000 characters or fewer.');
 
+export const RoleSchema = z.enum(['owner', 'member']);
+export type Role = z.infer<typeof RoleSchema>;
 export const BoardSchema = z.object({
   id: z.string(),
   title: z.string(),
+  role: RoleSchema,
 });
 
 export type Board = z.infer<typeof BoardSchema>;
+export const ChangeRoleSchema = z.object({ role: RoleSchema }).strict();
+export const AddMemberSchema = z
+  .object({
+    email: z.string().trim().toLowerCase().max(254).email(),
+    role: RoleSchema.default('member'),
+  })
+  .strict();
+export type BoardMember = Member & { role: Role };
+export const SearchQuerySchema = z.object({
+  q: TitleSchema,
+  offset: z.coerce.number().int().nonnegative().default(0),
+});
+export type SearchResult = {
+  id: string;
+  title: string;
+  boardId: string;
+  boardTitle: string;
+  listTitle: string;
+};
+export type SearchPage = { results: SearchResult[]; nextOffset: number | null };
 
 export const ListSchema = z.object({
   id: z.string(),

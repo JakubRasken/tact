@@ -1,0 +1,89 @@
+:global(dialog):has(.results) {
+  margin-top: min(15dvh, 115px);
+}
+.invite,
+.person {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.invite {
+  margin-bottom: 14px;
+}
+.invite input {
+  min-width: 0;
+}
+.invite button {
+  min-height: 40px;
+}
+.people,
+.results {
+  overflow-y: auto;
+  max-height: min(52dvh, 410px);
+  overscroll-behavior: contain;
+}
+.person {
+  min-height: 52px;
+  padding: 7px 0;
+}
+.person + .person {
+  border-top: 1px solid var(--border);
+}
+.person span:nth-child(2) {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  font-size: 13px;
+}
+.person small,
+.person select {
+  font: inherit;
+  font-size: 13px;
+  color: var(--muted);
+  padding: 7px;
+}
+.person select {
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  cursor: pointer;
+  color: var(--text);
+  max-width: 100px;
+}
+.results:not(:empty) {
+  margin: 12px -6px 0;
+  padding: 4px;
+}
+.results a {
+  display: grid;
+  gap: 4px;
+  border-radius: 7px;
+  padding: 10px;
+  overflow-wrap: anywhere;
+}
+.results a:hover,
+.results a:focus-visible {
+  background: var(--hover);
+}
+.results strong {
+  font-weight: 550;
+}
+.results small,
+.results p {
+  color: var(--muted);
+  font-size: 13px;
+}
+.results p {
+  padding: 8px;
+}
+@media (max-width: 400px) {
+  .person {
+    gap: 7px;
+  }
+  .person span:nth-child(2) {
+    font-size: 12px;
+  }
+  .person select {
+    padding: 7px 3px;
+  }
+}

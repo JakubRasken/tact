@@ -51,6 +51,30 @@ before dragging. With a card or list header focused, use **Alt + arrow keys**.
 The server verifies the destination and stores a decimal position between the
 neighbors. A rejected move rolls back and shows an error.
 
+On phones, drag toward either edge to reveal the next list. Move back toward
+the center before dragging to another edge. Tap the comments icon to jump
+to the discussion.
+
+### Sharing and search
+
+Open **Share** on a board you own and add a person's sign-in email. They
+also need permission to sign in through Cloudflare Access. Tact sends no email.
+Members can work on lists and cards, view board members and leave. Owners can
+also rename or archive the board and manage membership. Use the role menu to
+promote another owner before leaving. Removing someone clears their assignments
+on that board and preserves their comments.
+
+**Search** finds card titles across your active boards. Select a result to
+open the card. Search treats `%` and `_` literally and skips archived items.
+
+To try a second identity locally, run `npm run build` and start this command
+in a second terminal alongside `npm run dev`. Add the same test email in
+**Share** and open http://localhost:8794 to test member access.
+
+```bash
+npx wrangler dev --local --port 8794 --inspector-port 9294 --var DEV_USER_EMAIL:member@example.invalid
+```
+
 ## Checks
 
 ```bash

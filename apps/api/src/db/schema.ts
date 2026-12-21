@@ -1,4 +1,3 @@
-import { sql } from 'drizzle-orm';
 import {
   index,
   integer,
@@ -6,7 +5,6 @@ import {
   real,
   sqliteTable,
   text,
-  uniqueIndex,
 } from 'drizzle-orm/sqlite-core';
 
 export const users = sqliteTable('users', {
@@ -42,10 +40,7 @@ export const boardMembers = sqliteTable(
   (table) => [
     primaryKey({ columns: [table.boardId, table.userId] }),
     index('board_members_user_id_idx').on(table.userId),
-    // A board has at most one owner.
-    uniqueIndex('board_members_single_owner_idx')
-      .on(table.boardId)
-      .where(sql`role = 'owner'`),
+    index('board_members_role_idx').on(table.boardId, table.role),
   ],
 );
 

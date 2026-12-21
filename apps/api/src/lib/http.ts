@@ -19,6 +19,19 @@ export const missing = (c: Ctx) =>
 export async function readJson(
   ctx: Ctx,
 ): Promise<{ ok: true; value: unknown } | { ok: false; response: Response }> {
+  // Keep cross-origin simple form submissions out of JSON write endpoints.
+  if (
+    ctx.req.header('content-type')?.split(';')[0].trim().toLowerCase() !==
+    'application/json'
+  ) {
+    return {
+      ok: false,
+      response: ctx.json(
+        apiError('VALIDATION_ERROR', 'Expected application/json.'),
+        415,
+      ),
+    };
+  }
   try {
     return { ok: true, value: await ctx.req.json() };
   } catch {

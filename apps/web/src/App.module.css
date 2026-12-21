@@ -107,8 +107,27 @@
   letter-spacing: -0.45px;
   font-weight: 610;
 }
-.theme {
+.tools {
   margin-left: auto;
+  display: flex;
+  gap: 4px;
+}
+.tools button {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 0 10px;
+  height: 34px;
+  border-radius: 7px;
+  color: var(--muted);
+  font-size: 13px;
+  font-weight: 520;
+}
+.tools button:hover {
+  color: var(--text);
+  background: var(--hover);
+}
+.theme {
   background: var(--surface-2);
   padding: 3px;
   border-radius: 9px;
@@ -227,6 +246,12 @@
     padding: 16px;
     gap: 12px;
   }
+  .tools button {
+    width: 34px;
+    padding: 0;
+    justify-content: center;
+  }
+  .tools span,
   .theme span {
     display: none;
   }
@@ -237,5 +262,14 @@
   }
   .theme svg {
     width: 16px;
+  }
+}
+@media (max-width: 400px) {
+  .header {
+    padding: 0 8px;
+    gap: 1px;
+  }
+  .tools {
+    gap: 0;
   }
 }

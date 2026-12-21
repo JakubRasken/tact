@@ -10,6 +10,8 @@ import { getOrCreateUser } from './db/users';
 import { boardRoutes } from './routes/boards';
 import { listRoutes } from './routes/lists';
 import { cardRoutes } from './routes/cards';
+import { memberRoutes } from './routes/members';
+import { searchRoutes } from './routes/search';
 
 const cacheControl = createMiddleware<AppEnv>(async (c, next) => {
   c.header('Cache-Control', 'private, no-store');
@@ -36,6 +38,8 @@ app.route('/api', listRoutes);
 app.route('/api', cardRoutes);
 app.route('/api', detailRoutes);
 app.route('/api', attachmentRoutes);
+app.route('/api', memberRoutes);
+app.route('/api', searchRoutes);
 
 app.notFound((c) => {
   const { pathname } = new URL(c.req.url);
