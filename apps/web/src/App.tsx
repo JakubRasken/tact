@@ -24,6 +24,7 @@ import { api, client } from './lib/api';
 import { Actions, Toast } from './components/Controls';
 import { Editor, type Edit } from './components/Editor';
 import { boardQueryKey } from './board/keys';
+const CardDialog = lazy(() => import('./card/CardDialog'));
 const BoardCanvas = lazy(() => import('./board/BoardCanvas'));
 import styles from './App.module.css';
 
@@ -99,7 +100,7 @@ function Workspace() {
   const card = cardId
     ? board?.lists.flatMap((l) => l.cards).find((c) => c.id === cardId)
     : undefined;
-  const modal: Edit | undefined = card ? { kind: 'card', item: card } : edit;
+  const modal = edit;
   const failure =
     me.error ?? boards.error ?? (current.isLoadingError ? current.error : null);
   useEffect(() => {
@@ -246,6 +247,17 @@ function Workspace() {
           </div>
         )}
       </main>
+      {card && board && me.data && (
+        <Suspense fallback={null}>
+          <CardDialog
+            key={card.id}
+            board={board}
+            card={card}
+            user={me.data}
+            close={() => navigate('/boards/' + board.id, { replace: true })}
+          />
+        </Suspense>
+      )}
       {modal && (
         <Editor
           key={modal.item?.id}
@@ -253,7 +265,6 @@ function Workspace() {
           boardId={boardId}
           close={() => {
             setEdit(undefined);
-            if (cardId) navigate('/boards/' + boardId, { replace: true });
           }}
           go={navigate}
         />

@@ -1,0 +1,65 @@
+.avatar {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  background: #c3d6fd;
+  color: #284273;
+  font-size: 12px;
+  line-height: 1;
+  font-weight: 650;
+}
+.chip {
+  display: inline-block;
+  font-size: 13px;
+  font-weight: 580;
+  line-height: 28px;
+  max-width: 100%;
+  padding: 0 10px;
+  border-radius: 4px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  vertical-align: middle;
+}
+.badges {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  margin-top: 12px;
+  gap: 6px 12px;
+  color: var(--muted);
+  font-size: 12px;
+}
+.badges > span:not(.avatar) {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-weight: 500;
+  line-height: 21px;
+  border-radius: 4px;
+}
+.badges .avatar {
+  width: 24px;
+  height: 24px;
+  margin-left: auto;
+  font-size: 11px;
+}
+.badges svg {
+  width: 14px;
+  height: 14px;
+}
+.late,
+.done {
+  padding: 0 6px;
+}
+.late {
+  background: var(--danger-soft);
+  color: var(--danger);
+}
+.done {
+  background: #baf3db;
+  color: #164b35;
+}

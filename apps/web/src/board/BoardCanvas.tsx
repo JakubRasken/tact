@@ -1,3 +1,4 @@
+import { CardBadges, Chip } from '../card/Badges';
 import { useState, type KeyboardEvent } from 'react';
 import { useQueryClient, useMutation } from '@tanstack/react-query';
 import {
@@ -312,11 +313,19 @@ function CardFace({ card }: { card: Card }) {
   const description = stripMarkdown(card.description.slice(0, 500));
   return (
     <span className={s.face}>
-      <span className={s.title}>
+      {!!card.badges?.labels.length && (
+        <span className={s.labelSet}>
+          {card.badges.labels.map((label) => (
+            <Chip key={label.id} label={label} />
+          ))}
+        </span>
+      )}
+      <span className={s.title} data-completed={card.completed}>
         {card.title}
         <Pencil />
       </span>
       {description && <span className={s.preview}>{description}</span>}
+      <CardBadges card={card} />
     </span>
   );
 }

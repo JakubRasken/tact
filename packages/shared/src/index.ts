@@ -44,15 +44,83 @@ export const ListSchema = z.object({
 
 export type List = z.infer<typeof ListSchema>;
 
+export const MAX_ATTACHMENT_BYTES = 10 * 1024 * 1024;
+export const LabelInputSchema = z
+  .object({
+    name: z.string().trim().min(1).max(64),
+    color: z.string().regex(/^#[0-9a-f]{6}$/i),
+  })
+  .strict();
+export const LabelSchema = LabelInputSchema.extend({
+  id: z.string(),
+  boardId: z.string(),
+});
+export type Label = z.infer<typeof LabelSchema>;
+export const MemberSchema = UserSchema.pick({ id: true, email: true });
+export type Member = z.infer<typeof MemberSchema>;
+export const ChecklistInputSchema = z.object({ title: TitleSchema }).strict();
+export const ChecklistUpdateSchema = ChecklistInputSchema.partial()
+  .extend({ completed: z.boolean().optional() })
+  .refine((value) => Object.keys(value).length > 0);
+export const CommentInputSchema = z
+  .object({ body: z.string().trim().min(1).max(5000) })
+  .strict();
+export type ChecklistItem = {
+  id: string;
+  cardId: string;
+  title: string;
+  completed: boolean;
+  position: number;
+};
+export type Comment = {
+  id: string;
+  cardId: string;
+  userId: string;
+  email: string;
+  body: string;
+  createdAt: string;
+};
+export type Attachment = {
+  id: string;
+  cardId: string;
+  userId: string;
+  filename: string;
+  size: number;
+  createdAt: string;
+  contentType: string;
+};
+
 export const CardSchema = z.object({
   id: z.string(),
   listId: z.string(),
   title: z.string(),
   description: z.string(),
+  completed: z.boolean(),
+  dueDate: z.iso.date().nullable(),
+  assigneeId: z.uuid().nullable(),
+  badges: z
+    .object({
+      labels: z.array(LabelSchema),
+      assigneeEmail: z.string().nullable(),
+      total: z.number(),
+      done: z.number(),
+      comments: z.number(),
+      attachments: z.number(),
+    })
+    .optional(),
   position: z.number(),
 });
 
 export type Card = z.infer<typeof CardSchema>;
+
+export type CardDetail = Card & {
+  labels: Label[];
+  availableLabels: Label[];
+  members: Member[];
+  checklist: ChecklistItem[];
+  comments: Comment[];
+  attachments: Attachment[];
+};
 
 export const BoardDetailSchema = BoardSchema.extend({
   lists: z.array(ListSchema.extend({ cards: z.array(CardSchema) })),
@@ -107,10 +175,12 @@ export const MoveListInputSchema = z.object({
 
 export type MoveListInput = z.infer<typeof MoveListInputSchema>;
 
-export const CreateCardInputSchema = z.object({
-  title: TitleSchema,
-  description: DescriptionSchema.optional(),
-});
+export const CreateCardInputSchema = z
+  .object({
+    title: TitleSchema,
+    description: DescriptionSchema.optional(),
+  })
+  .strict();
 
 export type CreateCardInput = z.infer<typeof CreateCardInputSchema>;
 
@@ -118,15 +188,15 @@ export const UpdateCardInputSchema = z
   .object({
     title: TitleSchema.optional(),
     description: DescriptionSchema.optional(),
+    completed: z.boolean().optional(),
+    assigneeId: z.uuid().nullable().optional(),
+    dueDate: z.iso.date().nullable().optional(),
     archived: z.literal(true).optional(),
   })
-  .refine(
-    (value) =>
-      value.title !== undefined ||
-      value.description !== undefined ||
-      value.archived !== undefined,
-    { message: 'Provide a title, description, or set archived to true.' },
-  );
+  .strict()
+  .refine((value) => Object.keys(value).length > 0, {
+    message: 'No changes supplied.',
+  });
 
 export type UpdateCardInput = z.infer<typeof UpdateCardInputSchema>;
 

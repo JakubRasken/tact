@@ -1,0 +1,67 @@
+import { createContext, useContext } from 'react';
+import type { CardDetail, User } from '@tact/shared';
+
+export type Panel =
+  'Add' | 'Labels' | 'Dates' | 'Members' | 'Attachment' | 'Actions';
+export type Write = {
+  path: string;
+  method?: 'PATCH' | 'DELETE' | 'POST' | 'PUT';
+  body?: unknown;
+};
+export type Store = {
+  card: CardDetail;
+  boardId: string;
+  user: User;
+  pending: boolean;
+  write: (request: Write) => Promise<boolean>;
+  patch: (
+    body: Partial<
+      Pick<
+        CardDetail,
+        'title' | 'description' | 'completed' | 'dueDate' | 'assigneeId'
+      >
+    >,
+  ) => Promise<boolean>;
+  open: (panel: Panel, anchor: HTMLElement) => void;
+  dismiss: () => void;
+  addItem: () => void;
+  attach: (file: File) => void;
+  confirm: (question: string, action: () => void) => void;
+};
+export const CardContext = createContext<Store | null>(null);
+export function useCard() {
+  const value = useContext(CardContext);
+  if (!value) throw new Error('Missing card context');
+  return value;
+}
+export function localDay(date = new Date()) {
+  return [
+    String(date.getFullYear()).padStart(4, '0'),
+    String(date.getMonth() + 1).padStart(2, '0'),
+    String(date.getDate()).padStart(2, '0'),
+  ].join('-');
+}
+export function displayDate(value: string) {
+  const date = new Date(value + 'T12:00:00');
+  return date.toLocaleDateString('en-US', {
+    month: 'short',
+    day: 'numeric',
+    year:
+      date.getFullYear() === new Date().getFullYear() ? undefined : 'numeric',
+  });
+}
+export function initials(email: string) {
+  const parts = email.split('@')[0].split(/[._-]/).filter(Boolean);
+  return (
+    parts
+      .map((s) => s[0])
+      .slice(0, 2)
+      .join('') || email[0]
+  ).toUpperCase();
+}
+export function ink(hex: string) {
+  const [r, g, b] = [1, 3, 5]
+    .map((i) => parseInt(hex.slice(i, i + 2), 16) / 255)
+    .map((n) => (n < 0.04045 ? n / 12.92 : ((n + 0.055) / 1.055) ** 2.4));
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b > 0.2 ? '#101820' : '#fff';
+}

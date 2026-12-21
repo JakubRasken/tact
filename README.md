@@ -1,8 +1,7 @@
 # Tact
 
-A personal Kanban board built with React, Vite, Hono and Cloudflare D1.
-Phase 2 includes boards, lists, cards, Markdown descriptions, archiving,
-and drag and drop. The Worker serves the frontend and the API.
+A personal Kanban board built with React, Vite, Hono, Cloudflare D1 and R2.
+One Worker serves the frontend and the API.
 
 ## Structure
 
@@ -27,7 +26,8 @@ npm run dev                      # api on :8787, web on :5173
 
 Open http://localhost:5173. `npm run dev` builds the SPA first (`predev`) so the
 Worker's static assets exist, then runs `wrangler dev` (port `8787`) and Vite (port
-`5173`) together.
+`5173`) together. Wrangler emulates D1 and R2 locally under `.wrangler/state`.
+You can test uploads without creating a Cloudflare bucket or signing in.
 
 Locally `APP_ENV=development` comes from `wrangler.jsonc` vars, and the Worker falls
 back to `DEV_USER_EMAIL` from `.dev.vars` for the current user. In every other
@@ -37,8 +37,14 @@ tracked files.
 ## Using Tact
 
 Select **Create board**, add a list, then use **+** in its header to add cards.
-Click a card to edit its title and Markdown description. Use the three-dot menu
-to rename or archive a board or list. Archiving hides the item and its children.
+Click a card to edit its title and Markdown description, apply board labels,
+choose a due date, assign a board member, add checklist items or leave comments.
+Mark a card complete to clear its overdue warning.
+
+Use the paperclip or drop a file on the card details to attach up to 10 MiB
+per file. Select the filename to download it. Archiving a card hides it and
+preserves its files. Permanently deleting the card also deletes its files
+from R2. If R2 is unavailable, the next upload or deletion retries cleanup.
 
 Drag list headers or cards to reorder them. On touchscreens, press and hold
 before dragging. With a card or list header focused, use **Alt + arrow keys**.
@@ -63,8 +69,8 @@ npm audit --omit=dev     # audit production dependencies
    npx wrangler r2 bucket create tact-attachments
    ```
 
-   R2 is not required for production yet. You can skip the R2 bucket and remove the
-   `r2_buckets` block from `wrangler.local.jsonc` until attachments are enabled.
+   Keep the R2 bucket private and bind it as `ATTACHMENTS` in the production
+   config. Downloads go through the Worker so it can check board membership.
 
 2. In Cloudflare Access, create an application for the Worker's custom domain and add
    an **allowlist policy for the people who may sign in**. Do this before deploying so

@@ -6,6 +6,8 @@ export type ApiErrorCode =
   | 'NOT_FOUND'
   | 'VALIDATION_ERROR'
   | 'CONFLICT'
+  | 'FILE_TOO_LARGE'
+  | 'STORAGE_ERROR'
   | 'INTERNAL_ERROR';
 
 export function apiError(

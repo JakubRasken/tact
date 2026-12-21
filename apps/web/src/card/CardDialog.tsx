@@ -1,0 +1,456 @@
+import { useEffect, useRef, useState } from 'react';
+import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
+import type { Card, BoardDetail, User, CardDetail } from '@tact/shared';
+import { MAX_ATTACHMENT_BYTES } from '@tact/shared';
+import {
+  ChevronDown,
+  Circle,
+  CheckCircle2,
+  Ellipsis,
+  LoaderCircle,
+  MessageSquare,
+  Plus,
+  X,
+} from 'lucide-react';
+import { api } from '../lib/api';
+import { boardQueryKey } from '../board/keys';
+import { Modal, Toast } from '../components/Controls';
+import { Comments, Description, Files, Checklist } from './Sections';
+import { Picker, tools, type PickerProps } from './Picker';
+import { Avatar, Chip } from './Badges';
+import {
+  CardContext,
+  displayDate,
+  localDay,
+  useCard,
+  type Store,
+  type Write,
+} from './model';
+import s from './Card.module.css';
+
+interface Props {
+  board: BoardDetail;
+  card: Card;
+  user: User;
+  close: () => void;
+}
+type Confirmation = { question: string; action: () => void };
+type Popup = Omit<PickerProps, 'remove'>;
+
+function Title() {
+  const { card, patch, pending } = useCard();
+  const [draft, setDraft] = useState<string>();
+  async function save() {
+    if (!draft?.trim() || draft.trim() === card.title) {
+      setDraft(undefined);
+      return;
+    }
+    if (await patch({ title: draft })) setDraft(undefined);
+  }
+  return (
+    <div className={s.title}>
+      <button
+        className="icon"
+        aria-label="Mark complete"
+        aria-pressed={card.completed}
+        disabled={pending}
+        onClick={() => void patch({ completed: !card.completed })}
+      >
+        {card.completed ? <CheckCircle2 /> : <Circle />}
+      </button>
+      {draft !== undefined ? (
+        <textarea
+          autoFocus
+          aria-label="Title"
+          rows={2}
+          maxLength={200}
+          value={draft}
+          onChange={(e) => setDraft(e.target.value)}
+          onBlur={() => void save()}
+          onKeyDown={(e) => {
+            if (e.key === 'Escape') {
+              e.preventDefault();
+              setDraft(undefined);
+            }
+            if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
+              e.preventDefault();
+              e.currentTarget.blur();
+            }
+          }}
+        />
+      ) : (
+        <h2>
+          <button onClick={() => setDraft(card.title)}>{card.title}</button>
+        </h2>
+      )}
+    </div>
+  );
+}
+
+function Properties() {
+  const { card, open, addItem } = useCard();
+  const member = card.members.find((m) => m.id === card.assigneeId);
+  const overdue = card.dueDate && card.dueDate < localDay() && !card.completed;
+  return (
+    <>
+      <div className={s.quick}>
+        <button onClick={(e) => open('Add', e.currentTarget)}>
+          <Plus />
+          Add
+        </button>
+        <button onClick={(e) => open('Labels', e.currentTarget)}>
+          <tools.Labels />
+          Labels
+        </button>
+        <button onClick={(e) => open('Dates', e.currentTarget)}>
+          <tools.Dates />
+          Dates
+        </button>
+        <button onClick={addItem}>
+          <tools.Checklist />
+          Checklist
+        </button>
+        <button onClick={(e) => open('Members', e.currentTarget)}>
+          <tools.Members />
+          Members
+        </button>
+        <button
+          aria-label="Attach file"
+          title="Attach file"
+          onClick={(e) => open('Attachment', e.currentTarget)}
+        >
+          <tools.Attachment />
+        </button>
+      </div>
+      {(member || card.labels.length > 0 || card.dueDate) && (
+        <div className={s.properties}>
+          {member && (
+            <div>
+              <small>Member</small>
+              <button
+                aria-label={'Assigned to ' + member.email}
+                onClick={(e) => open('Members', e.currentTarget)}
+              >
+                <Avatar email={member.email} />
+              </button>
+            </div>
+          )}
+          {card.labels.length > 0 && (
+            <div>
+              <small>Labels</small>
+              <div className={s.labels}>
+                {card.labels.map((label) => (
+                  <button
+                    key={label.id}
+                    onClick={(e) => open('Labels', e.currentTarget)}
+                  >
+                    <Chip label={label} />
+                  </button>
+                ))}
+                <button
+                  className={s.mini}
+                  aria-label="Add label"
+                  onClick={(e) => open('Labels', e.currentTarget)}
+                >
+                  <Plus />
+                </button>
+              </div>
+            </div>
+          )}
+          {card.dueDate && (
+            <div>
+              <small>Due date</small>
+              <button
+                className={s.mini}
+                onClick={(e) => open('Dates', e.currentTarget)}
+              >
+                {displayDate(card.dueDate)}
+                {overdue && <span className={s.overdue}>Overdue</span>}
+                {card.completed && <span className={s.complete}>Complete</span>}
+                <ChevronDown />
+              </button>
+            </div>
+          )}
+        </div>
+      )}
+    </>
+  );
+}
+
+export default function CardDialog({
+  board,
+  card: summary,
+  user,
+  close,
+}: Props) {
+  const ref = useRef<HTMLDialogElement>(null);
+  const [popup, setPopup] = useState<Popup>();
+  const [error, setError] = useState('');
+  const [confirming, setConfirming] = useState<Confirmation>();
+  const [showComments, setShowComments] = useState(true);
+  const [adding, setAdding] = useState(false);
+  const cache = useQueryClient();
+  const path = '/cards/' + summary.id;
+  const queryKey = ['card', summary.id];
+  const detail = useQuery({ queryKey, queryFn: () => api<CardDetail>(path) });
+  const card = detail.data;
+  const change = useMutation({
+    scope: { id: summary.id },
+    mutationFn: async ({ path: target, method = 'PATCH', body }: Write) => {
+      const created = await api<{ id: string } | undefined>(
+        target,
+        method,
+        body,
+      );
+      if (
+        method === 'POST' &&
+        target === '/boards/' + board.id + '/labels' &&
+        created
+      ) {
+        await api(path + '/labels/' + created.id, 'PUT');
+      }
+    },
+    onSuccess: async (_, request) => {
+      const removing =
+        request.path === path &&
+        (request.method === 'DELETE' ||
+          (request.body as { archived?: boolean } | undefined)?.archived);
+      if (removing) close();
+      await Promise.all([
+        cache.invalidateQueries({ queryKey: boardQueryKey(board.id) }),
+        !removing && cache.invalidateQueries({ queryKey }),
+      ]);
+    },
+    onError: (err) => setError(err.message),
+  });
+  const pending = change.isPending;
+  async function write(request: Write) {
+    setError('');
+    try {
+      await change.mutateAsync(request);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+  const dismiss = () => setPopup(undefined);
+  function open(panel: Popup['panel'], anchor: HTMLElement) {
+    setPopup((prev) =>
+      prev?.panel === panel && prev.anchor === anchor
+        ? undefined
+        : { panel, anchor },
+    );
+  }
+  function addItem() {
+    dismiss();
+    setAdding(true);
+    requestAnimationFrame(() =>
+      ref.current
+        ?.querySelector<HTMLInputElement>('[aria-label="New checklist item"]')
+        ?.focus(),
+    );
+  }
+  async function attach(file: File) {
+    dismiss();
+    if (file.size > MAX_ATTACHMENT_BYTES) {
+      setError('Files must be 10 MB or smaller.');
+      return;
+    }
+    const body = new FormData();
+    body.set('file', file);
+    await write({ path: path + '/attachments', method: 'POST', body });
+  }
+  function exit() {
+    if (popup) {
+      dismiss();
+      return;
+    }
+    if (!pending) close();
+  }
+  useEffect(() => {
+    const el = ref.current!;
+    el.showModal();
+    return () => el.close();
+  }, []);
+  const currentList = board.lists.find((l) => l.id === summary.listId);
+  const store: Store | undefined = card
+    ? {
+        card,
+        boardId: board.id,
+        user,
+        pending,
+        write,
+        patch: (body) => write({ path, body }),
+        open,
+        dismiss,
+        addItem,
+        attach,
+        confirm: (question, action) => {
+          dismiss();
+          setConfirming({ question, action });
+        },
+      }
+    : undefined;
+  return (
+    <dialog
+      ref={ref}
+      className={s.dialog}
+      data-comments={showComments}
+      aria-label="Card details"
+      onCancel={(e) => {
+        if (e.target === e.currentTarget) {
+          e.preventDefault();
+          exit();
+        }
+      }}
+      onClick={(e) => {
+        if (e.target === e.currentTarget) exit();
+      }}
+    >
+      <header className={s.top}>
+        <label title="Move to list" className={s.list}>
+          <span className="truncate">{currentList?.title}</span>
+          <ChevronDown />
+          <select
+            aria-label="Move to list"
+            value={summary.listId}
+            disabled={pending}
+            onChange={(e) => {
+              const list = board.lists.find((l) => l.id === e.target.value);
+              if (list && list.id !== summary.listId)
+                void write({
+                  path: path + '/move',
+                  body: {
+                    listId: list.id,
+                    previousCardId: list.cards.at(-1)?.id ?? null,
+                    nextCardId: null,
+                  },
+                });
+            }}
+          >
+            {board.lists.map((l) => (
+              <option key={l.id} value={l.id}>
+                {l.title}
+              </option>
+            ))}
+          </select>
+        </label>
+        {pending && <LoaderCircle className="spinner" aria-label="Saving" />}
+        <button
+          className="icon"
+          title="Comments"
+          aria-label="Comments"
+          aria-pressed={showComments}
+          onClick={() => {
+            setShowComments(!showComments);
+            if (!showComments)
+              requestAnimationFrame(() =>
+                ref.current
+                  ?.querySelector('aside')
+                  ?.scrollIntoView({ block: 'nearest' }),
+              );
+          }}
+        >
+          <MessageSquare />
+        </button>
+        <button
+          className="icon"
+          aria-label="Card actions"
+          disabled={!card}
+          onClick={(e) => open('Actions', e.currentTarget)}
+        >
+          <Ellipsis />
+        </button>
+        <button
+          className="icon"
+          aria-label="Close card"
+          disabled={pending}
+          onClick={close}
+        >
+          <X />
+        </button>
+      </header>
+      {store ? (
+        <CardContext.Provider value={store}>
+          <div className={s.layout}>
+            <div
+              className={s.details}
+              onDragOver={(e) => {
+                if (e.dataTransfer.types.includes('Files')) e.preventDefault();
+              }}
+              onDrop={(e) => {
+                e.preventDefault();
+                if (e.dataTransfer.files[0] && !pending)
+                  void attach(e.dataTransfer.files[0]);
+              }}
+            >
+              <Title />
+              <Properties />
+              <Description />
+              <Files />
+              <Checklist adding={adding} stop={() => setAdding(false)} />
+            </div>
+            <div hidden={!showComments} className={s.commentsPane}>
+              <Comments hide={() => setShowComments(false)} />
+            </div>
+          </div>
+          {popup && (
+            <Picker
+              {...popup}
+              remove={(permanent) =>
+                void write(
+                  permanent
+                    ? { path, method: 'DELETE' }
+                    : { path, body: { archived: true } },
+                )
+              }
+            />
+          )}
+          {confirming && (
+            <Modal
+              close={() => setConfirming(undefined)}
+              name={confirming.question}
+            >
+              <h2>{confirming.question}</h2>
+              <div className="actions">
+                <button
+                  className="subtle"
+                  onClick={() => setConfirming(undefined)}
+                >
+                  Cancel
+                </button>
+                <button
+                  className="danger"
+                  disabled={pending}
+                  onClick={() => {
+                    setConfirming(undefined);
+                    confirming.action();
+                  }}
+                >
+                  {confirming.question.startsWith('Archive')
+                    ? 'Archive'
+                    : 'Delete'}
+                </button>
+              </div>
+            </Modal>
+          )}
+        </CardContext.Provider>
+      ) : detail.error ? (
+        <button className="subtle" onClick={() => void detail.refetch()}>
+          Retry
+        </button>
+      ) : (
+        <LoaderCircle className="spinner" />
+      )}
+      {(error || detail.error) && (
+        <Toast
+          message={error || detail.error?.message || ''}
+          close={() => {
+            if (error) setError('');
+            else close();
+          }}
+        />
+      )}
+    </dialog>
+  );
+}

@@ -1,3 +1,5 @@
+import { detailRoutes } from './routes/details';
+import { attachmentRoutes } from './routes/attachments';
 import { Hono } from 'hono';
 import { createMiddleware } from 'hono/factory';
 import type { AppEnv } from './env';
@@ -32,6 +34,8 @@ app.get('/api/me', async (c) => {
 app.route('/api', boardRoutes);
 app.route('/api', listRoutes);
 app.route('/api', cardRoutes);
+app.route('/api', detailRoutes);
+app.route('/api', attachmentRoutes);
 
 app.notFound((c) => {
   const { pathname } = new URL(c.req.url);

@@ -1,38 +1,22 @@
 import { Hono } from 'hono';
-import { and, asc, sql, notExists, eq, isNull, ne } from 'drizzle-orm';
+import { and, asc, sql, exists, notExists, eq, isNull, ne } from 'drizzle-orm';
 import {
   CreateCardInputSchema,
   MoveCardInputSchema,
   POSITION_STEP,
   UpdateCardInputSchema,
 } from '@tact/shared';
-import type { Card } from '@tact/shared';
+import { cardDetail, toCard } from '../db/details';
 import { getDb } from '../db/client';
 import { getOrCreateUser } from '../db/users';
 import { visibleCard, visibleList } from '../db/access';
-import { cards } from '../db/schema';
+import { boardMembers, cards } from '../db/schema';
 import type { AppEnv } from '../env';
 import { apiError } from '../errors';
 import { readJson, validationError } from '../lib/http';
 import { computePlacement, planInsertion } from '../lib/order';
 
 export const cardRoutes = new Hono<AppEnv>();
-
-function toCard(row: {
-  id: string;
-  listId: string;
-  title: string;
-  description: string;
-  position: number;
-}): Card {
-  return {
-    id: row.id,
-    listId: row.listId,
-    title: row.title,
-    description: row.description,
-    position: row.position,
-  };
-}
 
 cardRoutes.post('/lists/:listId/cards', async (c) => {
   const listId = c.req.param('listId');
@@ -73,17 +57,8 @@ cardRoutes.post('/lists/:listId/cards', async (c) => {
       createdAt: now,
       updatedAt: now,
     })
-    .returning({ position: cards.position });
-  const { position } = inserted;
-
-  const card: Card = {
-    id,
-    listId,
-    title: parsed.data.title,
-    description,
-    position,
-  };
-  return c.json(card, 201);
+    .returning();
+  return c.json(toCard(inserted), 201);
 });
 
 cardRoutes.get('/cards/:id', async (c) => {
@@ -95,7 +70,7 @@ cardRoutes.get('/cards/:id', async (c) => {
   if (!result) return c.json(apiError('NOT_FOUND', 'Card not found.'), 404);
   const { card } = result;
 
-  return c.json(toCard(card), 200);
+  return c.json(await cardDetail(db, card, result.boardId), 200);
 });
 
 cardRoutes.patch('/cards/:id', async (c) => {
@@ -115,8 +90,6 @@ cardRoutes.patch('/cards/:id', async (c) => {
 
   const result = await visibleCard(db, cardId, user.id);
   if (!result) return c.json(apiError('NOT_FOUND', 'Card not found.'), 404);
-  const { card } = result;
-
   const now = new Date().toISOString();
 
   if (parsed.data.archived) {
@@ -127,25 +100,32 @@ cardRoutes.patch('/cards/:id', async (c) => {
     return c.body(null, 204);
   }
 
-  const title = parsed.data.title ?? card.title;
-  const description = parsed.data.description ?? card.description;
-  await db
+  const { title, description, dueDate, assigneeId, completed } = parsed.data;
+  // Check membership in the write so a concurrent removal can't leave a stale assignee.
+  const member = assigneeId
+    ? exists(
+        db
+          .select({ id: boardMembers.userId })
+          .from(boardMembers)
+          .where(
+            and(
+              eq(boardMembers.boardId, result.boardId),
+              eq(boardMembers.userId, assigneeId),
+            ),
+          ),
+      )
+    : undefined;
+  const [updated] = await db
     .update(cards)
-    .set({
-      title: parsed.data.title,
-      description: parsed.data.description,
-      updatedAt: now,
-    })
-    .where(eq(cards.id, cardId));
-
-  const updated = toCard({
-    id: card.id,
-    listId: card.listId,
-    title,
-    description,
-    position: card.position,
-  });
-  return c.json(updated, 200);
+    .set({ title, description, dueDate, assigneeId, completed, updatedAt: now })
+    .where(and(eq(cards.id, cardId), member))
+    .returning();
+  if (!updated)
+    return c.json(
+      apiError('VALIDATION_ERROR', 'Choose a member of this board.'),
+      400,
+    );
+  return c.json(toCard(updated), 200);
 });
 
 cardRoutes.patch('/cards/:id/move', async (c) => {
@@ -258,12 +238,5 @@ cardRoutes.patch('/cards/:id/move', async (c) => {
     ]);
   }
 
-  const updated = toCard({
-    id: card.id,
-    listId: targetList.id,
-    title: card.title,
-    description: card.description,
-    position: placement.position,
-  });
-  return c.json(updated, 200);
+  return c.json(toCard({ ...card, ...changes }), 200);
 });

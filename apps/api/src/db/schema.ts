@@ -1,6 +1,7 @@
 import { sql } from 'drizzle-orm';
 import {
   index,
+  integer,
   primaryKey,
   real,
   sqliteTable,
@@ -79,6 +80,13 @@ export const cards = sqliteTable(
       .references(() => lists.id, { onDelete: 'cascade' }),
     title: text('title').notNull(),
     description: text('description').notNull(),
+    dueDate: text('due_date'),
+    completed: integer('completed', { mode: 'boolean' })
+      .notNull()
+      .default(false),
+    assigneeId: text('assignee_id').references(() => users.id, {
+      onDelete: 'set null',
+    }),
     position: real('position').notNull(),
     createdAt: text('created_at').notNull(),
     updatedAt: text('updated_at').notNull(),
@@ -92,3 +100,83 @@ export const cards = sqliteTable(
     ),
   ],
 );
+
+export const labels = sqliteTable(
+  'labels',
+  {
+    id: text('id').primaryKey(),
+    boardId: text('board_id')
+      .notNull()
+      .references(() => boards.id, { onDelete: 'cascade' }),
+    name: text('name').notNull(),
+    color: text('color').notNull(),
+  },
+  (t) => [index('labels_board_idx').on(t.boardId)],
+);
+
+const cardRef = () =>
+  text('card_id')
+    .notNull()
+    .references(() => cards.id, { onDelete: 'cascade' });
+export const cardLabels = sqliteTable(
+  'card_labels',
+  {
+    cardId: cardRef(),
+    labelId: text('label_id')
+      .notNull()
+      .references(() => labels.id, { onDelete: 'cascade' }),
+  },
+  (t) => [
+    primaryKey({ columns: [t.cardId, t.labelId] }),
+    index('card_labels_label_idx').on(t.labelId),
+  ],
+);
+
+export const checklistItems = sqliteTable(
+  'checklist_items',
+  {
+    id: text('id').primaryKey(),
+    cardId: cardRef(),
+    title: text('title').notNull(),
+    completed: integer('completed', { mode: 'boolean' })
+      .notNull()
+      .default(false),
+    position: integer('position').notNull(),
+  },
+  (t) => [index('checklist_order_idx').on(t.cardId, t.position)],
+);
+
+export const comments = sqliteTable(
+  'comments',
+  {
+    id: text('id').primaryKey(),
+    cardId: cardRef(),
+    userId: text('user_id')
+      .notNull()
+      .references(() => users.id),
+    body: text('body').notNull(),
+    createdAt: text('created_at').notNull(),
+  },
+  (t) => [index('comments_card_idx').on(t.cardId, t.createdAt)],
+);
+
+export const attachments = sqliteTable(
+  'attachments',
+  {
+    id: text('id').primaryKey(),
+    cardId: cardRef(),
+    userId: text('user_id')
+      .notNull()
+      .references(() => users.id),
+    objectKey: text('object_key').notNull().unique(),
+    filename: text('filename').notNull(),
+    contentType: text('content_type').notNull(),
+    size: integer('size').notNull(),
+    createdAt: text('created_at').notNull(),
+  },
+  (t) => [index('attachments_card_idx').on(t.cardId, t.createdAt)],
+);
+
+export const pendingFileDeletes = sqliteTable('pending_file_deletes', {
+  objectKey: text('object_key').primaryKey(),
+});

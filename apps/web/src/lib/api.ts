@@ -21,10 +21,14 @@ export async function api<T>(
   method = 'GET',
   body?: unknown,
 ): Promise<T> {
+  const multipart = body instanceof FormData;
   const res = await fetch('/api' + path, {
     method,
-    headers: body === undefined ? {} : { 'Content-Type': 'application/json' },
-    body: JSON.stringify(body),
+    headers:
+      multipart || body === undefined
+        ? {}
+        : { 'Content-Type': 'application/json' },
+    body: multipart ? body : JSON.stringify(body),
   });
   if (res.status === 204) return undefined as T;
   const data: unknown = await res.json().catch(() => null);

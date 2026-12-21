@@ -1,9 +1,19 @@
 import type { Context } from 'hono';
-import type { ZodError } from 'zod';
+import type { ZodError, ZodType } from 'zod';
 import type { AppEnv } from '../env';
 import { apiError } from '../errors';
+import { getDb } from '../db/client';
+import { getOrCreateUser } from '../db/users';
 
 export type Ctx = Context<AppEnv>;
+
+export async function account(c: Ctx) {
+  const db = getDb(c.env);
+  const user = await getOrCreateUser(db, c.get('email'));
+  return { db, user };
+}
+export const missing = (c: Ctx) =>
+  c.json(apiError('NOT_FOUND', 'Not found.'), 404);
 
 /** Parse a JSON request body, returning a 400 response on malformed input. */
 export async function readJson(
@@ -30,4 +40,13 @@ export function validationError(ctx: Ctx, error: ZodError): Response {
     (fields[key] ??= []).push(issue.message);
   }
   return ctx.json(apiError('VALIDATION_ERROR', 'Invalid input.', fields), 400);
+}
+
+export async function input<T>(c: Ctx, schema: ZodType<T>) {
+  const body = await readJson(c);
+  if (!body.ok) return body;
+  const parsed = schema.safeParse(body.value);
+  if (!parsed.success)
+    return { ok: false, response: validationError(c, parsed.error) } as const;
+  return { ok: true, value: parsed.data } as const;
 }

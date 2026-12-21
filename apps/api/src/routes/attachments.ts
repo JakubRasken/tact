@@ -1,0 +1,150 @@
+import { Hono } from 'hono';
+import { bodyLimit } from 'hono/body-limit';
+import { eq, inArray } from 'drizzle-orm';
+import { MAX_ATTACHMENT_BYTES } from '@tact/shared';
+import { attachments, cards, pendingFileDeletes } from '../db/schema';
+import { visibleCard } from '../db/access';
+import { publicAttachment } from '../db/details';
+import type { Db } from '../db/client';
+import type { AppEnv } from '../env';
+import { account, missing, type Ctx } from '../lib/http';
+import { apiError } from '../errors';
+
+export const attachmentRoutes = new Hono<AppEnv>();
+const tooLarge = (c: Ctx) =>
+  c.json(apiError('FILE_TOO_LARGE', 'Files must be 10 MB or smaller.'), 413);
+const unavailable = (c: Ctx) =>
+  c.json(apiError('STORAGE_ERROR', 'File storage is unavailable.'), 503);
+
+export function safeName(name: string) {
+  const leaf = name.normalize('NFKC').split(/[\\/]/).pop() ?? '';
+  const clean = leaf
+    .replace(/[\p{Cc}\p{Cf}<>:"|?*]/gu, '_')
+    .replace(/^[.\s]+|[.\s]+$/g, '');
+  return Array.from(clean).slice(0, 160).join('') || 'attachment';
+}
+
+function disposition(name: string) {
+  const filename = safeName(name);
+  const fallback = filename.replace(/[^A-Za-z0-9._ -]/g, '_');
+  const utf8 = encodeURIComponent(filename).replace(
+    /['()*]/g,
+    (char) => '%' + char.charCodeAt(0).toString(16),
+  );
+  return `attachment; filename="${fallback}"; filename*=UTF-8''${utf8}`;
+}
+
+// SQLite records deleted keys in the same transaction as the row removal.
+// R2 deletion is idempotent. Leave failed keys queued for the next file write.
+async function cleanup(db: Db, bucket: R2Bucket) {
+  try {
+    for (;;) {
+      const rows = await db.select().from(pendingFileDeletes).limit(80);
+      if (!rows.length) return;
+      const keys = rows.map((row) => row.objectKey);
+      await bucket.delete(keys);
+      await db
+        .delete(pendingFileDeletes)
+        .where(inArray(pendingFileDeletes.objectKey, keys));
+      if (rows.length < 80) return;
+    }
+  } catch {
+    console.warn('Attachment cleanup pending retry.');
+  }
+}
+
+attachmentRoutes.post(
+  '/cards/:id/attachments',
+  bodyLimit({ maxSize: MAX_ATTACHMENT_BYTES + 32768, onError: tooLarge }),
+  async (c) => {
+    const { db, user } = await account(c);
+    const cardId = c.req.param('id');
+    if (!(await visibleCard(db, cardId, user.id))) return missing(c);
+    if (!c.env.ATTACHMENTS) return unavailable(c);
+    const form = await c.req.formData().catch(() => null);
+    const file: unknown = form?.get('file');
+    if (!(file instanceof File) || form?.getAll('file').length !== 1)
+      return c.json(apiError('VALIDATION_ERROR', 'Choose one file.'), 400);
+    if (file.size > MAX_ATTACHMENT_BYTES) return tooLarge(c);
+    const id = crypto.randomUUID();
+    const objectKey = 'cards/' + cardId + '/' + id;
+    const row = {
+      id,
+      cardId,
+      userId: user.id,
+      objectKey,
+      filename: safeName(file.name),
+      contentType: file.type.slice(0, 128) || 'application/octet-stream',
+      size: file.size,
+      createdAt: new Date().toISOString(),
+    };
+    try {
+      await c.env.ATTACHMENTS.put(objectKey, file.stream(), {
+        httpMetadata: { contentType: 'application/octet-stream' },
+      });
+    } catch {
+      return unavailable(c);
+    }
+    try {
+      await db.insert(attachments).values(row);
+    } catch (error) {
+      // A concurrent card deletion can invalidate the FK during the upload.
+      try {
+        await c.env.ATTACHMENTS.delete(objectKey);
+      } catch {
+        await db
+          .insert(pendingFileDeletes)
+          .values({ objectKey })
+          .onConflictDoNothing();
+      }
+      throw error;
+    }
+    c.executionCtx.waitUntil(cleanup(db, c.env.ATTACHMENTS));
+    return c.json(publicAttachment(row), 201);
+  },
+);
+
+async function authorizedAttachment(c: Ctx, id: string) {
+  const { db, user } = await account(c);
+  const [file] = await db
+    .select()
+    .from(attachments)
+    .where(eq(attachments.id, id));
+  if (!file || !(await visibleCard(db, file.cardId, user.id))) return;
+  return { db, file };
+}
+
+attachmentRoutes.get('/attachments/:id/download', async (c) => {
+  const found = await authorizedAttachment(c, c.req.param('id'));
+  if (!found) return missing(c);
+  if (!c.env.ATTACHMENTS) return unavailable(c);
+  const object = await c.env.ATTACHMENTS.get(found.file.objectKey);
+  if (!object) return missing(c);
+  return new Response(object.body, {
+    headers: {
+      'Content-Type': 'application/octet-stream',
+      'Content-Disposition': disposition(found.file.filename),
+      'Content-Length': String(object.size),
+      'X-Content-Type-Options': 'nosniff',
+      'Content-Security-Policy': "default-src 'none'; sandbox",
+      'Cache-Control': 'private, no-store',
+    },
+  });
+});
+
+attachmentRoutes.delete('/attachments/:id', async (c) => {
+  const found = await authorizedAttachment(c, c.req.param('id'));
+  if (!found) return missing(c);
+  await found.db.delete(attachments).where(eq(attachments.id, found.file.id));
+  await cleanup(found.db, c.env.ATTACHMENTS);
+  return c.body(null, 204);
+});
+
+attachmentRoutes.delete('/cards/:id', async (c) => {
+  const { db, user } = await account(c);
+  const id = c.req.param('id');
+  if (!(await visibleCard(db, id, user.id))) return missing(c);
+  await db.delete(cards).where(eq(cards.id, id));
+  await cleanup(db, c.env.ATTACHMENTS);
+  return c.body(null, 204);
+});

@@ -214,3 +214,18 @@
     min-height: 48px;
   }
 }
+.labelSet {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-bottom: 8px;
+}
+.labelSet > span {
+  font-size: 11px;
+  line-height: 18px;
+  padding: 0 6px;
+}
+.title[data-completed='true'] {
+  color: var(--muted);
+  text-decoration: line-through;
+}

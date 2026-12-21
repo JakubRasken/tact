@@ -1,3 +1,4 @@
+import { boardCards } from '../db/details';
 import { Hono } from 'hono';
 import { and, asc, eq, isNull } from 'drizzle-orm';
 import { CreateBoardInputSchema, UpdateBoardInputSchema } from '@tact/shared';
@@ -5,7 +6,7 @@ import type { Board, BoardDetail, Card } from '@tact/shared';
 import { getDb } from '../db/client';
 import { getOrCreateUser } from '../db/users';
 import { visibleBoard } from '../db/access';
-import { boardMembers, boards, cards, lists } from '../db/schema';
+import { boardMembers, boards, lists } from '../db/schema';
 import type { AppEnv } from '../env';
 import { apiError } from '../errors';
 import { readJson, validationError } from '../lib/http';
@@ -78,25 +79,7 @@ boardRoutes.get('/boards/:id', async (c) => {
     .where(and(eq(lists.boardId, boardId), isNull(lists.archivedAt)))
     .orderBy(asc(lists.position), asc(lists.id));
 
-  const cardRows = await db
-    .select({
-      id: cards.id,
-      listId: cards.listId,
-      title: cards.title,
-      description: cards.description,
-      position: cards.position,
-    })
-    .from(cards)
-    .innerJoin(lists, eq(lists.id, cards.listId))
-    .where(
-      and(
-        eq(lists.boardId, boardId),
-        isNull(lists.archivedAt),
-        isNull(cards.archivedAt),
-      ),
-    )
-    .orderBy(asc(cards.position), asc(cards.id));
-
+  const cardRows = await boardCards(db, boardId);
   const cardsByList = new Map<string, Card[]>();
   for (const card of cardRows) {
     const bucket = cardsByList.get(card.listId) ?? [];
