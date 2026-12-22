@@ -13,15 +13,18 @@
     "dev:api": "wrangler dev",
     "dev:web": "npm run dev --workspace @tact/web",
     "build": "npm run build --workspace @tact/web",
-    "typecheck": "npm run typecheck --workspaces --if-present",
+    "typecheck": "npm run typecheck --workspaces --if-present && tsc -p tests/tsconfig.json",
     "db:migrate:local": "wrangler d1 migrations apply DB --local",
     "db:migrate:remote": "wrangler d1 migrations apply DB --remote --config wrangler.local.jsonc",
     "deploy:dry-run": "npm run build && wrangler deploy --dry-run",
-    "deploy": "npm run build && wrangler deploy --config wrangler.local.jsonc"
+    "deploy": "npm run build && wrangler deploy --config wrangler.local.jsonc",
+    "test": "vitest run"
   },
   "devDependencies": {
+    "@types/node": "^22.20.8",
     "concurrently": "^9.1.0",
     "typescript": "^5.6.0",
+    "vitest": "^5.1.2",
     "wrangler": "^4.0.0"
   }
 }
