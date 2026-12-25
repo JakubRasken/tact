@@ -181,7 +181,7 @@
   border: 1px solid rgba(255, 255, 255, 0.09);
 }
 
-.mobileClose {
+.mobileClose.mobileClose {
   display: none;
 }
 
@@ -552,10 +552,14 @@
     width: min(318px, 90vw);
     z-index: var(--z-nav);
     border-radius: 0 var(--radius-xl) var(--radius-xl) 0;
+    border-right: 1px solid rgba(255, 255, 255, 0.16);
     box-shadow: var(--glass-shadow);
+    background-image: url('/backdrop.jpg');
+    background-size: cover;
+    background-position: 14% 24%;
   }
 
-  .mobileClose {
+  .mobileClose.mobileClose {
     display: grid;
     color: rgba(245, 245, 247, 0.82);
   }

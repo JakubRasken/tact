@@ -3,12 +3,24 @@
   --soft: rgba(255, 255, 255, 0.065);
   --soft-hover: rgba(255, 255, 255, 0.12);
   --line: rgba(255, 255, 255, 0.09);
-  background: var(--glass-sheet-bg);
-  backdrop-filter: blur(var(--glass-sheet-blur)) saturate(180%);
-  -webkit-backdrop-filter: blur(var(--glass-sheet-blur)) saturate(180%);
+  background: transparent;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  border: none;
+  box-shadow: none;
+  animation: none;
   width: min(980px, calc(100vw - 44px));
   max-width: 100%;
   height: max-content;
+  max-height: 90dvh;
+  overflow: visible;
+}
+
+.sheet {
+  background: var(--glass-sheet-bg);
+  backdrop-filter: blur(var(--glass-sheet-blur)) saturate(180%);
+  -webkit-backdrop-filter: blur(var(--glass-sheet-blur)) saturate(180%);
+  width: 100%;
   max-height: 90dvh;
   display: flex;
   flex-direction: column;
@@ -16,6 +28,7 @@
   border: 1px solid var(--glass-border);
   border-radius: var(--radius-xl);
   box-shadow: var(--glass-menu-shadow), var(--glass-menu-edge);
+  animation: panelFadeIn var(--dur-panel) var(--ease-spring);
   transition:
     backdrop-filter var(--dur-glass) var(--ease-spring),
     -webkit-backdrop-filter var(--dur-glass) var(--ease-spring),
@@ -39,7 +52,7 @@
   width: 18px;
 }
 
-.dialog > :global(.spinner) {
+.sheet > :global(.spinner) {
   margin: 64px auto;
 }
 
@@ -714,6 +727,10 @@
     max-height: 94dvh;
   }
 
+  .sheet {
+    max-height: 94dvh;
+  }
+
   .layout,
   .dialog[data-comments='false'] .layout {
     display: block;
@@ -737,6 +754,13 @@
   .dialog,
   .dialog[data-comments='false'] {
     width: 100%;
+    height: 100dvh;
+    max-height: 100dvh;
+    border: none;
+    border-radius: 0;
+  }
+
+  .sheet {
     height: 100dvh;
     max-height: 100dvh;
     border: none;

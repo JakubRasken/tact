@@ -308,7 +308,7 @@
   gap: 16px;
 }
 
-.mobile,
+.mobile.mobile,
 .scrim {
   display: none;
 }
@@ -339,7 +339,7 @@
     z-index: calc(var(--z-nav) - 5);
   }
 
-  .mobile {
+  .mobile.mobile {
     display: grid;
   }
 

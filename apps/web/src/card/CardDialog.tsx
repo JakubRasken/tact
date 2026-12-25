@@ -312,98 +312,114 @@ export default function CardDialog({
         if (e.target === e.currentTarget) exit();
       }}
     >
-      <header className={s.top}>
-        <label title="Move to list" className={s.list}>
-          <span className="truncate">{currentList?.title}</span>
-          <ChevronDown />
-          <select
-            aria-label="Move to list"
-            value={summary.listId}
-            disabled={pending}
-            onChange={(e) => {
-              const list = board.lists.find((l) => l.id === e.target.value);
-              if (list && list.id !== summary.listId)
-                void write({
-                  path: path + '/move',
-                  body: {
-                    listId: list.id,
-                    previousCardId: list.cards.at(-1)?.id ?? null,
-                    nextCardId: null,
-                  },
-                });
-            }}
-          >
-            {board.lists.map((l) => (
-              <option key={l.id} value={l.id}>
-                {l.title}
-              </option>
-            ))}
-          </select>
-        </label>
-        {pending && <LoaderCircle className="spinner" aria-label="Saving" />}
-        <button
-          className="icon"
-          title="Comments"
-          aria-label="Comments"
-          aria-pressed={showComments}
-          onClick={() => {
-            const stacked = window.matchMedia('(max-width: 850px)').matches;
-            setShowComments(stacked || !showComments);
-            // On phones, leave the keyboard closed until the user taps the input.
-            if (stacked || !showComments)
-              requestAnimationFrame(() =>
-                discussion.current?.scrollIntoView({
-                  block: stacked ? 'start' : 'nearest',
-                }),
-              );
-          }}
-        >
-          <MessageSquare />
-        </button>
-        <button
-          className="icon"
-          aria-label="Card actions"
-          disabled={!card}
-          onClick={(e) => open('Actions', e.currentTarget)}
-        >
-          <Ellipsis />
-        </button>
-        <button
-          className="icon"
-          aria-label="Close card"
-          disabled={pending}
-          onClick={close}
-        >
-          <X />
-        </button>
-      </header>
       {store ? (
         <CardContext.Provider value={store}>
-          <div className={s.layout}>
-            <div
-              className={s.details}
-              onDragOver={(e) => {
-                if (e.dataTransfer.types.includes('Files')) e.preventDefault();
-              }}
-              onDrop={(e) => {
-                e.preventDefault();
-                if (e.dataTransfer.files[0] && !pending)
-                  void attach(e.dataTransfer.files[0]);
-              }}
-            >
-              <Title />
-              <Properties />
-              <Description />
-              <Files />
-              <Checklist adding={adding} stop={() => setAdding(false)} />
+          <div className={s.sheet}>
+            <header className={s.top}>
+              <label title="Move to list" className={s.list}>
+                <span className="truncate">{currentList?.title}</span>
+                <ChevronDown />
+                <select
+                  aria-label="Move to list"
+                  value={summary.listId}
+                  disabled={pending}
+                  onChange={(e) => {
+                    const list = board.lists.find(
+                      (l) => l.id === e.target.value,
+                    );
+                    if (list && list.id !== summary.listId)
+                      void write({
+                        path: path + '/move',
+                        body: {
+                          listId: list.id,
+                          previousCardId: list.cards.at(-1)?.id ?? null,
+                          nextCardId: null,
+                        },
+                      });
+                  }}
+                >
+                  {board.lists.map((l) => (
+                    <option key={l.id} value={l.id}>
+                      {l.title}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              {pending && (
+                <LoaderCircle className="spinner" aria-label="Saving" />
+              )}
+              <button
+                className="icon"
+                title="Comments"
+                aria-label="Comments"
+                aria-pressed={showComments}
+                onClick={() => {
+                  const stacked = window.matchMedia('(max-width: 850px)').matches;
+                  setShowComments(stacked || !showComments);
+                  // On phones, leave the keyboard closed until the user taps the input.
+                  if (stacked || !showComments)
+                    requestAnimationFrame(() =>
+                      discussion.current?.scrollIntoView({
+                        block: stacked ? 'start' : 'nearest',
+                      }),
+                    );
+                }}
+              >
+                <MessageSquare />
+              </button>
+              <button
+                className="icon"
+                aria-label="Card actions"
+                disabled={!card}
+                onClick={(e) => open('Actions', e.currentTarget)}
+              >
+                <Ellipsis />
+              </button>
+              <button
+                className="icon"
+                aria-label="Close card"
+                disabled={pending}
+                onClick={close}
+              >
+                <X />
+              </button>
+            </header>
+            <div className={s.layout}>
+              <div
+                className={s.details}
+                onDragOver={(e) => {
+                  if (e.dataTransfer.types.includes('Files'))
+                    e.preventDefault();
+                }}
+                onDrop={(e) => {
+                  e.preventDefault();
+                  if (e.dataTransfer.files[0] && !pending)
+                    void attach(e.dataTransfer.files[0]);
+                }}
+              >
+                <Title />
+                <Properties />
+                <Description />
+                <Files />
+                <Checklist adding={adding} stop={() => setAdding(false)} />
+              </div>
+              <div
+                ref={discussion}
+                hidden={!showComments}
+                className={s.commentsPane}
+              >
+                <Comments hide={() => setShowComments(false)} />
+              </div>
             </div>
-            <div
-              ref={discussion}
-              hidden={!showComments}
-              className={s.commentsPane}
-            >
-              <Comments hide={() => setShowComments(false)} />
-            </div>
+            {(error || detail.error) && (
+              <Toast
+                message={error || detail.error?.message || ''}
+                close={() => {
+                  if (error) setError('');
+                  else close();
+                }}
+              />
+            )}
           </div>
           {popup && (
             <Picker
@@ -446,21 +462,38 @@ export default function CardDialog({
             </Modal>
           )}
         </CardContext.Provider>
-      ) : detail.error ? (
-        <button className="subtle" onClick={() => void detail.refetch()}>
-          Retry
-        </button>
       ) : (
-        <LoaderCircle className="spinner" />
-      )}
-      {(error || detail.error) && (
-        <Toast
-          message={error || detail.error?.message || ''}
-          close={() => {
-            if (error) setError('');
-            else close();
-          }}
-        />
+        <div className={s.sheet}>
+          <header className={s.top}>
+            <span className={s.list}>
+              <span className="truncate">{currentList?.title}</span>
+            </span>
+            <button
+              className="icon"
+              aria-label="Close card"
+              disabled={pending}
+              onClick={close}
+            >
+              <X />
+            </button>
+          </header>
+          {detail.error ? (
+            <button className="subtle" onClick={() => void detail.refetch()}>
+              Retry
+            </button>
+          ) : (
+            <LoaderCircle className="spinner" />
+          )}
+          {(error || detail.error) && (
+            <Toast
+              message={error || detail.error?.message || ''}
+              close={() => {
+                if (error) setError('');
+                else close();
+              }}
+            />
+          )}
+        </div>
       )}
     </dialog>
   );

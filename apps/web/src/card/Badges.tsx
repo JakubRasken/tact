@@ -19,9 +19,10 @@ const avatarPalette = [
 ];
 
 export function avatarColor(email: string) {
-  let hash = 0;
+  let hash = 2166136261;
   for (let i = 0; i < email.length; i++) {
-    hash = (hash * 31 + email.charCodeAt(i)) >>> 0;
+    hash ^= email.charCodeAt(i);
+    hash = Math.imul(hash, 16777619) >>> 0;
   }
   return avatarPalette[hash % avatarPalette.length];
 }
