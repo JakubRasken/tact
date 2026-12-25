@@ -129,133 +129,131 @@ function Workspace() {
   }
 
   return (
-    <div className={styles.stage}>
-      <div className={styles.backdrop} aria-hidden="true" />
-      <div className={styles.workspace}>
-        {drawer && (
-          <button
-            aria-label="Close navigation"
-            className={styles.scrim}
-            onClick={() => setDrawer(false)}
-          />
-        )}
-
-        <Sidebar
-          boards={boardList}
-          currentBoard={board}
-          activeBoardId={boardId}
-          email={email}
-          drawerOpen={drawer}
-          onCloseDrawer={() => setDrawer(false)}
-          onOpenSearch={() => setDialog('search')}
-          onOpenShare={board ? () => setDialog('share') : undefined}
-          onCreateBoard={() => setEdit({ kind: 'board' })}
-          preferencesSlot={<Preferences />}
+    <div className={styles.workspace}>
+      {drawer && (
+        <button
+          aria-label="Close navigation"
+          className={styles.scrim}
+          onClick={() => setDrawer(false)}
         />
+      )}
 
-        <main className={styles.main} inert={drawer}>
-          <div className={styles.refraction} aria-hidden="true" />
-          <header className={styles.header}>
-            <button
-              className={`icon ${styles.mobile}`}
-              aria-label="Open menu"
-              onClick={() => setDrawer(true)}
-            >
-              <Menu />
-            </button>
-            <span className={styles.headerCrumb}>
-              {board ? <Columns3 /> : <LayoutGrid />}
-              <span className="truncate" title={board?.title}>
-                {boardId ? (board?.title ?? '') : 'Overview'}
-              </span>
+      <Sidebar
+        boards={boardList}
+        activeBoardId={boardId}
+        email={email}
+        drawerOpen={drawer}
+        onCloseDrawer={() => setDrawer(false)}
+        onOpenSearch={() => setDialog('search')}
+        onOpenShare={board ? () => setDialog('share') : undefined}
+        onCreateBoard={() => setEdit({ kind: 'board' })}
+        preferencesSlot={<Preferences />}
+      />
+
+      <main className={styles.main} inert={drawer}>
+        <div className={styles.refraction} aria-hidden="true" />
+        <header className={styles.header}>
+          <button
+            className={`icon ${styles.mobile}`}
+            aria-label="Open menu"
+            onClick={() => setDrawer(true)}
+          >
+            <Menu />
+          </button>
+          <span className={styles.headerCrumb}>
+            {board ? <Columns3 /> : <LayoutGrid />}
+            <span className="truncate" title={board?.title}>
+              {boardId ? (board?.title ?? '') : 'Overview'}
             </span>
-            {board && actions(board)}
+          </span>
+          {board && actions(board)}
 
-            <div className={styles.headerRight}>
-              {board && memberList.length > 0 && (
-                <button
-                  type="button"
-                  className={styles.avatarStack}
-                  aria-label="Board members"
-                  onClick={() => setDialog('share')}
-                >
-                  {memberList.slice(0, 4).map((m) => (
-                    <Avatar key={m.id} email={m.email} size="sm" />
-                  ))}
-                  {memberList.length > 4 && (
-                    <span className={`${styles.avatarMore} tabular`}>
-                      +{memberList.length - 4}
-                    </span>
-                  )}
-                </button>
-              )}
-
-              {board ? (
-                <button
-                  type="button"
-                  className={styles.actionPill}
-                  onClick={() => setDialog('share')}
-                >
-                  {board.role === 'owner' ? <Globe /> : <Users />}
-                  <span>
-                    {board.role === 'owner' ? 'Share board' : 'Members'}
-                  </span>
-                </button>
-              ) : (
-                <button
-                  type="button"
-                  className={styles.actionPill}
-                  onClick={() => setEdit({ kind: 'board' })}
-                >
-                  <Plus />
-                  <span>New board</span>
-                </button>
-              )}
-            </div>
-          </header>
-
-          {failure ? (
-            <div className={styles.failure} role="alert">
-              {failure.message}
+          <div className={styles.headerRight}>
+            {board && memberList.length > 0 && (
               <button
-                className="primary"
-                onClick={() => void client.refetchQueries({ type: 'active' })}
+                type="button"
+                className={styles.avatarStack}
+                aria-label="Board members"
+                onClick={() => setDialog('share')}
               >
-                Retry
+                {memberList.slice(0, 4).map((m) => (
+                  <Avatar key={m.id} email={m.email} size="sm" />
+                ))}
+                {memberList.length > 4 && (
+                  <span className={`${styles.avatarMore} tabular`}>
+                    +{memberList.length - 4}
+                  </span>
+                )}
               </button>
-            </div>
-          ) : boards.isPending || (boardId && current.isPending) ? (
-            <LoaderCircle className="spinner" aria-label="Loading" />
-          ) : board ? (
-            <div className={styles.boardView}>
-              <div className={styles.hero}>
-                <h1 className="truncate">{board.title}</h1>
-                <p className="tabular">
-                  {board.lists.length}{' '}
-                  {board.lists.length === 1 ? 'list' : 'lists'} · {totalCards}{' '}
-                  {totalCards === 1 ? 'card' : 'cards'}
-                </p>
-              </div>
-              <Suspense
-                fallback={
-                  <LoaderCircle className="spinner" aria-label="Loading" />
-                }
+            )}
+
+            {board ? (
+              <button
+                type="button"
+                className={styles.actionPill}
+                onClick={() => setDialog('share')}
               >
-                <BoardCanvas
-                  key={board.id}
-                  board={board}
-                  openCardId={card?.id}
-                  onEdit={setEdit}
-                  onError={setError}
-                  onOpenCard={(id) =>
-                    navigate('/boards/' + board.id + '/cards/' + id)
-                  }
-                />
-              </Suspense>
+                {board.role === 'owner' ? <Globe /> : <Users />}
+                <span>
+                  {board.role === 'owner' ? 'Share board' : 'Members'}
+                </span>
+              </button>
+            ) : (
+              <button
+                type="button"
+                className={styles.actionPill}
+                onClick={() => setEdit({ kind: 'board' })}
+              >
+                <Plus />
+                <span>New board</span>
+              </button>
+            )}
+          </div>
+        </header>
+
+        {failure ? (
+          <div className={styles.failure} role="alert">
+            {failure.message}
+            <button
+              className="primary"
+              onClick={() => void client.refetchQueries({ type: 'active' })}
+            >
+              Retry
+            </button>
+          </div>
+        ) : boards.isPending || (boardId && current.isPending) ? (
+          <LoaderCircle className="spinner" aria-label="Loading" />
+        ) : board ? (
+          <div className={styles.boardView}>
+            <div className={styles.hero}>
+              <h1 className="truncate">{board.title}</h1>
+              <p className="tabular">
+                {board.lists.length}{' '}
+                {board.lists.length === 1 ? 'list' : 'lists'} · {totalCards}{' '}
+                {totalCards === 1 ? 'card' : 'cards'}
+              </p>
             </div>
-          ) : (
-            <div className={styles.overview}>
-              <div className={styles.hero}>
+            <Suspense
+              fallback={
+                <LoaderCircle className="spinner" aria-label="Loading" />
+              }
+            >
+              <BoardCanvas
+                key={board.id}
+                board={board}
+                openCardId={card?.id}
+                onEdit={setEdit}
+                onError={setError}
+                onOpenCard={(id) =>
+                  navigate('/boards/' + board.id + '/cards/' + id)
+                }
+              />
+            </Suspense>
+          </div>
+        ) : (
+          <div className={styles.overview}>
+            <div className={styles.overviewInner}>
+              <div className={styles.overviewHero}>
                 <h1>{greetingFor(email)}</h1>
                 <p className="tabular">
                   {boardList.length}{' '}
@@ -275,7 +273,7 @@ function Workspace() {
                       </span>
                       <span className={styles.tileText}>
                         <strong className="truncate">{item.title}</strong>
-                        <small>{item.role === 'owner' ? 'Owner' : 'Shared'}</small>
+                        {item.role !== 'owner' && <small>Member</small>}
                       </span>
                     </Link>
                     {actions(item)}
@@ -290,51 +288,51 @@ function Workspace() {
                 </button>
               </div>
             </div>
-          )}
-        </main>
+          </div>
+        )}
+      </main>
 
-        {dialog === 'search' && <Search close={() => setDialog(undefined)} />}
-        {dialog === 'share' && board && me.data && (
-          <Share
+      {dialog === 'search' && <Search close={() => setDialog(undefined)} />}
+      {dialog === 'share' && board && me.data && (
+        <Share
+          board={board}
+          userId={me.data.id}
+          close={() => setDialog(undefined)}
+          leave={() => {
+            setDialog(undefined);
+            navigate('/', { replace: true });
+          }}
+        />
+      )}
+      {card && board && me.data && (
+        <Suspense fallback={null}>
+          <CardDialog
+            key={card.id}
             board={board}
-            userId={me.data.id}
-            close={() => setDialog(undefined)}
-            leave={() => {
-              setDialog(undefined);
-              navigate('/', { replace: true });
-            }}
+            card={card}
+            user={me.data}
+            close={() => navigate('/boards/' + board.id, { replace: true })}
           />
-        )}
-        {card && board && me.data && (
-          <Suspense fallback={null}>
-            <CardDialog
-              key={card.id}
-              board={board}
-              card={card}
-              user={me.data}
-              close={() => navigate('/boards/' + board.id, { replace: true })}
-            />
-          </Suspense>
-        )}
-        {modal && (
-          <Editor
-            key={modal.item?.id}
-            edit={modal}
-            boardId={boardId}
-            close={() => {
-              setEdit(undefined);
-            }}
-            go={navigate}
-          />
-        )}
-        {cardId && board && !card && !current.isFetching && !modal && (
-          <Toast
-            message="Card unavailable."
-            close={() => navigate('/boards/' + boardId, { replace: true })}
-          />
-        )}
-        {error && <Toast message={error} close={() => setError('')} />}
-      </div>
+        </Suspense>
+      )}
+      {modal && (
+        <Editor
+          key={modal.item?.id}
+          edit={modal}
+          boardId={boardId}
+          close={() => {
+            setEdit(undefined);
+          }}
+          go={navigate}
+        />
+      )}
+      {cardId && board && !card && !current.isFetching && !modal && (
+        <Toast
+          message="Card unavailable."
+          close={() => navigate('/boards/' + boardId, { replace: true })}
+        />
+      )}
+      {error && <Toast message={error} close={() => setError('')} />}
     </div>
   );
 }

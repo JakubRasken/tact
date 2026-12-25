@@ -1,44 +1,11 @@
-.stage {
-  position: relative;
+.workspace {
   height: 100dvh;
   width: 100%;
-  overflow: hidden;
-  padding: 18px 0 0 22px;
-}
-
-/* Full-bleed photographic alpine forest & mountain backdrop (Reference 1) */
-.backdrop {
-  position: fixed;
-  inset: 0;
-  z-index: 0;
-  background-image: url('/backdrop.jpg');
-  background-size: cover;
-  background-position: 14% 24%;
-  background-repeat: no-repeat;
-  transform: scale(1.01);
-  pointer-events: none;
-}
-
-.backdrop::after {
-  content: '';
-  position: absolute;
-  inset: 0;
-  background: rgba(8, 10, 10, var(--backdrop-dim));
-  transition: background-color var(--dur-glass) var(--ease-spring);
-}
-
-.workspace {
-  position: relative;
-  z-index: 1;
-  height: 100%;
   display: grid;
   grid-template-columns: 292px minmax(0, 1fr);
   grid-template-rows: 100%;
   overflow: hidden;
-  border-top-left-radius: var(--radius-frame);
-  border-top: 1px solid rgba(255, 255, 255, 0.14);
-  border-left: 1px solid rgba(255, 255, 255, 0.14);
-  box-shadow: var(--glass-shadow);
+  background: var(--bg-canvas);
 }
 
 .main {
@@ -50,7 +17,7 @@
   overflow: hidden;
 }
 
-/* Restrained iridescent edge refraction strictly in the background layer (Reference 2) */
+/* Restrained iridescent edge refraction strictly in the background layer */
 .refraction {
   position: absolute;
   inset: 0;
@@ -61,21 +28,21 @@
   background:
     radial-gradient(
       420px 260px at 94% 88%,
-      rgba(120, 218, 255, 0.20) 0%,
-      rgba(116, 232, 186, 0.10) 32%,
-      rgba(255, 198, 128, 0.06) 56%,
+      rgba(120, 218, 255, 0.18) 0%,
+      rgba(116, 232, 186, 0.09) 32%,
+      rgba(255, 198, 128, 0.05) 56%,
       transparent 74%
     ),
     radial-gradient(
       340px 180px at 86% 96%,
-      rgba(255, 184, 130, 0.16) 0%,
-      rgba(130, 226, 200, 0.09) 40%,
+      rgba(255, 184, 130, 0.14) 0%,
+      rgba(130, 226, 200, 0.08) 40%,
       transparent 72%
     ),
     radial-gradient(
       280px 160px at 96% 18%,
-      rgba(152, 224, 255, 0.12) 0%,
-      rgba(196, 238, 196, 0.05) 45%,
+      rgba(152, 224, 255, 0.10) 0%,
+      rgba(196, 238, 196, 0.04) 45%,
       transparent 74%
     );
   filter: blur(26px) saturate(140%);
@@ -90,7 +57,7 @@
 }
 
 .header {
-  height: 60px;
+  height: 58px;
   flex: none;
   display: flex;
   align-items: center;
@@ -191,38 +158,50 @@
   flex-direction: column;
 }
 
+.hero {
+  padding: 28px 32px 14px;
+  flex: none;
+}
+
+.hero h1,
+.overviewHero h1 {
+  font-size: 28px;
+  line-height: 1.18;
+  font-weight: 650;
+  letter-spacing: -0.03em;
+  color: var(--text-primary);
+}
+
+.hero p,
+.overviewHero p {
+  margin-top: 5px;
+  font-size: 13.5px;
+  color: var(--text-secondary);
+}
+
+/* Grounded, top-aligned Overview with clean max-width */
 .overview {
   flex: 1;
   min-height: 0;
   overflow-y: auto;
   display: flex;
+  justify-content: flex-start;
+  align-items: flex-start;
+}
+
+.overviewInner {
+  width: 100%;
+  max-width: 920px;
+  padding: 36px 36px 48px;
+  display: flex;
   flex-direction: column;
-}
-
-.hero {
-  padding: 32px 32px 14px;
-  flex: none;
-}
-
-.hero h1 {
-  font-size: 30px;
-  line-height: 1.18;
-  font-weight: 650;
-  letter-spacing: -0.032em;
-  color: var(--text-primary);
-}
-
-.hero p {
-  margin-top: 6px;
-  font-size: 14px;
-  color: var(--text-secondary);
+  gap: 24px;
 }
 
 .grid {
   display: grid;
   gap: 14px;
-  padding: 18px 32px 36px;
-  grid-template-columns: repeat(auto-fill, minmax(min(100%, 260px), 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 248px), 1fr));
   align-content: start;
 }
 
@@ -230,14 +209,13 @@
 .newBoard {
   border: 1px solid var(--border-hairline);
   border-radius: var(--radius-lg);
-  min-height: 86px;
+  min-height: 76px;
   background: var(--surface-card);
   display: flex;
   align-items: center;
   transition:
     background-color 180ms var(--ease-spring),
-    border-color 180ms var(--ease-spring),
-    transform 180ms var(--ease-spring);
+    border-color 180ms var(--ease-spring);
 }
 
 .tile {
@@ -255,9 +233,9 @@
 }
 
 .tileIcon {
-  width: 38px;
-  height: 38px;
-  border-radius: 11px;
+  width: 36px;
+  height: 36px;
+  border-radius: 10px;
   flex: none;
   display: grid;
   place-items: center;
@@ -268,19 +246,19 @@
 .tileText {
   display: flex;
   flex-direction: column;
-  gap: 3px;
+  gap: 2px;
   min-width: 0;
 }
 
 .tileText strong {
   font-size: 14.5px;
-  font-weight: 580;
+  font-weight: 560;
   letter-spacing: -0.015em;
   color: var(--text-primary);
 }
 
 .tileText small {
-  font-size: 12.5px;
+  font-size: 12px;
   color: var(--text-secondary);
 }
 
@@ -311,17 +289,6 @@
 .mobile.mobile,
 .scrim {
   display: none;
-}
-
-@media (max-width: 960px) {
-  .stage {
-    padding: 0;
-  }
-
-  .workspace {
-    border-radius: 0;
-    border: none;
-  }
 }
 
 @media (max-width: 760px) {
@@ -363,12 +330,17 @@
     padding: 20px 16px 10px;
   }
 
-  .hero h1 {
+  .overviewInner {
+    padding: 22px 16px 32px;
+    gap: 18px;
+  }
+
+  .hero h1,
+  .overviewHero h1 {
     font-size: 24px;
   }
 
   .grid {
-    padding: 12px 16px 28px;
     gap: 12px;
   }
 }
