@@ -674,4 +674,225 @@ describe('Tact API', () => {
     const removedMemberCard = await request(member, `/api/cards/${card.id}`);
     await expectError(removedMemberCard, 404, 'NOT_FOUND', 'Card not found.');
   });
+
+  it('supports starring boards, board descriptions, archiving, and restoring boards/lists/cards', async () => {
+    const owner = 'owner@example.invalid';
+    const b1 = await createBoard(owner, 'Alpha');
+    const b2 = await createBoard(owner, 'Beta');
+
+    const starRes = await request(
+      owner,
+      `/api/boards/${b2.id}/star`,
+      jsonRequest('PATCH', { starred: true }),
+    );
+    expect(starRes.status).toBe(200);
+    expect(await readJson<{ id: string; starred: boolean }>(starRes)).toEqual({
+      id: b2.id,
+      starred: true,
+    });
+
+    const descRes = await request(
+      owner,
+      `/api/boards/${b2.id}`,
+      jsonRequest('PATCH', { description: 'Launch checklist & sprint work' }),
+    );
+    expect(descRes.status).toBe(200);
+
+    const activeBoards = await readJson<Array<BoardBody & { starred?: boolean }>>(
+      await request(owner, '/api/boards'),
+    );
+    expect(activeBoards.map((b) => b.id)).toEqual([b2.id, b1.id]);
+    expect(activeBoards[0].starred).toBe(true);
+
+    const list = await createList(owner, b2.id, 'Todo');
+    const card = await createCard(owner, list.id, 'Archive me');
+    expect(
+      (await request(owner, `/api/cards/${card.id}`, jsonRequest('PATCH', { archived: true }))).status,
+    ).toBe(204);
+    expect(
+      (await request(owner, `/api/lists/${list.id}`, jsonRequest('PATCH', { archived: true }))).status,
+    ).toBe(204);
+
+    const archived = await readJson<{ lists: ListBody[]; cards: CardBody[] }>(
+      await request(owner, `/api/boards/${b2.id}/archived`),
+    );
+    expect(archived.lists.map((l) => l.id)).toEqual([list.id]);
+    expect(archived.cards.map((c) => c.id)).toEqual([card.id]);
+
+    // Restoring a card whose list is archived restores both so it reappears cleanly.
+    const restoreCard = await request(owner, `/api/cards/${card.id}/restore`, {
+      method: 'POST',
+    });
+    expect(restoreCard.status).toBe(200);
+
+    const afterRestore = await readJson<{ lists: Array<ListBody & { cards: CardBody[] }> }>(
+      await request(owner, `/api/boards/${b2.id}`),
+    );
+    expect(afterRestore.lists).toHaveLength(1);
+    expect(afterRestore.lists[0].cards.map((c) => c.id)).toEqual([card.id]);
+
+    // Archive & restore board
+    expect(
+      (await request(owner, `/api/boards/${b1.id}`, jsonRequest('PATCH', { archived: true }))).status,
+    ).toBe(204);
+    const archivedBoards = await readJson<BoardBody[]>(
+      await request(owner, '/api/boards?archived=true'),
+    );
+    expect(archivedBoards.map((b) => b.id)).toEqual([b1.id]);
+
+    expect(
+      (await request(owner, `/api/boards/${b1.id}/restore`, { method: 'POST' })).status,
+    ).toBe(200);
+    const restoredBoards = await readJson<BoardBody[]>(
+      await request(owner, '/api/boards'),
+    );
+    expect(restoredBoards.map((b) => b.id)).toContain(b1.id);
+  });
+
+  it('supports list copy, sort, move-cards, archive-cards, and card copy', async () => {
+    const owner = 'owner@example.invalid';
+    const board = await createBoard(owner, 'Power Ops');
+    const l1 = await createList(owner, board.id, 'Backlog');
+    const l2 = await createList(owner, board.id, 'Doing');
+
+    const cZ = await createCard(owner, l1.id, 'Zeta');
+    const cA = await createCard(owner, l1.id, 'Alpha');
+    await request(
+      owner,
+      `/api/cards/${cZ.id}`,
+      jsonRequest('PATCH', { dueDate: '2026-12-20', startDate: '2026-12-10', coverColor: '#3b6e5c' }),
+    );
+    await request(
+      owner,
+      `/api/cards/${cA.id}`,
+      jsonRequest('PATCH', { dueDate: '2026-12-25', description: 'UniqueNeedleInDescription' }),
+    );
+
+    // Search matches card description too
+    const descSearch = await readJson<SearchBody>(
+      await request(owner, '/api/search?q=UniqueNeedle'),
+    );
+    expect(descSearch.results.map((r) => r.id)).toEqual([cA.id]);
+
+    // Sort by title (Alpha before Zeta)
+    expect(
+      (await request(owner, `/api/lists/${l1.id}/sort`, jsonRequest('POST', { by: 'title' }))).status,
+    ).toBe(204);
+    let state = await readJson<{ lists: Array<ListBody & { cards: CardBody[] }> }>(
+      await request(owner, `/api/boards/${board.id}`),
+    );
+    expect(state.lists[0].cards.map((c) => c.title)).toEqual(['Alpha', 'Zeta']);
+
+    // Sort by dueDate (Zeta Dec 20 before Alpha Dec 25)
+    expect(
+      (await request(owner, `/api/lists/${l1.id}/sort`, jsonRequest('POST', { by: 'dueDate' }))).status,
+    ).toBe(204);
+    state = await readJson<{ lists: Array<ListBody & { cards: CardBody[] }> }>(
+      await request(owner, `/api/boards/${board.id}`),
+    );
+    expect(state.lists[0].cards.map((c) => c.title)).toEqual(['Zeta', 'Alpha']);
+
+    // Copy card into Doing
+    const copiedCardRes = await request(
+      owner,
+      `/api/cards/${cZ.id}/copy`,
+      jsonRequest('POST', { listId: l2.id, title: 'Zeta Clone' }),
+    );
+    expect(copiedCardRes.status).toBe(201);
+    const copiedCard = await readJson<CardBody>(copiedCardRes);
+    expect(copiedCard.listId).toBe(l2.id);
+    expect(copiedCard.title).toBe('Zeta Clone');
+
+    // Copy list
+    const copiedListRes = await request(
+      owner,
+      `/api/lists/${l1.id}/copy`,
+      jsonRequest('POST', { title: 'Backlog Copy' }),
+    );
+    expect(copiedListRes.status).toBe(201);
+
+    // Move all cards from Backlog to Doing
+    expect(
+      (await request(owner, `/api/lists/${l1.id}/move-cards`, jsonRequest('POST', { targetListId: l2.id }))).status,
+    ).toBe(204);
+    state = await readJson<{ lists: Array<ListBody & { cards: CardBody[] }> }>(
+      await request(owner, `/api/boards/${board.id}`),
+    );
+    expect(state.lists.find((l) => l.id === l1.id)?.cards).toHaveLength(0);
+    expect(state.lists.find((l) => l.id === l2.id)?.cards).toHaveLength(3);
+
+    // Archive all cards in Doing
+    expect(
+      (await request(owner, `/api/lists/${l2.id}/archive-cards`, { method: 'POST' })).status,
+    ).toBe(204);
+    state = await readJson<{ lists: Array<ListBody & { cards: CardBody[] }> }>(
+      await request(owner, `/api/boards/${board.id}`),
+    );
+    expect(state.lists.find((l) => l.id === l2.id)?.cards).toHaveLength(0);
+  });
+
+  it('supports multi-member card assignment, multiple named checklists, and comment editing', async () => {
+    const owner = 'owner@example.invalid';
+    const member = 'member@example.invalid';
+    const ownerUser = await me(owner);
+    const board = await createBoard(owner, 'Collab');
+    const memberRecord = await addMember(owner, board.id, member);
+    const list = await createList(owner, board.id, 'Work');
+    const card = await createCard(owner, list.id, 'Multi-feature card');
+
+    // Assign both owner and member
+    expect(
+      (await request(owner, `/api/cards/${card.id}/members/${ownerUser.id}`, { method: 'PUT' })).status,
+    ).toBe(204);
+    expect(
+      (await request(owner, `/api/cards/${card.id}/members/${memberRecord.id}`, { method: 'PUT' })).status,
+    ).toBe(204);
+
+    // Create two named checklists and add items
+    const g1 = await readJson<{ id: string; title: string }>(
+      await request(owner, `/api/cards/${card.id}/checklists`, jsonRequest('POST', { title: 'QA' })),
+    );
+    const g2 = await readJson<{ id: string; title: string }>(
+      await request(owner, `/api/cards/${card.id}/checklists`, jsonRequest('POST', { title: 'Release' })),
+    );
+    expect(
+      (await request(owner, `/api/cards/${card.id}/checklist`, jsonRequest('POST', { title: 'Check mobile', checklistId: g1.id }))).status,
+    ).toBe(201);
+    expect(
+      (await request(owner, `/api/cards/${card.id}/checklist`, jsonRequest('POST', { title: 'Deploy', checklistId: g2.id }))).status,
+    ).toBe(201);
+
+    // Edit own comment & reject non-author edit
+    const createdComment = await readJson<CommentBody>(
+      await request(owner, `/api/cards/${card.id}/comments`, jsonRequest('POST', { body: 'Initial note' })),
+    );
+    const forbiddenEdit = await request(
+      member,
+      `/api/comments/${createdComment.id}`,
+      jsonRequest('PATCH', { body: 'Tampered' }),
+    );
+    await expectError(forbiddenEdit, 403, 'FORBIDDEN', 'Only the author can edit this comment.');
+
+    const editedComment = await readJson<CommentBody & { updatedAt?: string }>(
+      await request(owner, `/api/comments/${createdComment.id}`, jsonRequest('PATCH', { body: 'Updated note' })),
+    );
+    expect(editedComment.body).toBe('Updated note');
+    expect(editedComment.updatedAt).toBeTruthy();
+
+    // Verify detail payload
+    const detail = await readJson<CardDetailBody & { assigneeIds: string[]; checklists: Array<{ id: string; title: string }> }>(
+      await request(owner, `/api/cards/${card.id}`),
+    );
+    expect(detail.assigneeIds.sort()).toEqual([ownerUser.id, memberRecord.id].sort());
+    expect(detail.checklists.map((g) => g.title)).toEqual(['QA', 'Release']);
+
+    // Removing board member cleans up card_members via trigger
+    expect(
+      (await request(owner, `/api/boards/${board.id}/members/${memberRecord.id}`, { method: 'DELETE' })).status,
+    ).toBe(204);
+    const detailAfter = await readJson<CardDetailBody & { assigneeIds: string[] }>(
+      await request(owner, `/api/cards/${card.id}`),
+    );
+    expect(detailAfter.assigneeIds).toEqual([ownerUser.id]);
+  });
 });

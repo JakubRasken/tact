@@ -1,5 +1,5 @@
 import { Hono } from 'hono';
-import { and, asc, eq, isNull, sql } from 'drizzle-orm';
+import { and, asc, eq, isNull, or, sql } from 'drizzle-orm';
 import { SearchQuerySchema, type SearchPage } from '@tact/shared';
 import { boards, boardMembers, cards, lists } from '../db/schema';
 import type { AppEnv } from '../env';
@@ -33,7 +33,10 @@ searchRoutes.get('/search', async (c) => {
         isNull(boards.archivedAt),
         isNull(lists.archivedAt),
         isNull(cards.archivedAt),
-        sql`${cards.title} LIKE ${pattern} ESCAPE char(92)`,
+        or(
+          sql`${cards.title} LIKE ${pattern} ESCAPE char(92)`,
+          sql`${cards.description} LIKE ${pattern} ESCAPE char(92)`,
+        ),
       ),
     )
     .orderBy(

@@ -1,12 +1,16 @@
-import { boardCards } from '../db/details';
+import { boardCards, toCard } from '../db/details';
 import { Hono } from 'hono';
-import { and, asc, eq, isNull } from 'drizzle-orm';
-import { CreateBoardInputSchema, UpdateBoardInputSchema } from '@tact/shared';
-import type { Board, BoardDetail, Card } from '@tact/shared';
+import { and, asc, desc, eq, isNotNull, isNull } from 'drizzle-orm';
+import {
+  CreateBoardInputSchema,
+  StarBoardSchema,
+  UpdateBoardInputSchema,
+} from '@tact/shared';
+import type { ArchivedItems, Board, BoardDetail, Card } from '@tact/shared';
 import { getDb } from '../db/client';
 import { getOrCreateUser } from '../db/users';
 import { visibleBoard } from '../db/access';
-import { boardMembers, boards, lists } from '../db/schema';
+import { boardMembers, boards, cards, lists } from '../db/schema';
 import type { AppEnv } from '../env';
 import { apiError } from '../errors';
 import { readJson, validationError } from '../lib/http';
@@ -16,13 +20,25 @@ export const boardRoutes = new Hono<AppEnv>();
 boardRoutes.get('/boards', async (c) => {
   const db = getDb(c.env);
   const user = await getOrCreateUser(db, c.get('email'));
+  const wantArchived = c.req.query('archived') === 'true';
 
   const rows = await db
-    .select({ id: boards.id, title: boards.title, role: boardMembers.role })
+    .select({
+      id: boards.id,
+      title: boards.title,
+      description: boards.description,
+      role: boardMembers.role,
+      starred: boardMembers.starred,
+    })
     .from(boards)
     .innerJoin(boardMembers, eq(boardMembers.boardId, boards.id))
-    .where(and(eq(boardMembers.userId, user.id), isNull(boards.archivedAt)))
-    .orderBy(asc(boards.createdAt));
+    .where(
+      and(
+        eq(boardMembers.userId, user.id),
+        wantArchived ? isNotNull(boards.archivedAt) : isNull(boards.archivedAt),
+      ),
+    )
+    .orderBy(desc(boardMembers.starred), asc(boards.createdAt));
 
   const result: Board[] = rows;
   return c.json(result, 200);
@@ -42,12 +58,14 @@ boardRoutes.post('/boards', async (c) => {
   const user = await getOrCreateUser(db, c.get('email'));
   const id = crypto.randomUUID();
   const now = new Date().toISOString();
+  const description = parsed.data.description ?? '';
 
   // Board and its owner membership are created atomically.
   await db.batch([
     db.insert(boards).values({
       id,
       title: parsed.data.title,
+      description,
       createdAt: now,
       updatedAt: now,
     }),
@@ -59,7 +77,12 @@ boardRoutes.post('/boards', async (c) => {
     }),
   ]);
 
-  const board: Board = { id, title: parsed.data.title, role: 'owner' };
+  const board: Board = {
+    id,
+    title: parsed.data.title,
+    role: 'owner',
+    ...(description ? { description } : {}),
+  };
   return c.json(board, 201);
 });
 
@@ -90,7 +113,9 @@ boardRoutes.get('/boards/:id', async (c) => {
   const detail: BoardDetail = {
     id: board.id,
     title: board.title,
+    description: board.description,
     role: board.role,
+    starred: board.starred,
     lists: listRows.map((list) => ({
       id: list.id,
       boardId: list.boardId,
@@ -139,11 +164,113 @@ boardRoutes.patch('/boards/:id', async (c) => {
   }
 
   const title = parsed.data.title ?? board.title;
+  const description = parsed.data.description ?? board.description;
   await db
     .update(boards)
-    .set({ title, updatedAt: now })
+    .set({ title, description, updatedAt: now })
     .where(eq(boards.id, boardId));
 
-  const updated: Board = { id: board.id, title, role: board.role };
+  const updated: Board = {
+    id: board.id,
+    title,
+    role: board.role,
+    ...(description ? { description } : {}),
+  };
   return c.json(updated, 200);
+});
+
+boardRoutes.patch('/boards/:id/star', async (c) => {
+  const boardId = c.req.param('id');
+  const body = await readJson(c);
+  if (!body.ok) return body.response;
+  const parsed = StarBoardSchema.safeParse(body.value);
+  if (!parsed.success) return validationError(c, parsed.error);
+
+  const db = getDb(c.env);
+  const user = await getOrCreateUser(db, c.get('email'));
+  const board = await visibleBoard(db, boardId, user.id);
+  if (!board) return c.json(apiError('NOT_FOUND', 'Board not found.'), 404);
+
+  await db
+    .update(boardMembers)
+    .set({ starred: parsed.data.starred })
+    .where(
+      and(
+        eq(boardMembers.boardId, boardId),
+        eq(boardMembers.userId, user.id),
+      ),
+    );
+
+  return c.json({ id: boardId, starred: parsed.data.starred }, 200);
+});
+
+boardRoutes.post('/boards/:id/restore', async (c) => {
+  const boardId = c.req.param('id');
+  const db = getDb(c.env);
+  const user = await getOrCreateUser(db, c.get('email'));
+
+  const [found] = await db
+    .select({ id: boards.id, title: boards.title, role: boardMembers.role })
+    .from(boards)
+    .innerJoin(
+      boardMembers,
+      and(
+        eq(boardMembers.boardId, boards.id),
+        eq(boardMembers.userId, user.id),
+      ),
+    )
+    .where(and(eq(boards.id, boardId), isNotNull(boards.archivedAt)));
+
+  if (!found) return c.json(apiError('NOT_FOUND', 'Board not found.'), 404);
+  if (found.role !== 'owner') {
+    return c.json(
+      apiError('FORBIDDEN', 'Only the owner can restore this board.'),
+      403,
+    );
+  }
+
+  const now = new Date().toISOString();
+  await db
+    .update(boards)
+    .set({ archivedAt: null, updatedAt: now })
+    .where(eq(boards.id, boardId));
+
+  return c.json({ id: found.id, title: found.title, role: found.role }, 200);
+});
+
+boardRoutes.get('/boards/:id/archived', async (c) => {
+  const boardId = c.req.param('id');
+  const db = getDb(c.env);
+  const user = await getOrCreateUser(db, c.get('email'));
+
+  const board = await visibleBoard(db, boardId, user.id);
+  if (!board) return c.json(apiError('NOT_FOUND', 'Board not found.'), 404);
+
+  const [archivedLists, archivedCards] = await db.batch([
+    db
+      .select()
+      .from(lists)
+      .where(and(eq(lists.boardId, boardId), isNotNull(lists.archivedAt)))
+      .orderBy(desc(lists.archivedAt)),
+    db
+      .select({ card: cards, listTitle: lists.title })
+      .from(cards)
+      .innerJoin(lists, eq(lists.id, cards.listId))
+      .where(and(eq(lists.boardId, boardId), isNotNull(cards.archivedAt)))
+      .orderBy(desc(cards.archivedAt)),
+  ]);
+
+  const result: ArchivedItems = {
+    lists: archivedLists.map((l) => ({
+      id: l.id,
+      boardId: l.boardId,
+      title: l.title,
+      position: l.position,
+    })),
+    cards: archivedCards.map(({ card, listTitle }) => ({
+      ...toCard(card),
+      listTitle,
+    })),
+  };
+  return c.json(result, 200);
 });

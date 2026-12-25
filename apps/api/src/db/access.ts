@@ -14,7 +14,13 @@ function membership(userId: string) {
 
 export async function visibleBoard(db: Db, boardId: string, userId: string) {
   const [board] = await db
-    .select({ id: boards.id, title: boards.title, role: boardMembers.role })
+    .select({
+      id: boards.id,
+      title: boards.title,
+      description: boards.description,
+      role: boardMembers.role,
+      starred: boardMembers.starred,
+    })
     .from(boards)
     .innerJoin(boardMembers, membership(userId))
     .where(eq(boards.id, boardId));

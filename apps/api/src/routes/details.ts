@@ -1,16 +1,23 @@
 import { Hono } from 'hono';
 import { and, eq, sql } from 'drizzle-orm';
 import {
+  ChecklistGroupInputSchema,
   ChecklistInputSchema,
   ChecklistUpdateSchema,
   CommentInputSchema,
   LabelInputSchema,
 } from '@tact/shared';
 import { visibleBoard, visibleCard } from '../db/access';
-import { labels, cardLabels, checklistItems, comments } from '../db/schema';
+import {
+  cardLabels,
+  checklistItems,
+  checklists,
+  comments,
+  labels,
+} from '../db/schema';
 import { apiError } from '../errors';
 import type { AppEnv } from '../env';
-import { input, account, missing } from '../lib/http';
+import { account, input, missing } from '../lib/http';
 
 export const detailRoutes = new Hono<AppEnv>();
 
@@ -79,18 +86,65 @@ detailRoutes.on(
   },
 );
 
+detailRoutes.post('/cards/:id/checklists', async (c) => {
+  const { db, user } = await account(c);
+  const cardId = c.req.param('id');
+  if (!(await visibleCard(db, cardId, user.id))) return missing(c);
+  const data = await input(c, ChecklistGroupInputSchema);
+  if (!data.ok) return data.response;
+  const [group] = await db
+    .insert(checklists)
+    .values({
+      id: crypto.randomUUID(),
+      cardId,
+      title: data.value.title,
+      position: sql`(SELECT coalesce(max(position),0)+1 FROM checklists WHERE card_id=${cardId})`,
+    })
+    .returning();
+  return c.json(group, 201);
+});
+
+detailRoutes.on(['PATCH', 'DELETE'], '/checklists/:id', async (c) => {
+  const { db, user } = await account(c);
+  const where = eq(checklists.id, c.req.param('id'));
+  const [group] = await db.select().from(checklists).where(where);
+  if (!group || !(await visibleCard(db, group.cardId, user.id)))
+    return missing(c);
+  if (c.req.method === 'DELETE') {
+    await db.delete(checklists).where(where);
+    return c.body(null, 204);
+  }
+  const data = await input(c, ChecklistGroupInputSchema);
+  if (!data.ok) return data.response;
+  const [updated] = await db
+    .update(checklists)
+    .set({ title: data.value.title })
+    .where(where)
+    .returning();
+  return c.json(updated);
+});
+
 detailRoutes.post('/cards/:id/checklist', async (c) => {
   const { db, user } = await account(c);
   const cardId = c.req.param('id');
   if (!(await visibleCard(db, cardId, user.id))) return missing(c);
   const data = await input(c, ChecklistInputSchema);
   if (!data.ok) return data.response;
+  const checklistId = data.value.checklistId ?? null;
+  if (checklistId) {
+    const [group] = await db
+      .select({ id: checklists.id })
+      .from(checklists)
+      .where(and(eq(checklists.id, checklistId), eq(checklists.cardId, cardId)));
+    if (!group) return missing(c);
+  }
   const [item] = await db
     .insert(checklistItems)
     .values({
       id: crypto.randomUUID(),
       cardId,
-      ...data.value,
+      checklistId,
+      title: data.value.title,
       position: sql`(SELECT coalesce(max(position),0)+1 FROM checklist_items WHERE card_id=${cardId})`,
     })
     .returning();
@@ -136,7 +190,7 @@ detailRoutes.post('/cards/:id/comments', async (c) => {
   return c.json({ ...comment, email: user.email }, 201);
 });
 
-detailRoutes.delete('/comments/:id', async (c) => {
+detailRoutes.on(['PATCH', 'DELETE'], '/comments/:id', async (c) => {
   const { db, user } = await account(c);
   const where = eq(comments.id, c.req.param('id'));
   const [comment] = await db.select().from(comments).where(where);
@@ -144,9 +198,24 @@ detailRoutes.delete('/comments/:id', async (c) => {
     return missing(c);
   if (comment.userId !== user.id)
     return c.json(
-      apiError('FORBIDDEN', 'Only the author can delete this comment.'),
+      apiError(
+        'FORBIDDEN',
+        c.req.method === 'DELETE'
+          ? 'Only the author can delete this comment.'
+          : 'Only the author can edit this comment.',
+      ),
       403,
     );
-  await db.delete(comments).where(where);
-  return c.body(null, 204);
+  if (c.req.method === 'DELETE') {
+    await db.delete(comments).where(where);
+    return c.body(null, 204);
+  }
+  const data = await input(c, CommentInputSchema);
+  if (!data.ok) return data.response;
+  const [updated] = await db
+    .update(comments)
+    .set({ body: data.value.body, updatedAt: new Date().toISOString() })
+    .where(where)
+    .returning();
+  return c.json({ ...updated, email: user.email }, 200);
 });

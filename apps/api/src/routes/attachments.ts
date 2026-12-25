@@ -1,8 +1,15 @@
 import { Hono } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
-import { eq, inArray } from 'drizzle-orm';
+import { and, eq, inArray, isNull } from 'drizzle-orm';
 import { MAX_ATTACHMENT_BYTES } from '@tact/shared';
-import { attachments, cards, pendingFileDeletes } from '../db/schema';
+import {
+  attachments,
+  boardMembers,
+  boards,
+  cards,
+  lists,
+  pendingFileDeletes,
+} from '../db/schema';
 import { visibleCard } from '../db/access';
 import { publicAttachment } from '../db/details';
 import type { Db } from '../db/client';
@@ -15,6 +22,14 @@ const tooLarge = (c: Ctx) =>
   c.json(apiError('FILE_TOO_LARGE', 'Files must be 10 MB or smaller.'), 413);
 const unavailable = (c: Ctx) =>
   c.json(apiError('STORAGE_ERROR', 'File storage is unavailable.'), 503);
+
+const SAFE_IMAGE_TYPES = new Set([
+  'image/png',
+  'image/jpeg',
+  'image/webp',
+  'image/gif',
+  'image/avif',
+]);
 
 export function safeName(name: string) {
   const leaf = name.normalize('NFKC').split(/[\\/]/).pop() ?? '';
@@ -36,7 +51,8 @@ function disposition(name: string) {
 
 // SQLite records deleted keys in the same transaction as the row removal.
 // R2 deletion is idempotent. Leave failed keys queued for the next file write.
-async function cleanup(db: Db, bucket: R2Bucket) {
+async function cleanup(db: Db, bucket: R2Bucket | undefined) {
+  if (!bucket) return;
   try {
     for (;;) {
       const rows = await db.select().from(pendingFileDeletes).limit(80);
@@ -132,6 +148,24 @@ attachmentRoutes.get('/attachments/:id/download', async (c) => {
   });
 });
 
+attachmentRoutes.get('/attachments/:id/preview', async (c) => {
+  const found = await authorizedAttachment(c, c.req.param('id'));
+  if (!found || !SAFE_IMAGE_TYPES.has(found.file.contentType))
+    return missing(c);
+  if (!c.env.ATTACHMENTS) return unavailable(c);
+  const object = await c.env.ATTACHMENTS.get(found.file.objectKey);
+  if (!object) return missing(c);
+  return new Response(object.body, {
+    headers: {
+      'Content-Type': found.file.contentType,
+      'Content-Length': String(object.size),
+      'X-Content-Type-Options': 'nosniff',
+      'Content-Security-Policy': "default-src 'none'",
+      'Cache-Control': 'private, max-age=300',
+    },
+  });
+});
+
 attachmentRoutes.delete('/attachments/:id', async (c) => {
   const found = await authorizedAttachment(c, c.req.param('id'));
   if (!found) return missing(c);
@@ -143,7 +177,22 @@ attachmentRoutes.delete('/attachments/:id', async (c) => {
 attachmentRoutes.delete('/cards/:id', async (c) => {
   const { db, user } = await account(c);
   const id = c.req.param('id');
-  if (!(await visibleCard(db, id, user.id))) return missing(c);
+  // Allow permanent deletion of both active and archived cards on accessible boards.
+  const [accessible] = await db
+    .select({ id: cards.id })
+    .from(cards)
+    .innerJoin(lists, eq(lists.id, cards.listId))
+    .innerJoin(boards, eq(boards.id, lists.boardId))
+    .innerJoin(
+      boardMembers,
+      and(
+        eq(boardMembers.boardId, boards.id),
+        eq(boardMembers.userId, user.id),
+        isNull(boards.archivedAt),
+      ),
+    )
+    .where(eq(cards.id, id));
+  if (!accessible) return missing(c);
   await db.delete(cards).where(eq(cards.id, id));
   await cleanup(db, c.env.ATTACHMENTS);
   return c.body(null, 204);
