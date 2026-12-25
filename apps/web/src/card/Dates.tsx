@@ -6,20 +6,24 @@ import s from './Card.module.css';
 export function Dates() {
   const { card, patch, pending, dismiss } = useCard();
   const today = localDay();
-  const [value, setValue] = useState(card.dueDate ?? today);
-  const [month, setMonth] = useState(new Date(value + 'T12:00:00'));
+  const [startDate, setStartDate] = useState(card.startDate ?? '');
+  const [dueDate, setDueDate] = useState(card.dueDate ?? today);
+  const [month, setMonth] = useState(new Date((card.dueDate ?? today) + 'T12:00:00'));
   const year = month.getFullYear(),
     m = month.getMonth();
   const first = new Date(year, m, 1).getDay();
   const count = new Date(year, m + 1, 0).getDate();
-  async function save(dueDate: string | null) {
-    if (await patch({ dueDate })) dismiss();
+
+  async function save(nextStart: string | null, nextDue: string | null) {
+    if (await patch({ startDate: nextStart, dueDate: nextDue })) dismiss();
   }
+
   return (
     <form
+      className={s.submenuForm}
       onSubmit={(e) => {
         e.preventDefault();
-        void save(value);
+        void save(startDate || null, dueDate || null);
       }}
     >
       <div className={s.month}>
@@ -58,9 +62,9 @@ export function Dates() {
               key={date}
               style={i === 0 ? { gridColumnStart: first + 1 } : undefined}
               aria-label={date}
-              aria-pressed={value === date}
+              aria-pressed={dueDate === date}
               aria-current={date === today ? 'date' : undefined}
-              onClick={() => setValue(date)}
+              onClick={() => setDueDate(date)}
             >
               {i + 1}
             </button>
@@ -68,30 +72,40 @@ export function Dates() {
         })}
       </div>
       <label>
+        Start date
+        <input
+          type="date"
+          value={startDate}
+          onChange={(e) => setStartDate(e.target.value)}
+        />
+      </label>
+      <label style={{ marginTop: 8 }}>
         Due date
         <input
           type="date"
-          value={value}
-          required
+          value={dueDate}
           onChange={(e) => {
             const v = e.target.value;
-            setValue(v);
+            setDueDate(v);
             if (v) setMonth(new Date(v + 'T12:00:00'));
           }}
         />
       </label>
       <div className="actions">
-        {card.dueDate && (
+        {(card.dueDate || card.startDate) && (
           <button
             type="button"
             className="subtle"
             disabled={pending}
-            onClick={() => void save(null)}
+            onClick={() => void save(null, null)}
           >
             Remove
           </button>
         )}
-        <button className="primary" disabled={pending || !value}>
+        <button
+          className="primary"
+          disabled={pending || (!dueDate && !startDate)}
+        >
           Save
         </button>
       </div>

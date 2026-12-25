@@ -3,9 +3,9 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import type { Card, BoardDetail, User, CardDetail } from '@tact/shared';
 import { MAX_ATTACHMENT_BYTES } from '@tact/shared';
 import {
+  CheckCircle2,
   ChevronDown,
   Circle,
-  CheckCircle2,
   Ellipsis,
   LoaderCircle,
   MessageSquare,
@@ -15,7 +15,7 @@ import {
 import { api } from '../lib/api';
 import { boardQueryKey } from '../board/keys';
 import { Modal, Toast } from '../components/Controls';
-import { Comments, Description, Files, Checklist } from './Sections';
+import { Checklists, Comments, Description, Files } from './Sections';
 import { Picker, tools, type PickerProps } from './Picker';
 import { Avatar, Chip } from './Badges';
 import {
@@ -88,9 +88,20 @@ function Title() {
 }
 
 function Properties() {
-  const { card, open, addItem } = useCard();
-  const member = card.members.find((m) => m.id === card.assigneeId);
+  const { card, open } = useCard();
+  const assignedMembers = card.members.filter((m) =>
+    card.assigneeIds.includes(m.id),
+  );
   const overdue = card.dueDate && card.dueDate < localDay() && !card.completed;
+  const dateText =
+    card.startDate && card.dueDate
+      ? `${displayDate(card.startDate)} – ${displayDate(card.dueDate)}`
+      : card.dueDate
+        ? displayDate(card.dueDate)
+        : card.startDate
+          ? `Starts ${displayDate(card.startDate)}`
+          : null;
+
   return (
     <>
       <div className={s.quick}>
@@ -106,13 +117,17 @@ function Properties() {
           <tools.Dates />
           Dates
         </button>
-        <button onClick={addItem}>
+        <button onClick={(e) => open('Checklist', e.currentTarget)}>
           <tools.Checklist />
           Checklist
         </button>
         <button onClick={(e) => open('Members', e.currentTarget)}>
           <tools.Members />
           Members
+        </button>
+        <button onClick={(e) => open('Cover', e.currentTarget)}>
+          <tools.Cover />
+          Cover
         </button>
         <button
           aria-label="Attach file"
@@ -122,17 +137,29 @@ function Properties() {
           <tools.Attachment />
         </button>
       </div>
-      {(member || card.labels.length > 0 || card.dueDate) && (
+      {(assignedMembers.length > 0 || card.labels.length > 0 || dateText) && (
         <div className={s.properties}>
-          {member && (
+          {assignedMembers.length > 0 && (
             <div>
-              <small>Member</small>
-              <button
-                aria-label={'Assigned to ' + member.email}
-                onClick={(e) => open('Members', e.currentTarget)}
-              >
-                <Avatar email={member.email} />
-              </button>
+              <small>Members</small>
+              <div className={s.memberRow}>
+                {assignedMembers.map((member) => (
+                  <button
+                    key={member.id}
+                    aria-label={'Assigned to ' + member.email}
+                    onClick={(e) => open('Members', e.currentTarget)}
+                  >
+                    <Avatar email={member.email} />
+                  </button>
+                ))}
+                <button
+                  className={s.mini}
+                  aria-label="Add member"
+                  onClick={(e) => open('Members', e.currentTarget)}
+                >
+                  <Plus />
+                </button>
+              </div>
             </div>
           )}
           {card.labels.length > 0 && (
@@ -157,14 +184,14 @@ function Properties() {
               </div>
             </div>
           )}
-          {card.dueDate && (
+          {dateText && (
             <div>
-              <small>Due date</small>
+              <small>Dates</small>
               <button
-                className={s.mini}
+                className={`${s.mini} tabular`}
                 onClick={(e) => open('Dates', e.currentTarget)}
               >
-                {displayDate(card.dueDate)}
+                {dateText}
                 {overdue && <span className={s.overdue}>Overdue</span>}
                 {card.completed && <span className={s.complete}>Complete</span>}
                 <ChevronDown />
@@ -186,10 +213,10 @@ export default function CardDialog({
   const ref = useRef<HTMLDialogElement>(null);
   const [popup, setPopup] = useState<Popup>();
   const [error, setError] = useState('');
+  const [notice, setNotice] = useState('');
   const [confirming, setConfirming] = useState<Confirmation>();
   const [showComments, setShowComments] = useState(true);
   const discussion = useRef<HTMLDivElement>(null);
-  const [adding, setAdding] = useState(false);
   const cache = useQueryClient();
   const path = '/cards/' + summary.id;
   const queryKey = ['card', summary.id];
@@ -229,6 +256,7 @@ export default function CardDialog({
     onError: (err) => setError(err.message),
   });
   const pending = change.isPending;
+
   async function write(request: Write) {
     setError('');
     try {
@@ -244,15 +272,6 @@ export default function CardDialog({
       prev?.panel === panel && prev.anchor === anchor
         ? undefined
         : { panel, anchor },
-    );
-  }
-  function addItem() {
-    dismiss();
-    setAdding(true);
-    requestAnimationFrame(() =>
-      ref.current
-        ?.querySelector<HTMLInputElement>('[aria-label="New checklist item"]')
-        ?.focus(),
     );
   }
   async function attach(file: File) {
@@ -277,10 +296,17 @@ export default function CardDialog({
     el.showModal();
     return () => el.close();
   }, []);
+  useEffect(() => {
+    if (!notice) return;
+    const t = setTimeout(() => setNotice(''), 3000);
+    return () => clearTimeout(t);
+  }, [notice]);
+
   const currentList = board.lists.find((l) => l.id === summary.listId);
   const store: Store | undefined = card
     ? {
         card,
+        board,
         boardId: board.id,
         user,
         pending,
@@ -288,14 +314,15 @@ export default function CardDialog({
         patch: (body) => write({ path, body }),
         open,
         dismiss,
-        addItem,
         attach,
+        notify: (msg) => setNotice(msg),
         confirm: (question, action) => {
           dismiss();
           setConfirming({ question, action });
         },
       }
     : undefined;
+
   return (
     <dialog
       ref={ref}
@@ -315,6 +342,19 @@ export default function CardDialog({
       {store ? (
         <CardContext.Provider value={store}>
           <div className={s.sheet}>
+            {card?.coverAttachmentId ? (
+              <div className={s.sheetCoverImage}>
+                <img
+                  src={`/api/attachments/${card.coverAttachmentId}/preview`}
+                  alt=""
+                />
+              </div>
+            ) : card?.coverColor ? (
+              <div
+                className={s.sheetCoverBar}
+                style={{ background: card.coverColor }}
+              />
+            ) : null}
             <header className={s.top}>
               <label title="Move to list" className={s.list}>
                 <span className="truncate">{currentList?.title}</span>
@@ -354,7 +394,8 @@ export default function CardDialog({
                 aria-label="Comments"
                 aria-pressed={showComments}
                 onClick={() => {
-                  const stacked = window.matchMedia('(max-width: 850px)').matches;
+                  const stacked =
+                    window.matchMedia('(max-width: 850px)').matches;
                   setShowComments(stacked || !showComments);
                   // On phones, leave the keyboard closed until the user taps the input.
                   if (stacked || !showComments)
@@ -401,7 +442,7 @@ export default function CardDialog({
                 <Properties />
                 <Description />
                 <Files />
-                <Checklist adding={adding} stop={() => setAdding(false)} />
+                <Checklists />
               </div>
               <div
                 ref={discussion}
@@ -411,11 +452,12 @@ export default function CardDialog({
                 <Comments hide={() => setShowComments(false)} />
               </div>
             </div>
-            {(error || detail.error) && (
+            {(error || detail.error || notice) && (
               <Toast
-                message={error || detail.error?.message || ''}
+                message={error || detail.error?.message || notice}
                 close={() => {
                   if (error) setError('');
+                  else if (notice) setNotice('');
                   else close();
                 }}
               />

@@ -1,21 +1,28 @@
 import { useEffect, useState } from 'react';
 import {
   Archive,
-  Trash2,
-  Pencil,
-  Tag,
-  Clock,
-  UserRoundPlus,
-  SquareCheckBig,
-  Paperclip,
   Check,
+  Clock,
+  Copy,
+  Image as ImageIcon,
+  Link2,
+  Paperclip,
+  Pencil,
+  SquareCheckBig,
+  Tag,
+  Trash2,
   Upload,
+  UserRoundPlus,
 } from 'lucide-react';
 import type { Label } from '@tact/shared';
 import { displayDate, useCard, type Panel } from './model';
 import { Dates } from './Dates';
 import { Avatar, Chip } from './Badges';
-import { SmokedMenu, SmokedMenuRow, SmokedSubmenu } from '../components/SmokedMenu';
+import {
+  SmokedMenu,
+  SmokedMenuRow,
+  SmokedSubmenu,
+} from '../components/SmokedMenu';
 import s from './Card.module.css';
 
 export const tools = {
@@ -23,6 +30,7 @@ export const tools = {
   Dates: Clock,
   Checklist: SquareCheckBig,
   Members: UserRoundPlus,
+  Cover: ImageIcon,
   Attachment: Paperclip,
 };
 
@@ -48,6 +56,27 @@ const palette = [
   '#943d73',
   '#465469',
 ];
+
+const coverSwatches = [
+  '#355e4b',
+  '#6e5a2f',
+  '#7a4b32',
+  '#6e3438',
+  '#3e4f63',
+  '#2f575c',
+  '#4c5742',
+  '#4a4752',
+  '#5c4a38',
+  '#2f333b',
+];
+
+const IMAGE_MIME = new Set([
+  'image/png',
+  'image/jpeg',
+  'image/webp',
+  'image/gif',
+  'image/avif',
+]);
 
 function Labels() {
   const { card, write, confirm, pending, boardId } = useCard();
@@ -175,31 +204,140 @@ function Labels() {
 }
 
 function Members() {
-  const { card, patch, pending, dismiss } = useCard();
+  const { card, write, pending } = useCard();
+  const assigned = new Set(card.assigneeIds);
   return (
     <div className={s.submenuStack}>
-      {card.members.map((member) => (
+      {card.members.map((member) => {
+        const isAssigned = assigned.has(member.id);
+        return (
+          <button
+            type="button"
+            key={member.id}
+            className={s.option}
+            disabled={pending}
+            aria-pressed={isAssigned}
+            onClick={() =>
+              void write({
+                path: '/cards/' + card.id + '/members/' + member.id,
+                method: isAssigned ? 'DELETE' : 'PUT',
+              })
+            }
+          >
+            <Avatar email={member.email} size="sm" />
+            <span className="truncate">{member.email}</span>
+            {isAssigned && <Check />}
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
+function AddChecklistForm() {
+  const { card, write, pending, dismiss } = useCard();
+  const [title, setTitle] = useState('Checklist');
+
+  return (
+    <form
+      className={s.submenuForm}
+      onSubmit={async (e) => {
+        e.preventDefault();
+        if (!title.trim() || pending) return;
+        const ok = await write({
+          path: '/cards/' + card.id + '/checklists',
+          method: 'POST',
+          body: { title: title.trim() },
+        });
+        if (ok) dismiss();
+      }}
+    >
+      <label>
+        Checklist title
+        <input
+          autoFocus
+          maxLength={200}
+          required
+          value={title}
+          onChange={(e) => setTitle(e.target.value)}
+        />
+      </label>
+      <div className="actions">
+        <button className="primary" disabled={pending || !title.trim()}>
+          Add
+        </button>
+      </div>
+    </form>
+  );
+}
+
+function CoverPicker() {
+  const { card, patch, pending } = useCard();
+  const imageAttachments = card.attachments.filter((a) =>
+    IMAGE_MIME.has(a.contentType),
+  );
+  const hasCover = !!(card.coverColor || card.coverAttachmentId);
+
+  return (
+    <div className={s.submenuStack}>
+      <div className={s.palette}>
+        {coverSwatches.map((hex) => {
+          const active = card.coverColor === hex && !card.coverAttachmentId;
+          return (
+            <button
+              type="button"
+              key={hex}
+              aria-label={'Cover ' + hex}
+              aria-pressed={active}
+              style={{ background: hex }}
+              disabled={pending}
+              onClick={() =>
+                void patch({ coverColor: hex, coverAttachmentId: null })
+              }
+            >
+              {active && <Check />}
+            </button>
+          );
+        })}
+      </div>
+
+      {imageAttachments.length > 0 && (
+        <div className={s.coverThumbs}>
+          {imageAttachments.map((img) => {
+            const active = card.coverAttachmentId === img.id;
+            return (
+              <button
+                type="button"
+                key={img.id}
+                className={s.coverThumb}
+                aria-pressed={active}
+                disabled={pending}
+                onClick={() =>
+                  void patch({ coverAttachmentId: img.id, coverColor: null })
+                }
+              >
+                <img
+                  src={`/api/attachments/${img.id}/preview`}
+                  alt={img.filename}
+                />
+              </button>
+            );
+          })}
+        </div>
+      )}
+
+      {hasCover && (
         <button
           type="button"
-          key={member.id}
-          className={s.option}
+          className={s.wide}
           disabled={pending}
-          aria-pressed={card.assigneeId === member.id}
-          onClick={async () => {
-            if (
-              await patch({
-                assigneeId: card.assigneeId === member.id ? null : member.id,
-              })
-            ) {
-              dismiss();
-            }
-          }}
+          onClick={() =>
+            void patch({ coverColor: null, coverAttachmentId: null })
+          }
         >
-          <Avatar email={member.email} size="sm" />
-          <span className="truncate">{member.email}</span>
-          {card.assigneeId === member.id && <Check />}
+          Remove cover
         </button>
-      ))}
+      )}
     </div>
   );
 }
@@ -234,19 +372,82 @@ function UploadFile() {
   );
 }
 
+function CopyCardForm() {
+  const { card, board, write, pending, dismiss, notify } = useCard();
+  const [title, setTitle] = useState(`${card.title} (Copy)`.slice(0, 200));
+  const [listId, setListId] = useState(card.listId);
+
+  return (
+    <form
+      className={s.submenuForm}
+      onSubmit={async (e) => {
+        e.preventDefault();
+        if (!title.trim() || pending) return;
+        const ok = await write({
+          path: '/cards/' + card.id + '/copy',
+          method: 'POST',
+          body: { title: title.trim(), listId },
+        });
+        if (ok) {
+          dismiss();
+          notify('Card copied.');
+        }
+      }}
+    >
+      <label>
+        Title
+        <input
+          autoFocus
+          maxLength={200}
+          required
+          value={title}
+          onChange={(e) => setTitle(e.target.value)}
+        />
+      </label>
+      <label style={{ marginTop: 8 }}>
+        List
+        <select
+          className={s.selectInput}
+          value={listId}
+          onChange={(e) => setListId(e.target.value)}
+        >
+          {board.lists.map((l) => (
+            <option key={l.id} value={l.id}>
+              {l.title}
+            </option>
+          ))}
+        </select>
+      </label>
+      <div className="actions">
+        <button className="primary" disabled={pending || !title.trim()}>
+          Create copy
+        </button>
+      </div>
+    </form>
+  );
+}
+
 export interface PickerProps {
   panel: Panel;
   anchor: HTMLElement;
   remove: (permanent: boolean) => void;
 }
 
-type ExpandableSection = 'Labels' | 'Members' | 'Dates' | 'Attachment';
+type ExpandableSection =
+  | 'Labels'
+  | 'Members'
+  | 'Dates'
+  | 'Checklist'
+  | 'Cover'
+  | 'Attachment';
 
 function initialSection(panel: Panel): ExpandableSection | null {
   if (
     panel === 'Labels' ||
     panel === 'Members' ||
     panel === 'Dates' ||
+    panel === 'Checklist' ||
+    panel === 'Cover' ||
     panel === 'Attachment'
   ) {
     return panel;
@@ -255,13 +456,15 @@ function initialSection(panel: Panel): ExpandableSection | null {
 }
 
 export function Picker({ panel, anchor, remove }: PickerProps) {
-  const { card, dismiss, addItem, confirm } = useCard();
+  const { card, dismiss, confirm, notify } = useCard();
   const [expanded, setExpanded] = useState<ExpandableSection | null>(() =>
     initialSection(panel),
   );
+  const [copyOpen, setCopyOpen] = useState(false);
 
   useEffect(() => {
     setExpanded(initialSection(panel));
+    setCopyOpen(false);
   }, [panel]);
 
   if (panel === 'Actions') {
@@ -270,12 +473,40 @@ export function Picker({ panel, anchor, remove }: PickerProps) {
         anchor={anchor}
         label="Card actions"
         align="right"
-        width={232}
+        width={268}
         portal={false}
         onClose={dismiss}
       >
-        {({ onRowEnter }) => (
+        {({ onRowEnter, clearHighlight }) => (
           <>
+            <SmokedSubmenu
+              expanded={copyOpen}
+              trigger={
+                <SmokedMenuRow
+                  icon={<Copy />}
+                  label="Copy card"
+                  chevron
+                  expanded={copyOpen}
+                  onEnter={onRowEnter}
+                  onClick={() => {
+                    clearHighlight();
+                    setCopyOpen((v) => !v);
+                  }}
+                />
+              }
+            >
+              <CopyCardForm />
+            </SmokedSubmenu>
+            <SmokedMenuRow
+              icon={<Link2 />}
+              label="Copy link"
+              onEnter={onRowEnter}
+              onClick={() => {
+                void navigator.clipboard?.writeText(window.location.href);
+                dismiss();
+                notify('Card link copied.');
+              }}
+            />
             <SmokedMenuRow
               icon={<Archive />}
               label="Archive"
@@ -299,7 +530,7 @@ export function Picker({ panel, anchor, remove }: PickerProps) {
     );
   }
 
-  const assignedMember = card.members.find((m) => m.id === card.assigneeId);
+  const assignedCount = card.assigneeIds.length;
   const doneChecklist = card.checklist.filter((i) => i.completed).length;
 
   function toggle(section: ExpandableSection) {
@@ -344,12 +575,8 @@ export function Picker({ panel, anchor, remove }: PickerProps) {
             trigger={
               <SmokedMenuRow
                 icon={<UserRoundPlus />}
-                label="Assignee"
-                value={
-                  assignedMember
-                    ? assignedMember.email.split('@')[0]
-                    : 'Unassigned'
-                }
+                label="Members"
+                value={assignedCount > 0 ? String(assignedCount) : 'None'}
                 chevron
                 expanded={expanded === 'Members'}
                 onEnter={onRowEnter}
@@ -368,7 +595,7 @@ export function Picker({ panel, anchor, remove }: PickerProps) {
             trigger={
               <SmokedMenuRow
                 icon={<Clock />}
-                label="Due date"
+                label="Dates"
                 value={card.dueDate ? displayDate(card.dueDate) : 'None'}
                 chevron
                 expanded={expanded === 'Dates'}
@@ -383,17 +610,55 @@ export function Picker({ panel, anchor, remove }: PickerProps) {
             <Dates />
           </SmokedSubmenu>
 
-          <SmokedMenuRow
-            icon={<SquareCheckBig />}
-            label="Checklist"
-            value={
-              card.checklist.length > 0
-                ? `${doneChecklist}/${card.checklist.length}`
-                : 'Add'
+          <SmokedSubmenu
+            expanded={expanded === 'Checklist'}
+            trigger={
+              <SmokedMenuRow
+                icon={<SquareCheckBig />}
+                label="Checklist"
+                value={
+                  card.checklist.length > 0
+                    ? `${doneChecklist}/${card.checklist.length}`
+                    : 'Add'
+                }
+                chevron
+                expanded={expanded === 'Checklist'}
+                onEnter={onRowEnter}
+                onClick={() => {
+                  clearHighlight();
+                  toggle('Checklist');
+                }}
+              />
             }
-            onEnter={onRowEnter}
-            onClick={addItem}
-          />
+          >
+            <AddChecklistForm />
+          </SmokedSubmenu>
+
+          <SmokedSubmenu
+            expanded={expanded === 'Cover'}
+            trigger={
+              <SmokedMenuRow
+                icon={<ImageIcon />}
+                label="Cover"
+                value={
+                  card.coverAttachmentId
+                    ? 'Image'
+                    : card.coverColor
+                      ? 'Color'
+                      : 'None'
+                }
+                chevron
+                expanded={expanded === 'Cover'}
+                onEnter={onRowEnter}
+                onClick={() => {
+                  clearHighlight();
+                  toggle('Cover');
+                }}
+              />
+            }
+          >
+            <CoverPicker />
+          </SmokedSubmenu>
 
           <SmokedSubmenu
             expanded={expanded === 'Attachment'}

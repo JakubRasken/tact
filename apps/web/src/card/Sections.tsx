@@ -1,21 +1,30 @@
 import { lazy, Suspense, useState } from 'react';
 import {
   AlignLeft,
-  Paperclip,
-  Plus,
   Download,
   FileText,
+  Image as ImageIcon,
+  MessageSquare,
+  Paperclip,
+  Plus,
   SquareCheckBig,
   Trash2,
-  MessageSquare,
   X,
 } from 'lucide-react';
-import type { ChecklistItem } from '@tact/shared';
+import type { ChecklistGroup, ChecklistItem, Comment } from '@tact/shared';
 import { useCard } from './model';
 import { Avatar } from './Badges';
 import s from './Card.module.css';
 
 const Markdown = lazy(() => import('react-markdown'));
+
+const IMAGE_MIME = new Set([
+  'image/png',
+  'image/jpeg',
+  'image/webp',
+  'image/gif',
+  'image/avif',
+]);
 
 export function Description() {
   const { card, patch, pending } = useCard();
@@ -171,25 +180,97 @@ function Item({ item }: { item: ChecklistItem }) {
   );
 }
 
-export function Checklist({
-  adding,
-  stop,
+function ChecklistBlock({
+  group,
+  items,
 }: {
-  adding: boolean;
-  stop: () => void;
+  group: ChecklistGroup | null;
+  items: ChecklistItem[];
 }) {
-  const { card, pending, write, addItem } = useCard();
+  const { card, pending, write, confirm } = useCard();
+  const [adding, setAdding] = useState(false);
   const [title, setTitle] = useState('');
-  const total = card.checklist.length;
-  const done = card.checklist.filter((item) => item.completed).length;
+  const [hideChecked, setHideChecked] = useState(false);
+  const [editingTitle, setEditingTitle] = useState<string>();
+
+  const total = items.length;
+  const done = items.filter((item) => item.completed).length;
   const percent = total ? Math.round((done / total) * 100) : 0;
-  if (!total && !adding) return null;
+  const visibleItems = hideChecked
+    ? items.filter((item) => !item.completed)
+    : items;
+
   return (
     <section>
       <div className={s.sectionHead}>
         <SquareCheckBig />
-        <h3>Checklist</h3>
+        {group && editingTitle !== undefined ? (
+          <form
+            className={s.inlineTitleForm}
+            onSubmit={async (e) => {
+              e.preventDefault();
+              if (
+                editingTitle.trim() &&
+                (await write({
+                  path: '/checklists/' + group.id,
+                  method: 'PATCH',
+                  body: { title: editingTitle.trim() },
+                }))
+              ) {
+                setEditingTitle(undefined);
+              }
+            }}
+          >
+            <input
+              autoFocus
+              aria-label="Checklist title"
+              maxLength={200}
+              value={editingTitle}
+              onChange={(e) => setEditingTitle(e.target.value)}
+              onBlur={() => setEditingTitle(undefined)}
+            />
+          </form>
+        ) : group ? (
+          <h3>
+            <button
+              type="button"
+              onClick={() => setEditingTitle(group.title)}
+            >
+              {group.title}
+            </button>
+          </h3>
+        ) : (
+          <h3>Checklist</h3>
+        )}
+        {done > 0 && (
+          <button
+            type="button"
+            className={s.mini}
+            onClick={() => setHideChecked((v) => !v)}
+          >
+            {hideChecked ? `Show checked (${done})` : 'Hide checked'}
+          </button>
+        )}
+        {group && (
+          <button
+            type="button"
+            className={s.mini}
+            onClick={() =>
+              confirm(
+                `Delete "${group.title}" checklist?`,
+                () =>
+                  void write({
+                    path: '/checklists/' + group.id,
+                    method: 'DELETE',
+                  }),
+              )
+            }
+          >
+            Delete
+          </button>
+        )}
       </div>
+
       <div className={`${s.progress} tabular`}>
         <span>{percent}%</span>
         <progress
@@ -199,9 +280,11 @@ export function Checklist({
           data-done={total > 0 && total === done}
         />
       </div>
-      {card.checklist.map((item) => (
+
+      {visibleItems.map((item) => (
         <Item key={item.id} item={item} />
       ))}
+
       <div className={s.indent}>
         {adding ? (
           <form
@@ -212,11 +295,14 @@ export function Checklist({
                 (await write({
                   path: '/cards/' + card.id + '/checklist',
                   method: 'POST',
-                  body: { title },
+                  body: {
+                    title,
+                    ...(group ? { checklistId: group.id } : {}),
+                  },
                 }))
               ) {
                 setTitle('');
-                stop();
+                setAdding(false);
               }
             }}
           >
@@ -237,7 +323,7 @@ export function Checklist({
                 type="button"
                 className="subtle"
                 onClick={() => {
-                  stop();
+                  setAdding(false);
                   setTitle('');
                 }}
               >
@@ -246,7 +332,11 @@ export function Checklist({
             </div>
           </form>
         ) : (
-          <button className={s.mini} onClick={addItem}>
+          <button
+            type="button"
+            className={s.mini}
+            onClick={() => setAdding(true)}
+          >
             Add an item
           </button>
         )}
@@ -255,8 +345,28 @@ export function Checklist({
   );
 }
 
+export function Checklists() {
+  const { card } = useCard();
+  const ungrouped = card.checklist.filter((item) => !item.checklistId);
+
+  return (
+    <>
+      {ungrouped.length > 0 && (
+        <ChecklistBlock group={null} items={ungrouped} />
+      )}
+      {card.checklists.map((group) => (
+        <ChecklistBlock
+          key={group.id}
+          group={group}
+          items={card.checklist.filter((item) => item.checklistId === group.id)}
+        />
+      ))}
+    </>
+  );
+}
+
 export function Files() {
-  const { card, write, confirm, open } = useCard();
+  const { card, write, patch, confirm, open, pending } = useCard();
   if (!card.attachments.length) return null;
   return (
     <section>
@@ -272,47 +382,166 @@ export function Files() {
         </button>
       </div>
       <div className={s.indent}>
-        {card.attachments.map((file) => (
-          <div key={file.id} className={s.file}>
-            <a
-              href={'/api/attachments/' + file.id + '/download'}
-              download={file.filename}
-              title={file.filename}
-            >
-              <FileText />
-              <span className="truncate">{file.filename}</span>
-              <small>
-                {file.size >= 1048576
-                  ? (file.size / 1048576).toFixed(1) + ' MB'
-                  : Math.ceil(file.size / 1024) + ' KB'}
-              </small>
-              <Download />
-            </a>
-            <button
-              className="icon"
-              aria-label={'Delete ' + file.filename}
-              onClick={() =>
-                confirm(
-                  'Permanently delete this attachment?',
-                  () =>
-                    void write({
-                      path: '/attachments/' + file.id,
-                      method: 'DELETE',
-                    }),
-                )
-              }
-            >
-              <Trash2 />
-            </button>
-          </div>
-        ))}
+        {card.attachments.map((file) => {
+          const isImage = IMAGE_MIME.has(file.contentType);
+          const isCover = card.coverAttachmentId === file.id;
+          return (
+            <div key={file.id} className={s.file}>
+              <a
+                href={'/api/attachments/' + file.id + '/download'}
+                download={file.filename}
+                title={file.filename}
+              >
+                {isImage ? (
+                  <img
+                    className={s.fileThumb}
+                    src={'/api/attachments/' + file.id + '/preview'}
+                    alt=""
+                  />
+                ) : (
+                  <FileText />
+                )}
+                <span className="truncate">{file.filename}</span>
+                <small className="tabular">
+                  {file.size >= 1048576
+                    ? (file.size / 1048576).toFixed(1) + ' MB'
+                    : Math.ceil(file.size / 1024) + ' KB'}
+                </small>
+                <Download />
+              </a>
+              {isImage && (
+                <button
+                  type="button"
+                  className="icon"
+                  title={isCover ? 'Remove cover' : 'Make cover'}
+                  aria-label={isCover ? 'Remove cover' : 'Make cover'}
+                  aria-pressed={isCover}
+                  disabled={pending}
+                  onClick={() =>
+                    void patch({
+                      coverAttachmentId: isCover ? null : file.id,
+                      coverColor: null,
+                    })
+                  }
+                >
+                  <ImageIcon />
+                </button>
+              )}
+              <button
+                className="icon"
+                aria-label={'Delete ' + file.filename}
+                onClick={() =>
+                  confirm(
+                    'Permanently delete this attachment?',
+                    () =>
+                      void write({
+                        path: '/attachments/' + file.id,
+                        method: 'DELETE',
+                      }),
+                  )
+                }
+              >
+                <Trash2 />
+              </button>
+            </div>
+          );
+        })}
       </div>
     </section>
   );
 }
 
+function CommentItem({ comment }: { comment: Comment }) {
+  const { user, write, pending, confirm } = useCard();
+  const [editing, setEditing] = useState<string>();
+  const isAuthor = comment.userId === user.id;
+
+  return (
+    <article className={s.comment}>
+      <Avatar email={comment.email} />
+      <div>
+        <strong>{comment.email}</strong>
+        <time dateTime={comment.createdAt}>
+          {new Date(comment.createdAt).toLocaleString(undefined, {
+            dateStyle: 'medium',
+            timeStyle: 'short',
+          })}
+          {comment.updatedAt ? ' · edited' : ''}
+        </time>
+        {editing !== undefined ? (
+          <form
+            onSubmit={async (e) => {
+              e.preventDefault();
+              if (
+                editing.trim() &&
+                (await write({
+                  path: '/comments/' + comment.id,
+                  method: 'PATCH',
+                  body: { body: editing },
+                }))
+              ) {
+                setEditing(undefined);
+              }
+            }}
+          >
+            <textarea
+              autoFocus
+              aria-label="Edit comment"
+              maxLength={5000}
+              rows={3}
+              value={editing}
+              onChange={(e) => setEditing(e.target.value)}
+            />
+            <div className={s.row}>
+              <button
+                className="primary"
+                disabled={!editing.trim() || pending}
+              >
+                Save
+              </button>
+              <button
+                type="button"
+                className="subtle"
+                onClick={() => setEditing(undefined)}
+              >
+                Cancel
+              </button>
+            </div>
+          </form>
+        ) : (
+          <>
+            <p>{comment.body}</p>
+            {isAuthor && (
+              <div className={s.commentActions}>
+                <button type="button" onClick={() => setEditing(comment.body)}>
+                  Edit
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    confirm(
+                      'Delete this comment?',
+                      () =>
+                        void write({
+                          path: '/comments/' + comment.id,
+                          method: 'DELETE',
+                        }),
+                    )
+                  }
+                >
+                  Delete
+                </button>
+              </div>
+            )}
+          </>
+        )}
+      </div>
+    </article>
+  );
+}
+
 export function Comments({ hide }: { hide: () => void }) {
-  const { card, user, write, pending, confirm } = useCard();
+  const { card, write, pending } = useCard();
   const [body, setBody] = useState('');
   const [focused, setFocused] = useState(false);
   return (
@@ -368,35 +597,7 @@ export function Comments({ hide }: { hide: () => void }) {
         )}
       </form>
       {card.comments.map((comment) => (
-        <article key={comment.id} className={s.comment}>
-          <Avatar email={comment.email} />
-          <div>
-            <strong>{comment.email}</strong>
-            <time dateTime={comment.createdAt}>
-              {new Date(comment.createdAt).toLocaleString(undefined, {
-                dateStyle: 'medium',
-                timeStyle: 'short',
-              })}
-            </time>
-            <p>{comment.body}</p>
-            {comment.userId === user.id && (
-              <button
-                onClick={() =>
-                  confirm(
-                    'Delete this comment?',
-                    () =>
-                      void write({
-                        path: '/comments/' + comment.id,
-                        method: 'DELETE',
-                      }),
-                  )
-                }
-              >
-                Delete
-              </button>
-            )}
-          </div>
-        </article>
+        <CommentItem key={comment.id} comment={comment} />
       ))}
     </aside>
   );
