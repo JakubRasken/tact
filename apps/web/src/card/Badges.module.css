@@ -12,60 +12,69 @@
   font-weight: 660;
   letter-spacing: -0.02em;
 }
+
 .avatar[data-size='sm'] {
-  width: 26px;
-  height: 26px;
-  font-size: 11px;
+  width: 24px;
+  height: 24px;
+  font-size: 10.5px;
 }
+
 .chip {
   display: inline-block;
-  font-size: 13px;
-  font-weight: 580;
-  line-height: 28px;
+  font-size: 12px;
+  font-weight: 560;
+  line-height: 24px;
   max-width: 100%;
-  padding: 0 10px;
-  border-radius: 4px;
+  padding: 0 9px;
+  border-radius: 7px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
   vertical-align: middle;
 }
+
 .badges {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
   margin-top: 12px;
-  gap: 6px 12px;
-  color: var(--muted);
+  gap: 6px 11px;
+  color: var(--text-secondary);
   font-size: 12px;
 }
+
 .badges > span:not(.avatar) {
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  font-weight: 500;
+  font-weight: 490;
   line-height: 21px;
-  border-radius: 4px;
+  border-radius: 6px;
 }
+
 .badges .avatar {
-  width: 24px;
-  height: 24px;
+  width: 22px;
+  height: 22px;
   margin-left: auto;
-  font-size: 11px;
+  font-size: 10px;
 }
+
 .badges svg {
-  width: 14px;
-  height: 14px;
+  width: 13.5px;
+  height: 13.5px;
 }
+
 .late,
 .done {
-  padding: 0 6px;
+  padding: 0 7px;
 }
+
 .late {
   background: var(--danger-soft);
   color: var(--danger);
 }
+
 .done {
-  background: #baf3db;
-  color: #164b35;
+  background: var(--success-soft);
+  color: var(--success);
 }

@@ -257,7 +257,7 @@ function Lane({
         >
           <GripVertical />
           <span className="truncate">{list.title}</span>
-          <small>({list.cards.length})</small>
+          <small className="tabular">{list.cards.length}</small>
         </button>
         <button
           className="icon"

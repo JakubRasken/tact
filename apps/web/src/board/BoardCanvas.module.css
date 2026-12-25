@@ -2,34 +2,41 @@
   flex: 1;
   min-height: 0;
   display: flex;
-  gap: 14px;
+  align-items: flex-start;
+  gap: 16px;
   overflow-x: auto;
+  overflow-y: hidden;
   overscroll-behavior-x: contain;
-  padding: 22px 26px 0;
-  scroll-padding: 26px;
+  padding: 12px 32px 24px;
+  scroll-padding: 32px;
+  scrollbar-width: thin;
 }
+
 .lane,
 .add {
-  flex: 0 0 clamp(268px, 21vw, 320px);
+  flex: 0 0 clamp(276px, 22vw, 312px);
   min-width: 0;
   position: relative;
 }
+
 .add:has(.newList) {
-  flex-basis: 146px;
+  flex-basis: 158px;
 }
+
 .lane {
+  max-height: 100%;
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 10px;
+  padding: 10px;
+  background: var(--surface-lane);
+  border: 1px solid var(--border-hairline);
+  border-radius: 18px;
+  transition:
+    border-color 180ms var(--ease-spring),
+    opacity 180ms var(--ease-spring);
 }
-.heading,
-.newList,
-.face,
-.composer {
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: 9px;
-}
+
 .heading,
 .newList,
 .handle,
@@ -38,194 +45,277 @@
   display: flex;
   align-items: center;
 }
-.heading,
-.newList {
-  min-height: 46px;
-  padding: 5px 6px;
-  gap: 1px;
-  font-weight: 520;
-}
+
 .heading {
   position: relative;
+  min-height: 36px;
+  padding: 2px 2px 2px 4px;
+  gap: 2px;
+  font-weight: 570;
 }
+
 .handle {
   flex: 1;
   min-width: 0;
   text-align: left;
   gap: 7px;
-  padding: 6px 3px;
+  padding: 5px 4px;
+  border-radius: var(--radius-xs);
   cursor: grab;
+  color: var(--text-primary);
+  font-size: 13.5px;
+  letter-spacing: -0.015em;
 }
+
 .handle svg {
-  color: var(--muted);
-  width: 16px;
+  color: var(--text-muted);
+  width: 15px;
+  height: 15px;
+  transition: color 160ms var(--ease-spring);
 }
+
+.handle:hover svg {
+  color: var(--text-secondary);
+}
+
 .handle small {
-  font-size: 13px;
-  font-weight: 430;
-  color: var(--muted);
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--text-muted);
+  margin-left: 2px;
 }
+
 .handle,
 .task {
   user-select: none;
   -webkit-touch-callout: none;
 }
+
 .newList {
   justify-content: center;
   width: 100%;
+  min-height: 48px;
+  padding: 0 14px;
   gap: 7px;
   font-size: 13px;
-  color: var(--muted);
-  background: var(--surface-2);
-  border-style: dashed;
-  border-color: var(--border-strong);
+  font-weight: 520;
+  color: var(--text-secondary);
+  background: rgba(255, 255, 255, 0.02);
+  border: 1px dashed var(--border-strong);
+  border-radius: 18px;
 }
+
 .newList:hover {
-  background: var(--hover);
-  color: var(--text);
+  background: rgba(255, 255, 255, 0.055);
+  border-color: rgba(255, 255, 255, 0.24);
+  color: var(--text-primary);
 }
+
 .stack,
 .overlay {
   display: flex;
   flex-direction: column;
   gap: 10px;
 }
+
 .stack {
-  overflow: auto;
+  overflow-y: auto;
   scrollbar-width: thin;
-  padding: 6px 0 26px;
-  margin-top: -6px;
+  padding: 2px 0 4px;
+  min-height: 24px;
 }
+
 .task {
   flex-shrink: 0;
   position: relative;
   text-align: left;
   cursor: grab;
-  border-radius: 9px;
+  border-radius: var(--radius-lg);
 }
+
 .task:focus-visible {
-  outline-offset: -2px;
+  outline-offset: 2px;
 }
+
+/* Flat dark card, 1px hairline border, large radius (Reference 1) */
 .face {
   display: block;
-  padding: 15px;
+  padding: 15px 16px;
+  background: var(--surface-card);
+  border: 1px solid var(--border-hairline);
+  border-radius: var(--radius-lg);
   overflow-wrap: anywhere;
   transition:
-    border-color 0.15s,
-    background 0.15s;
+    border-color 180ms var(--ease-spring),
+    background-color 180ms var(--ease-spring),
+    transform 180ms var(--ease-spring);
 }
+
 .task:hover .face {
   border-color: var(--border-strong);
-  background: var(--hover);
+  background: var(--surface-card-hover);
 }
+
 .title {
-  font-weight: 550;
+  font-size: 14px;
+  line-height: 1.42;
+  font-weight: 540;
+  letter-spacing: -0.014em;
+  color: var(--text-primary);
   justify-content: space-between;
   align-items: flex-start;
   gap: 8px;
 }
+
 .title svg {
   width: 14px;
   height: 14px;
-  color: var(--muted);
+  color: var(--text-secondary);
   opacity: 0;
   margin-top: 3px;
+  transition: opacity 160ms var(--ease-spring);
 }
-.task:hover svg,
-.task:focus-visible svg {
+
+.task:hover .title svg,
+.task:focus-visible .title svg {
   opacity: 1;
 }
+
+.title[data-completed='true'] {
+  color: var(--text-secondary);
+  text-decoration: line-through;
+}
+
 .preview {
   display: -webkit-box;
   overflow: hidden;
   -webkit-line-clamp: 2;
   -webkit-box-orient: vertical;
-  color: var(--muted);
+  color: var(--text-secondary);
   font-size: 13px;
-  line-height: 1.55;
-  margin-top: 8px;
+  line-height: 1.5;
+  margin-top: 7px;
 }
-.composer {
-  padding: 10px;
-  flex-shrink: 0;
-}
-.composer div {
-  gap: 6px;
-  margin-top: 9px;
-}
-.overlay {
-  pointer-events: none;
-  transform: rotate(1.5deg);
-}
-.overlay .face,
-.overlay .heading {
-  box-shadow: var(--shadow);
-  border-color: var(--border-strong);
-}
-.overlay .heading {
-  padding-left: 12px;
-  gap: 8px;
-  overflow: hidden;
-}
-.lane[data-dragging='true'],
-.task[data-dragging='true'] {
-  opacity: 0.32;
-}
-.lane[data-marker]::after,
-.task[data-before='true']::before,
-.end {
-  background: var(--accent);
-  border-radius: 3px;
-  content: '';
-}
-.lane[data-marker]::after {
-  position: absolute;
-  top: 0;
-  bottom: 24px;
-  width: 2px;
-}
-.lane[data-marker='left']::after {
-  left: -8px;
-}
-.lane[data-marker='right']::after {
-  right: -8px;
-}
-.task[data-before='true']::before {
-  position: absolute;
-  top: -6px;
-  left: 0;
-  right: 0;
-  height: 2px;
-}
-.end {
-  margin-top: -6px;
-  min-height: 2px;
-}
-@media (max-width: 760px) {
-  .canvas {
-    padding: 16px 16px 0;
-    scroll-padding: 16px;
-  }
-  .lane,
-  .add {
-    flex-basis: min(82vw, 304px);
-  }
-  .heading {
-    min-height: 48px;
-  }
-}
+
 .labelSet {
   display: flex;
   flex-wrap: wrap;
-  gap: 4px;
-  margin-bottom: 8px;
+  gap: 5px;
+  margin-bottom: 9px;
 }
+
 .labelSet > span {
   font-size: 11px;
-  line-height: 18px;
-  padding: 0 6px;
+  line-height: 19px;
+  padding: 0 7px;
+  border-radius: 6px;
 }
-.title[data-completed='true'] {
-  color: var(--muted);
-  text-decoration: line-through;
+
+.composer {
+  padding: 12px;
+  flex-shrink: 0;
+  background: var(--surface-card);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-lg);
+}
+
+.composer div {
+  gap: 6px;
+  margin-top: 10px;
+}
+
+/* Drag lift overlay: slight scale, smoked glass specular edge & deep shadow */
+.overlay {
+  pointer-events: none;
+  transform: scale(1.025) rotate(1deg);
+  transition: transform 180ms var(--ease-spring);
+}
+
+.overlay .face {
+  background: var(--glass-menu-bg);
+  backdrop-filter: blur(22px) saturate(180%);
+  -webkit-backdrop-filter: blur(22px) saturate(180%);
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  box-shadow: var(--glass-menu-shadow), var(--glass-menu-edge);
+}
+
+.overlay .heading {
+  padding: 10px 12px;
+  gap: 8px;
+  overflow: hidden;
+  border-radius: var(--radius-md);
+  background: var(--glass-menu-bg);
+  backdrop-filter: blur(22px) saturate(180%);
+  -webkit-backdrop-filter: blur(22px) saturate(180%);
+  border: 1px solid rgba(255, 255, 255, 0.20);
+  box-shadow: var(--glass-menu-shadow), var(--glass-menu-edge);
+}
+
+/* Glass placeholder for source card/lane during drag */
+.task[data-dragging='true'] .face {
+  background: rgba(255, 255, 255, 0.045);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  border: 1px dashed rgba(255, 255, 255, 0.22);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.09);
+}
+
+.task[data-dragging='true'] .face > * {
+  opacity: 0.14;
+}
+
+.lane[data-dragging='true'] {
+  background: rgba(255, 255, 255, 0.03);
+  border: 1px dashed rgba(255, 255, 255, 0.20);
+  opacity: 0.42;
+}
+
+.lane[data-marker]::after,
+.task[data-before='true']::before,
+.end {
+  background: rgba(245, 245, 247, 0.88);
+  box-shadow: 0 0 12px rgba(245, 245, 247, 0.36);
+  border-radius: 3px;
+  content: '';
+}
+
+.lane[data-marker]::after {
+  position: absolute;
+  top: 4px;
+  bottom: 4px;
+  width: 2px;
+}
+
+.lane[data-marker='left']::after {
+  left: -9px;
+}
+
+.lane[data-marker='right']::after {
+  right: -9px;
+}
+
+.task[data-before='true']::before {
+  position: absolute;
+  top: -6px;
+  left: 4px;
+  right: 4px;
+  height: 2px;
+}
+
+.end {
+  margin: -4px 4px 0;
+  min-height: 2px;
+}
+
+@media (max-width: 760px) {
+  .canvas {
+    padding: 10px 16px 20px;
+    scroll-padding: 16px;
+    gap: 12px;
+  }
+
+  .lane,
+  .add {
+    flex-basis: min(84vw, 304px);
+  }
 }

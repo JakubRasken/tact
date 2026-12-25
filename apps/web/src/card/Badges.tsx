@@ -71,7 +71,7 @@ export function CardBadges({ card }: { card: Card }) {
     return null;
   const overdue = card.dueDate && card.dueDate < localDay() && !card.completed;
   return (
-    <span className={s.badges}>
+    <span className={`${s.badges} tabular`}>
       {(card.completed || card.dueDate) && (
         <span
           className={card.completed ? s.done : overdue ? s.late : undefined}
@@ -102,7 +102,7 @@ export function CardBadges({ card }: { card: Card }) {
           {meta.done}/{meta.total}
         </span>
       )}
-      {meta.assigneeEmail && <Avatar email={meta.assigneeEmail} />}
+      {meta.assigneeEmail && <Avatar email={meta.assigneeEmail} size="sm" />}
     </span>
   );
 }
