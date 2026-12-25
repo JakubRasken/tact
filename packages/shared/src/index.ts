@@ -28,15 +28,22 @@ const DescriptionSchema = z
   .string()
   .max(20000, 'Description must be 20000 characters or fewer.');
 
+const HexColorSchema = z.string().regex(/^#[0-9a-f]{6}$/i);
+
 export const RoleSchema = z.enum(['owner', 'member']);
 export type Role = z.infer<typeof RoleSchema>;
+
 export const BoardSchema = z.object({
   id: z.string(),
   title: z.string(),
   role: RoleSchema,
+  description: z.string().optional(),
+  starred: z.boolean().optional(),
 });
 
 export type Board = z.infer<typeof BoardSchema>;
+
+export const StarBoardSchema = z.object({ starred: z.boolean() }).strict();
 export const ChangeRoleSchema = z.object({ role: RoleSchema }).strict();
 export const AddMemberSchema = z
   .object({
@@ -45,6 +52,7 @@ export const AddMemberSchema = z
   })
   .strict();
 export type BoardMember = Member & { role: Role };
+
 export const SearchQuerySchema = z.object({
   q: TitleSchema,
   offset: z.coerce.number().int().nonnegative().default(0),
@@ -68,10 +76,11 @@ export const ListSchema = z.object({
 export type List = z.infer<typeof ListSchema>;
 
 export const MAX_ATTACHMENT_BYTES = 10 * 1024 * 1024;
+
 export const LabelInputSchema = z
   .object({
     name: z.string().trim().min(1).max(64),
-    color: z.string().regex(/^#[0-9a-f]{6}$/i),
+    color: HexColorSchema,
   })
   .strict();
 export const LabelSchema = LabelInputSchema.extend({
@@ -79,22 +88,47 @@ export const LabelSchema = LabelInputSchema.extend({
   boardId: z.string(),
 });
 export type Label = z.infer<typeof LabelSchema>;
+
 export const MemberSchema = UserSchema.pick({ id: true, email: true });
 export type Member = z.infer<typeof MemberSchema>;
-export const ChecklistInputSchema = z.object({ title: TitleSchema }).strict();
-export const ChecklistUpdateSchema = ChecklistInputSchema.partial()
-  .extend({ completed: z.boolean().optional() })
+
+export const ChecklistGroupInputSchema = z
+  .object({ title: TitleSchema })
+  .strict();
+export type ChecklistGroup = {
+  id: string;
+  cardId: string;
+  title: string;
+  position: number;
+};
+
+export const ChecklistInputSchema = z
+  .object({
+    title: TitleSchema,
+    checklistId: z.string().min(1).nullable().optional(),
+  })
+  .strict();
+export const ChecklistUpdateSchema = z
+  .object({
+    title: TitleSchema.optional(),
+    completed: z.boolean().optional(),
+  })
+  .strict()
   .refine((value) => Object.keys(value).length > 0);
+
 export const CommentInputSchema = z
   .object({ body: z.string().trim().min(1).max(5000) })
   .strict();
+
 export type ChecklistItem = {
   id: string;
   cardId: string;
+  checklistId?: string | null;
   title: string;
   completed: boolean;
   position: number;
 };
+
 export type Comment = {
   id: string;
   cardId: string;
@@ -102,7 +136,9 @@ export type Comment = {
   email: string;
   body: string;
   createdAt: string;
+  updatedAt?: string | null;
 };
+
 export type Attachment = {
   id: string;
   cardId: string;
@@ -119,12 +155,17 @@ export const CardSchema = z.object({
   title: z.string(),
   description: z.string(),
   completed: z.boolean(),
+  startDate: z.iso.date().nullable().optional(),
   dueDate: z.iso.date().nullable(),
   assigneeId: z.uuid().nullable(),
+  assigneeIds: z.array(z.uuid()).optional(),
+  coverColor: HexColorSchema.nullable().optional(),
+  coverAttachmentId: z.string().nullable().optional(),
   badges: z
     .object({
       labels: z.array(LabelSchema),
       assigneeEmail: z.string().nullable(),
+      assignees: z.array(MemberSchema).optional(),
       total: z.number(),
       done: z.number(),
       comments: z.number(),
@@ -140,6 +181,8 @@ export type CardDetail = Card & {
   labels: Label[];
   availableLabels: Label[];
   members: Member[];
+  assigneeIds: string[];
+  checklists: ChecklistGroup[];
   checklist: ChecklistItem[];
   comments: Comment[];
   attachments: Attachment[];
@@ -151,8 +194,14 @@ export const BoardDetailSchema = BoardSchema.extend({
 
 export type BoardDetail = z.infer<typeof BoardDetailSchema>;
 
+export type ArchivedItems = {
+  lists: List[];
+  cards: Array<Card & { listTitle: string }>;
+};
+
 export const CreateBoardInputSchema = z.object({
   title: TitleSchema,
+  description: DescriptionSchema.optional(),
 });
 
 export type CreateBoardInput = z.infer<typeof CreateBoardInputSchema>;
@@ -160,12 +209,16 @@ export type CreateBoardInput = z.infer<typeof CreateBoardInputSchema>;
 export const UpdateBoardInputSchema = z
   .object({
     title: TitleSchema.optional(),
+    description: DescriptionSchema.optional(),
     archived: z.literal(true).optional(),
   })
   .refine(
-    (value) => value.title !== undefined || value.archived !== undefined,
+    (value) =>
+      value.title !== undefined ||
+      value.description !== undefined ||
+      value.archived !== undefined,
     {
-      message: 'Provide a title or set archived to true.',
+      message: 'Provide a title, description, or set archived to true.',
     },
   );
 
@@ -198,6 +251,24 @@ export const MoveListInputSchema = z.object({
 
 export type MoveListInput = z.infer<typeof MoveListInputSchema>;
 
+export const CopyListInputSchema = z
+  .object({
+    title: TitleSchema.optional(),
+  })
+  .strict();
+
+export const SortListInputSchema = z
+  .object({
+    by: z.enum(['dueDate', 'title', 'newest', 'oldest']),
+  })
+  .strict();
+
+export const MoveListCardsInputSchema = z
+  .object({
+    targetListId: z.string().min(1),
+  })
+  .strict();
+
 export const CreateCardInputSchema = z
   .object({
     title: TitleSchema,
@@ -213,7 +284,10 @@ export const UpdateCardInputSchema = z
     description: DescriptionSchema.optional(),
     completed: z.boolean().optional(),
     assigneeId: z.uuid().nullable().optional(),
+    startDate: z.iso.date().nullable().optional(),
     dueDate: z.iso.date().nullable().optional(),
+    coverColor: HexColorSchema.nullable().optional(),
+    coverAttachmentId: z.string().min(1).nullable().optional(),
     archived: z.literal(true).optional(),
   })
   .strict()
@@ -230,5 +304,12 @@ export const MoveCardInputSchema = z.object({
 });
 
 export type MoveCardInput = z.infer<typeof MoveCardInputSchema>;
+
+export const CopyCardInputSchema = z
+  .object({
+    title: TitleSchema.optional(),
+    listId: z.string().min(1).optional(),
+  })
+  .strict();
 
 export * from './positioning';

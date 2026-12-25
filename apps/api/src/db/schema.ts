@@ -18,6 +18,7 @@ export const boards = sqliteTable(
   {
     id: text('id').primaryKey(),
     title: text('title').notNull(),
+    description: text('description').notNull().default(''),
     createdAt: text('created_at').notNull(),
     updatedAt: text('updated_at').notNull(),
     archivedAt: text('archived_at'),
@@ -35,6 +36,7 @@ export const boardMembers = sqliteTable(
       .notNull()
       .references(() => users.id, { onDelete: 'cascade' }),
     role: text('role', { enum: ['owner', 'member'] }).notNull(),
+    starred: integer('starred', { mode: 'boolean' }).notNull().default(false),
     createdAt: text('created_at').notNull(),
   },
   (table) => [
@@ -75,6 +77,7 @@ export const cards = sqliteTable(
       .references(() => lists.id, { onDelete: 'cascade' }),
     title: text('title').notNull(),
     description: text('description').notNull(),
+    startDate: text('start_date'),
     dueDate: text('due_date'),
     completed: integer('completed', { mode: 'boolean' })
       .notNull()
@@ -82,6 +85,8 @@ export const cards = sqliteTable(
     assigneeId: text('assignee_id').references(() => users.id, {
       onDelete: 'set null',
     }),
+    coverColor: text('cover_color'),
+    coverAttachmentId: text('cover_attachment_id'),
     position: real('position').notNull(),
     createdAt: text('created_at').notNull(),
     updatedAt: text('updated_at').notNull(),
@@ -93,6 +98,22 @@ export const cards = sqliteTable(
       table.archivedAt,
       table.position,
     ),
+  ],
+);
+
+export const cardMembers = sqliteTable(
+  'card_members',
+  {
+    cardId: text('card_id')
+      .notNull()
+      .references(() => cards.id, { onDelete: 'cascade' }),
+    userId: text('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+  },
+  (table) => [
+    primaryKey({ columns: [table.cardId, table.userId] }),
+    index('card_members_user_idx').on(table.userId),
   ],
 );
 
@@ -113,6 +134,7 @@ const cardRef = () =>
   text('card_id')
     .notNull()
     .references(() => cards.id, { onDelete: 'cascade' });
+
 export const cardLabels = sqliteTable(
   'card_labels',
   {
@@ -127,18 +149,35 @@ export const cardLabels = sqliteTable(
   ],
 );
 
+export const checklists = sqliteTable(
+  'checklists',
+  {
+    id: text('id').primaryKey(),
+    cardId: cardRef(),
+    title: text('title').notNull(),
+    position: integer('position').notNull(),
+  },
+  (t) => [index('checklists_card_idx').on(t.cardId, t.position)],
+);
+
 export const checklistItems = sqliteTable(
   'checklist_items',
   {
     id: text('id').primaryKey(),
     cardId: cardRef(),
+    checklistId: text('checklist_id').references(() => checklists.id, {
+      onDelete: 'cascade',
+    }),
     title: text('title').notNull(),
     completed: integer('completed', { mode: 'boolean' })
       .notNull()
       .default(false),
     position: integer('position').notNull(),
   },
-  (t) => [index('checklist_order_idx').on(t.cardId, t.position)],
+  (t) => [
+    index('checklist_order_idx').on(t.cardId, t.position),
+    index('checklist_items_group_idx').on(t.checklistId, t.position),
+  ],
 );
 
 export const comments = sqliteTable(
@@ -151,6 +190,7 @@ export const comments = sqliteTable(
       .references(() => users.id),
     body: text('body').notNull(),
     createdAt: text('created_at').notNull(),
+    updatedAt: text('updated_at'),
   },
   (t) => [index('comments_card_idx').on(t.cardId, t.createdAt)],
 );

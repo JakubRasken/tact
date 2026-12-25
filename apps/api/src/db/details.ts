@@ -1,12 +1,20 @@
 import { and, asc, desc, eq, isNull, sql } from 'drizzle-orm';
-import type { Card, CardDetail, Label, Attachment } from '@tact/shared';
+import type {
+  Attachment,
+  Card,
+  CardDetail,
+  Label,
+  Member,
+} from '@tact/shared';
 import type { Db } from './client';
 import {
   attachments,
   boardMembers,
-  cards,
   cardLabels,
+  cardMembers,
+  cards,
   checklistItems,
+  checklists,
   comments,
   labels,
   lists,
@@ -32,8 +40,11 @@ export function toCard({
   description,
   completed,
   position,
+  startDate,
   dueDate,
   assigneeId,
+  coverColor,
+  coverAttachmentId,
 }: typeof cards.$inferSelect): Card {
   return {
     id,
@@ -42,8 +53,11 @@ export function toCard({
     description,
     completed,
     position,
+    startDate: startDate ?? null,
     dueDate,
     assigneeId,
+    coverColor: coverColor ?? null,
+    coverAttachmentId: coverAttachmentId ?? null,
   };
 }
 
@@ -52,46 +66,69 @@ export async function cardDetail(
   row: typeof cards.$inferSelect,
   boardId: string,
 ): Promise<CardDetail> {
-  const [members, availableLabels, selected, checklist, discussion, files] =
-    await db.batch([
-      db
-        .select({ id: users.id, email: users.email })
-        .from(boardMembers)
-        .innerJoin(users, eq(users.id, boardMembers.userId))
-        .where(eq(boardMembers.boardId, boardId))
-        .orderBy(asc(users.email)),
-      db
-        .select()
-        .from(labels)
-        .where(eq(labels.boardId, boardId))
-        .orderBy(asc(labels.name)),
-      db
-        .select({ id: cardLabels.labelId })
-        .from(cardLabels)
-        .where(eq(cardLabels.cardId, row.id)),
-      db
-        .select()
-        .from(checklistItems)
-        .where(eq(checklistItems.cardId, row.id))
-        .orderBy(asc(checklistItems.position)),
-      db
-        .select({ comment: comments, email: users.email })
-        .from(comments)
-        .innerJoin(users, eq(users.id, comments.userId))
-        .where(eq(comments.cardId, row.id))
-        .orderBy(desc(comments.createdAt)),
-      db
-        .select()
-        .from(attachments)
-        .where(eq(attachments.cardId, row.id))
-        .orderBy(desc(attachments.createdAt)),
-    ]);
+  const [
+    members,
+    availableLabels,
+    selected,
+    assignedRows,
+    checklistGroups,
+    checklist,
+    discussion,
+    files,
+  ] = await db.batch([
+    db
+      .select({ id: users.id, email: users.email })
+      .from(boardMembers)
+      .innerJoin(users, eq(users.id, boardMembers.userId))
+      .where(eq(boardMembers.boardId, boardId))
+      .orderBy(asc(users.email)),
+    db
+      .select()
+      .from(labels)
+      .where(eq(labels.boardId, boardId))
+      .orderBy(asc(labels.name)),
+    db
+      .select({ id: cardLabels.labelId })
+      .from(cardLabels)
+      .where(eq(cardLabels.cardId, row.id)),
+    db
+      .select({ userId: cardMembers.userId })
+      .from(cardMembers)
+      .where(eq(cardMembers.cardId, row.id)),
+    db
+      .select()
+      .from(checklists)
+      .where(eq(checklists.cardId, row.id))
+      .orderBy(asc(checklists.position)),
+    db
+      .select()
+      .from(checklistItems)
+      .where(eq(checklistItems.cardId, row.id))
+      .orderBy(asc(checklistItems.position)),
+    db
+      .select({ comment: comments, email: users.email })
+      .from(comments)
+      .innerJoin(users, eq(users.id, comments.userId))
+      .where(eq(comments.cardId, row.id))
+      .orderBy(desc(comments.createdAt)),
+    db
+      .select()
+      .from(attachments)
+      .where(eq(attachments.cardId, row.id))
+      .orderBy(desc(attachments.createdAt)),
+  ]);
+
   const selectedIds = new Set(selected.map((l) => l.id));
+  const assigneeSet = new Set<string>(assignedRows.map((r) => r.userId));
+  if (row.assigneeId) assigneeSet.add(row.assigneeId);
+
   return {
     ...toCard(row),
     members,
+    assigneeIds: Array.from(assigneeSet),
     availableLabels,
     labels: availableLabels.filter((l) => selectedIds.has(l.id)),
+    checklists: checklistGroups,
     checklist,
     comments: discussion.map(({ comment, email }) => ({ ...comment, email })),
     attachments: files.map(publicAttachment),
@@ -105,7 +142,7 @@ export async function boardCards(db: Db, boardId: string): Promise<Card[]> {
     isNull(lists.archivedAt),
     isNull(cards.archivedAt),
   );
-  const [rows, links] = await db.batch([
+  const [rows, links, memberLinks] = await db.batch([
     db
       .select({
         card: cards,
@@ -128,15 +165,47 @@ export async function boardCards(db: Db, boardId: string): Promise<Card[]> {
       .innerJoin(lists, eq(lists.id, cards.listId))
       .where(and(active, eq(labels.boardId, boardId)))
       .orderBy(asc(labels.name)),
+    db
+      .select({ cardId: cardMembers.cardId, id: users.id, email: users.email })
+      .from(cardMembers)
+      .innerJoin(users, eq(users.id, cardMembers.userId))
+      .innerJoin(cards, eq(cards.id, cardMembers.cardId))
+      .innerJoin(lists, eq(lists.id, cards.listId))
+      .where(active)
+      .orderBy(asc(users.email)),
   ]);
-  const grouped = new Map<string, Label[]>();
+
+  const groupedLabels = new Map<string, Label[]>();
   for (const { cardId, label } of links) {
-    const bucket = grouped.get(cardId) ?? [];
+    const bucket = groupedLabels.get(cardId) ?? [];
     bucket.push(label);
-    grouped.set(cardId, bucket);
+    groupedLabels.set(cardId, bucket);
   }
-  return rows.map(({ card, ...counts }) => ({
-    ...toCard(card),
-    badges: { ...counts, labels: grouped.get(card.id) ?? [] },
-  }));
+
+  const groupedMembers = new Map<string, Member[]>();
+  for (const { cardId, id, email } of memberLinks) {
+    const bucket = groupedMembers.get(cardId) ?? [];
+    bucket.push({ id, email });
+    groupedMembers.set(cardId, bucket);
+  }
+
+  return rows.map(({ card, ...counts }) => {
+    const assignees = groupedMembers.get(card.id) ?? [];
+    if (
+      card.assigneeId &&
+      counts.assigneeEmail &&
+      !assignees.some((m) => m.id === card.assigneeId)
+    ) {
+      assignees.unshift({ id: card.assigneeId, email: counts.assigneeEmail });
+    }
+    return {
+      ...toCard(card),
+      assigneeIds: assignees.map((m) => m.id),
+      badges: {
+        ...counts,
+        labels: groupedLabels.get(card.id) ?? [],
+        assignees,
+      },
+    };
+  });
 }
