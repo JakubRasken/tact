@@ -1,15 +1,19 @@
 <!doctype html>
-<html lang="en" data-theme="dark">
+<html lang="en" data-theme="dark" data-glass="frosted" data-focus="false">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <meta name="color-scheme" content="dark light" />
+    <meta name="color-scheme" content="dark" />
     <title>Tact</title>
     <link rel="icon" href="/tact.svg" type="image/svg+xml" />
+    <link rel="preload" as="image" href="/backdrop.jpg" />
     <script>
       try {
-        if (localStorage.getItem('tact.theme') === 'light') {
-          document.documentElement.dataset.theme = 'light';
+        if (localStorage.getItem('tact.glass') === 'clear') {
+          document.documentElement.dataset.glass = 'clear';
+        }
+        if (localStorage.getItem('tact.focus') === 'true') {
+          document.documentElement.dataset.focus = 'true';
         }
       } catch {}
     </script>
