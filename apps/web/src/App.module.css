@@ -125,6 +125,12 @@
   align-items: center;
   gap: 12px;
   flex-shrink: 0;
+  opacity: var(--chrome-muted-opacity);
+  transition: opacity var(--dur-glass) var(--ease-spring);
+}
+
+.headerRight:hover {
+  opacity: 1;
 }
 
 .avatarStack {

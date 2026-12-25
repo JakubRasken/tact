@@ -24,6 +24,7 @@ import { Editor, type Edit } from './components/Editor';
 import { Share } from './components/Share';
 import { Search } from './components/Search';
 import { Sidebar, boardColor } from './components/Sidebar';
+import { Preferences } from './components/Preferences';
 import { Avatar } from './card/Badges';
 import { boardQueryKey } from './board/keys';
 const CardDialog = lazy(() => import('./card/CardDialog'));
@@ -149,6 +150,7 @@ function Workspace() {
           onOpenSearch={() => setDialog('search')}
           onOpenShare={board ? () => setDialog('share') : undefined}
           onCreateBoard={() => setEdit({ kind: 'board' })}
+          preferencesSlot={<Preferences />}
         />
 
         <main className={styles.main} inert={drawer}>
