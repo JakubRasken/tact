@@ -95,6 +95,7 @@ export function SmokedMenu({
     }
     function onKeyDown(e: globalThis.KeyboardEvent) {
       if (e.key === 'Escape') {
+        e.preventDefault();
         e.stopPropagation();
         onClose();
         anchor.focus();

@@ -193,7 +193,7 @@
   color: var(--text-primary);
   justify-content: flex-start;
   align-items: flex-start;
-  gap: 8px;
+  gap: 0;
 }
 
 .titleText {
@@ -205,12 +205,16 @@
   flex: none;
   display: grid;
   place-items: center;
-  width: 18px;
+  width: 0;
   height: 18px;
   margin-top: 1px;
+  margin-right: 0;
+  overflow: hidden;
   color: var(--text-muted);
   opacity: 0;
   transition:
+    width 180ms var(--ease-spring),
+    margin-right 180ms var(--ease-spring),
     opacity 150ms var(--ease-spring),
     color 150ms var(--ease-spring);
 }
@@ -218,6 +222,8 @@
 .task:hover .quickCheck,
 .task:focus-within .quickCheck,
 .quickCheck[data-done='true'] {
+  width: 18px;
+  margin-right: 8px;
   opacity: 1;
 }
 
