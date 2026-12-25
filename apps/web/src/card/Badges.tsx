@@ -9,9 +9,38 @@ import type { Card, Label } from '@tact/shared';
 import { displayDate, localDay, initials, ink } from './model';
 import s from './Badges.module.css';
 
-export function Avatar({ email }: { email: string }) {
+const avatarPalette = [
+  '#f4a261',
+  '#8ab4f8',
+  '#a8b5ff',
+  '#7fd1ae',
+  '#f28b82',
+  '#e9c46a',
+];
+
+export function avatarColor(email: string) {
+  let hash = 0;
+  for (let i = 0; i < email.length; i++) {
+    hash = (hash * 31 + email.charCodeAt(i)) >>> 0;
+  }
+  return avatarPalette[hash % avatarPalette.length];
+}
+
+export function Avatar({
+  email,
+  size = 'md',
+}: {
+  email: string;
+  size?: 'sm' | 'md';
+}) {
   return (
-    <span className={s.avatar} title={email} aria-label={email}>
+    <span
+      className={s.avatar}
+      data-size={size}
+      style={{ background: avatarColor(email), color: '#141418' }}
+      title={email}
+      aria-label={email}
+    >
       {initials(email)}
     </span>
   );
