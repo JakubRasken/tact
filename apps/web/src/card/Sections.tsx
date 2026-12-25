@@ -190,7 +190,7 @@ export function Checklist({
         <SquareCheckBig />
         <h3>Checklist</h3>
       </div>
-      <div className={s.progress}>
+      <div className={`${s.progress} tabular`}>
         <span>{percent}%</span>
         <progress
           aria-label="Checklist progress"

@@ -46,7 +46,7 @@ export function Dates() {
           <ChevronRight />
         </button>
       </div>
-      <div className={s.calendar}>
+      <div className={`${s.calendar} tabular`}>
         {['Su', 'Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa'].map((d) => (
           <span key={d}>{d}</span>
         ))}
