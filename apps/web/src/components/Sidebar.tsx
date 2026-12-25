@@ -1,5 +1,5 @@
 import { useEffect, type ReactNode } from 'react';
-import { Link, NavLink, useLocation, useNavigate } from 'react-router-dom';
+import { Link, NavLink, useLocation } from 'react-router-dom';
 import type { Board } from '@tact/shared';
 import {
   Columns3,
@@ -15,12 +15,12 @@ import { Avatar } from '../card/Badges';
 import s from './Sidebar.module.css';
 
 const boardSwatches = [
-  '#8ab4f8',
   '#f4a261',
   '#7fd1ae',
   '#e9c46a',
   '#f28b82',
-  '#a8b5ff',
+  '#d4a373',
+  '#c9c9d1',
 ];
 
 export function boardColor(id: string) {
@@ -52,7 +52,6 @@ export function Sidebar({
   preferencesSlot,
 }: SidebarProps) {
   const location = useLocation();
-  const navigate = useNavigate();
   const navHighlight = useGlidingHighlight<HTMLDivElement>();
 
   const isOverview = location.pathname === '/';
@@ -133,20 +132,6 @@ export function Sidebar({
               }}
             >
               <Users />
-            </button>
-          )}
-        </div>
-
-        <div className={s.railBottom}>
-          {email && (
-            <button
-              type="button"
-              className={s.railAvatarBtn}
-              title={email}
-              aria-label={`Signed in as ${email}`}
-              onClick={() => navigate('/')}
-            >
-              <Avatar email={email} size="sm" />
             </button>
           )}
         </div>

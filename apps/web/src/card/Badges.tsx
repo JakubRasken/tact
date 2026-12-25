@@ -11,11 +11,11 @@ import s from './Badges.module.css';
 
 const avatarPalette = [
   '#f4a261',
-  '#8ab4f8',
-  '#a8b5ff',
   '#7fd1ae',
-  '#f28b82',
   '#e9c46a',
+  '#f28b82',
+  '#d4a373',
+  '#c9c9d1',
 ];
 
 export function avatarColor(email: string) {
