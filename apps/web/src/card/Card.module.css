@@ -44,7 +44,7 @@
 }
 
 .dialog ::selection {
-  background: rgba(138, 180, 248, 0.34);
+  background: rgba(255, 255, 255, 0.22);
 }
 
 .dialog :global(.spinner) {
@@ -286,10 +286,8 @@
 .properties small {
   display: block;
   color: var(--text-secondary);
-  font-size: 10.5px;
-  font-weight: 600;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
+  font-size: 12px;
+  font-weight: 500;
   margin-bottom: 6px;
 }
 

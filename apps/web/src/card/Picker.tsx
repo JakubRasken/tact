@@ -279,14 +279,12 @@ export function Picker({ panel, anchor, remove }: PickerProps) {
             <SmokedMenuRow
               icon={<Archive />}
               label="Archive"
-              value="Hide"
               onEnter={onRowEnter}
               onClick={() => confirm('Archive this card?', () => remove(false))}
             />
             <SmokedMenuRow
               icon={<Trash2 />}
               label="Delete"
-              value="Permanent"
               destructive
               onEnter={onRowEnter}
               onClick={() =>

@@ -10,21 +10,18 @@ All functionality, API contracts, data models, auth, and drag-and-drop persisten
 
 Tact uses two distinct real-glass materials built on `backdrop-filter` so surfaces visibly refract and react to what lies behind them (never flat opaque gray).
 
-### 1.1 Frosted Sidebar & Flyout Glass (Reference 1)
+### 1.1 Frosted Sidebar Glass
 
-Floats over a full-bleed photographic alpine forest/mountain backdrop (pale misty sky at top, rugged green-brown evergreen canopy below).
+The alpine forest/mountain photograph fills the full-height sidebar column behind the narrow icon rail and frosted sidebar so `backdrop-filter` directly blurs the nature photograph (never visible as an outer border or inset frame around the app).
 
 | Property | Frosted Mode (Default) | Clear Glass Mode (`data-glass="clear"`) |
 | --- | --- | --- |
-| Backdrop filter | `blur(36px) saturate(165%) brightness(0.92)` | `blur(14px) saturate(190%) brightness(1.02)` |
-| Surface tint (rail) | `rgba(18, 20, 18, 0.42)` | `rgba(18, 20, 18, 0.24)` |
-| Surface tint (sidebar) | `rgba(22, 24, 22, 0.36)` | `rgba(24, 26, 24, 0.18)` |
-| Adaptive readability scrim (top bright sky) | `linear-gradient(180deg, rgba(12, 14, 16, 0.46) 0%, rgba(12, 14, 16, 0.18) 38%, rgba(12, 14, 16, 0.28) 100%)` | `linear-gradient(180deg, rgba(12, 14, 16, 0.52) 0%, rgba(12, 14, 16, 0.22) 42%, rgba(12, 14, 16, 0.30) 100%)` |
-| Flyout panel tint | `rgba(20, 22, 24, 0.72)` | `rgba(20, 22, 24, 0.52)` |
-| Flyout backdrop filter | `blur(36px) saturate(185%)` | `blur(16px) saturate(200%)` |
-| Outer hairline border | `1px solid rgba(255, 255, 255, 0.14)` | `1px solid rgba(255, 255, 255, 0.22)` |
+| Backdrop filter | `blur(22px) saturate(185%) brightness(0.98)` | `blur(8px) saturate(210%) brightness(1.04)` |
+| Surface tint (rail) | `rgba(14, 18, 14, 0.34)` | `rgba(12, 16, 12, 0.20)` |
+| Surface tint (sidebar) | `rgba(18, 22, 18, 0.24)` | `rgba(16, 20, 16, 0.12)` |
+| Adaptive readability scrim (top bright sky) | `linear-gradient(180deg, rgba(10, 13, 12, 0.44) 0%, rgba(10, 13, 12, 0.16) 36%, rgba(10, 13, 12, 0.18) 100%)` | `linear-gradient(180deg, rgba(10, 12, 12, 0.48) 0%, rgba(10, 12, 12, 0.20) 38%, rgba(10, 12, 12, 0.22) 100%)` |
+| Outer hairline border | `1px solid rgba(255, 255, 255, 0.10)` | `1px solid rgba(255, 255, 255, 0.20)` |
 | Specular edge highlight (top & left) | `inset 0 1px 0 rgba(255, 255, 255, 0.22), inset 1px 0 0 rgba(255, 255, 255, 0.10)` | `inset 0 1px 0 rgba(255, 255, 255, 0.34), inset 1px 0 0 rgba(255, 255, 255, 0.16)` |
-| Deep elevation shadow | `0 24px 64px rgba(0, 0, 0, 0.52), 0 4px 16px rgba(0, 0, 0, 0.32)` | `0 24px 64px rgba(0, 0, 0, 0.48), 0 4px 16px rgba(0, 0, 0, 0.28)` |
 
 ### 1.2 Dark Smoked Glass Menus, Popovers & Sheets (Reference 2)
 
@@ -71,7 +68,8 @@ Used for all floating menus (board/list/card actions, workspace menu, pickers fo
 | `--text-muted` | `#6E6D74` | Quiet placeholders, disabled labels, chevrons |
 | `--pill-active-bg` | `#F5F5F7` | Active sidebar row solid white pill |
 | `--pill-active-fg` | `#111114` | Active sidebar row dark text & icon |
-| `--accent-toggle` | `#74A3FF` | Active preference toggle track (cool calm blue) |
+| `--toggle-track-off` | `rgba(255, 255, 255, 0.14)` | Monochrome switch track (off) |
+| `--toggle-track-on` | `rgba(255, 255, 255, 0.44)` | Monochrome switch track (on, no blue) |
 | `--danger` | `#FF7A7A` | Destructive action text & border |
 | `--danger-soft` | `rgba(255, 107, 107, 0.14)` | Destructive hover background |
 | `--success-soft` | `rgba(92, 214, 159, 0.16)` | Completed state badge surface |
@@ -104,7 +102,7 @@ Tabular figures (`font-variant-numeric: tabular-nums`) are applied wherever real
 | Board / Greeting H1 | `30px` / `1.18` (mobile `24px`) | `650` | `-0.032em` | Bold primary heading in main area |
 | Top bar title | `14px` / `1.3` | `560` | `-0.015em` | Paired with 16px thin line icon |
 | Workspace title | `16px` / `1.25` | `580` | `-0.02em` | Sidebar workspace switcher |
-| Section label | `10.5px` / `1.2` | `600` | `0.085em` | Uppercase grotesque (`BOARDS`, `PREFERENCES`) — sans-serif, never monospace |
+| Section label | `11.5px` / `1.2` | `500` | `-0.005em` | Muted sentence-case (`Boards`, `Preferences`) — no uppercase tracking |
 | Sidebar / Menu row | `14px` / `1.35` | `480` | `-0.01em` | Clean, single-line with 16px thin stroke icon |
 | Card title | `14px` / `1.42` | `540` | `-0.012em` | Primary white text |
 | Body / Preview / Subtitle | `13px` / `1.5` | `420` | `-0.008em` | Warm gray (`--text-secondary`) |
@@ -133,7 +131,7 @@ Tabular figures (`font-variant-numeric: tabular-nums`) are applied wherever real
 
 ## 5. Responsive Layout
 
-- **Desktop (`> 760px`)**: Full-bleed nature backdrop fills the viewport; a rounded floating shell frame sits with subtle perimeter framing (revealing a sliver of the alpine photograph along the left/top edges, or full-bleed on smaller viewports) containing a `54px` icon rail + `236px` frosted-glass sidebar on the left and the `#0E0E10` main board workspace on the right.
+- **Desktop (`> 760px`)**: Full-viewport edge-to-edge shell (`100vw × 100dvh`, zero outer inset margin or floating frame). Left column (`54px` icon rail + `238px` frosted sidebar) renders over the full-height alpine forest photograph; right workspace sits on `#0E0E10` with top-aligned Overview max-width (`920px`).
 - **Mobile (`<= 760px`, verified at `390px`)**: Sidebar collapses cleanly to an overlay frosted-glass sheet triggered from the top bar, leaving the full viewport width for the board canvas with zero horizontal page overflow. Smoked-glass popovers and card detail sheets adapt cleanly to narrow viewports.
 
 ---

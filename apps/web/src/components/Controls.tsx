@@ -40,7 +40,6 @@ export function Actions({
               <SmokedMenuRow
                 icon={<Pencil />}
                 label="Rename"
-                value="Edit"
                 onEnter={onRowEnter}
                 onClick={() => {
                   setOpen(false);

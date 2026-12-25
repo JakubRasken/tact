@@ -287,8 +287,9 @@ textarea:focus {
 }
 
 .markdown a {
-  color: #8ab4f8;
+  color: var(--text-primary);
   text-decoration: underline;
+  text-underline-offset: 2px;
 }
 
 .toast {
