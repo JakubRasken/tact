@@ -2,14 +2,22 @@ import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Archive, EllipsisVertical, Pencil, X } from 'lucide-react';
 import { SmokedMenu, SmokedMenuRow } from './SmokedMenu';
 
+export interface ExtraAction {
+  icon: ReactNode;
+  label: string;
+  onClick: () => void;
+}
+
 export function Actions({
   name,
   rename,
   archive,
+  extras,
 }: {
   name: string;
-  rename: () => void;
-  archive: () => void;
+  rename?: () => void;
+  archive?: () => void;
+  extras?: ExtraAction[];
 }) {
   const trigger = useRef<HTMLButtonElement>(null);
   const [open, setOpen] = useState(false);
@@ -32,30 +40,46 @@ export function Actions({
           anchor={trigger.current}
           label={name + ' actions'}
           align="right"
-          width={216}
+          width={220}
           onClose={() => setOpen(false)}
         >
           {({ onRowEnter }) => (
             <>
-              <SmokedMenuRow
-                icon={<Pencil />}
-                label="Rename"
-                onEnter={onRowEnter}
-                onClick={() => {
-                  setOpen(false);
-                  rename();
-                }}
-              />
-              <SmokedMenuRow
-                icon={<Archive />}
-                label="Archive"
-                destructive
-                onEnter={onRowEnter}
-                onClick={() => {
-                  setOpen(false);
-                  archive();
-                }}
-              />
+              {rename && (
+                <SmokedMenuRow
+                  icon={<Pencil />}
+                  label="Rename"
+                  onEnter={onRowEnter}
+                  onClick={() => {
+                    setOpen(false);
+                    rename();
+                  }}
+                />
+              )}
+              {extras?.map((extra) => (
+                <SmokedMenuRow
+                  key={extra.label}
+                  icon={extra.icon}
+                  label={extra.label}
+                  onEnter={onRowEnter}
+                  onClick={() => {
+                    setOpen(false);
+                    extra.onClick();
+                  }}
+                />
+              ))}
+              {archive && (
+                <SmokedMenuRow
+                  icon={<Archive />}
+                  label="Archive"
+                  destructive
+                  onEnter={onRowEnter}
+                  onClick={() => {
+                    setOpen(false);
+                    archive();
+                  }}
+                />
+              )}
             </>
           )}
         </SmokedMenu>

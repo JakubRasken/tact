@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useState } from 'react';
+import { lazy, Suspense, useEffect, useMemo, useState } from 'react';
 import {
   BrowserRouter,
   Link,
@@ -7,15 +7,26 @@ import {
   Route,
   Routes,
 } from 'react-router-dom';
-import { QueryClientProvider, useQuery } from '@tanstack/react-query';
-import type { Board, BoardDetail, BoardMember, User } from '@tact/shared';
 import {
+  QueryClientProvider,
+  useMutation,
+  useQuery,
+  useQueryClient,
+} from '@tanstack/react-query';
+import type { Board, BoardDetail, BoardMember, Card, User } from '@tact/shared';
+import {
+  ArchiveRestore,
+  Calendar as CalendarIcon,
   Columns3,
+  Download,
   Globe,
+  Kanban,
   LayoutGrid,
+  LoaderCircle,
   Menu,
   Plus,
-  LoaderCircle,
+  Star,
+  Table2,
   Users,
 } from 'lucide-react';
 import { api, client } from './lib/api';
@@ -25,11 +36,25 @@ import { Share } from './components/Share';
 import { Search } from './components/Search';
 import { Sidebar, boardColor } from './components/Sidebar';
 import { Preferences } from './components/Preferences';
+import {
+  ArchiveDrawer,
+  ArchivedBoardsModal,
+} from './components/ArchiveDrawer';
+import { FilterMenu } from './board/FilterMenu';
+import { BoardCalendarView, BoardTableView } from './board/BoardViews';
+import {
+  activeFilterCount,
+  emptyFilter,
+  filterBoard,
+  type BoardFilter,
+} from './board/filters';
 import { Avatar } from './card/Badges';
 import { boardQueryKey } from './board/keys';
 const CardDialog = lazy(() => import('./card/CardDialog'));
 const BoardCanvas = lazy(() => import('./board/BoardCanvas'));
 import styles from './App.module.css';
+
+type ViewMode = 'board' | 'table' | 'calendar';
 
 function greetingFor(email?: string) {
   const hour = new Date().getHours();
@@ -41,13 +66,31 @@ function greetingFor(email?: string) {
   return name ? `${part}, ${name}` : part;
 }
 
+function downloadBoardJson(board: BoardDetail) {
+  const blob = new Blob([JSON.stringify(board, null, 2)], {
+    type: 'application/json',
+  });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = `${board.title.toLowerCase().replace(/[^a-z0-9]+/g, '-') || 'board'}.json`;
+  a.click();
+  URL.revokeObjectURL(url);
+}
+
 function Workspace() {
   const { boardId, cardId } = useParams();
   const navigate = useNavigate();
+  const cache = useQueryClient();
   const [drawer, setDrawer] = useState(false);
-  const [dialog, setDialog] = useState<'share' | 'search'>();
+  const [dialog, setDialog] = useState<
+    'share' | 'search' | 'archive' | 'archivedBoards'
+  >();
   const [edit, setEdit] = useState<Edit>();
   const [error, setError] = useState('');
+  const [view, setView] = useState<ViewMode>('board');
+  const [filter, setFilter] = useState<BoardFilter>(emptyFilter);
+
   const me = useQuery({
     queryKey: ['me'],
     queryFn: () => api<User>('/me'),
@@ -71,7 +114,35 @@ function Workspace() {
     enabled: !!boardId,
     staleTime: 30_000,
   });
+
+  const starMutation = useMutation({
+    mutationFn: ({ id, starred }: { id: string; starred: boolean }) =>
+      api('/boards/' + id + '/star', 'PATCH', { starred }),
+    onSuccess: async (_, { id }) => {
+      await Promise.all([
+        cache.invalidateQueries({ queryKey: ['boards'] }),
+        cache.invalidateQueries({ queryKey: boardQueryKey(id) }),
+      ]);
+    },
+    onError: (err: Error) => setError(err.message),
+  });
+
+  const quickComplete = useMutation({
+    mutationFn: (item: Card) =>
+      api('/cards/' + item.id, 'PATCH', { completed: !item.completed }),
+    onSuccess: async () => {
+      if (boardId) {
+        await cache.invalidateQueries({ queryKey: boardQueryKey(boardId) });
+      }
+    },
+    onError: (err: Error) => setError(err.message),
+  });
+
   const board = current.error ? undefined : current.data;
+  const visibleBoard = useMemo(
+    () => (board ? filterBoard(board, filter) : undefined),
+    [board, filter],
+  );
   const card = cardId
     ? board?.lists.flatMap((l) => l.cards).find((c) => c.id === cardId)
     : undefined;
@@ -86,6 +157,8 @@ function Workspace() {
     setDrawer(false);
     setEdit(undefined);
     setError('');
+    setView('board');
+    setFilter(emptyFilter);
     document.title = (board?.title ?? 'Overview') + ' · Tact';
   }, [boardId, board?.title]);
 
@@ -116,14 +189,45 @@ function Workspace() {
   const totalCards = board
     ? board.lists.reduce((sum, list) => sum + list.cards.length, 0)
     : 0;
+  const visibleCards = visibleBoard
+    ? visibleBoard.lists.reduce((sum, list) => sum + list.cards.length, 0)
+    : 0;
+  const isFiltered = activeFilterCount(filter) > 0;
 
-  function actions(item: Board) {
+  function overviewActions(item: Board) {
     if (item.role !== 'owner') return null;
     return (
       <Actions
         name={item.title}
         rename={() => setEdit({ kind: 'board', item })}
         archive={() => setEdit({ kind: 'board', item, archive: true })}
+      />
+    );
+  }
+
+  function boardHeaderActions(item: BoardDetail) {
+    const owner = item.role === 'owner';
+    return (
+      <Actions
+        name={item.title}
+        rename={owner ? () => setEdit({ kind: 'board', item }) : undefined}
+        archive={
+          owner
+            ? () => setEdit({ kind: 'board', item, archive: true })
+            : undefined
+        }
+        extras={[
+          {
+            icon: <ArchiveRestore />,
+            label: 'Archived items',
+            onClick: () => setDialog('archive'),
+          },
+          {
+            icon: <Download />,
+            label: 'Export JSON',
+            onClick: () => downloadBoardJson(item),
+          },
+        ]}
       />
     );
   }
@@ -166,9 +270,37 @@ function Workspace() {
               {boardId ? (board?.title ?? '') : 'Overview'}
             </span>
           </span>
-          {board && actions(board)}
+          {board && (
+            <>
+              <button
+                type="button"
+                className={`icon ${styles.starBtn}`}
+                data-starred={board.starred || undefined}
+                aria-label={board.starred ? 'Unstar board' : 'Star board'}
+                aria-pressed={!!board.starred}
+                onClick={() =>
+                  starMutation.mutate({
+                    id: board.id,
+                    starred: !board.starred,
+                  })
+                }
+              >
+                <Star />
+              </button>
+              {boardHeaderActions(board)}
+            </>
+          )}
 
           <div className={styles.headerRight}>
+            {board && (
+              <FilterMenu
+                board={board}
+                members={memberList}
+                filter={filter}
+                onChange={setFilter}
+              />
+            )}
+
             {board && memberList.length > 0 && (
               <button
                 type="button"
@@ -199,14 +331,24 @@ function Workspace() {
                 </span>
               </button>
             ) : (
-              <button
-                type="button"
-                className={styles.actionPill}
-                onClick={() => setEdit({ kind: 'board' })}
-              >
-                <Plus />
-                <span>New board</span>
-              </button>
+              <>
+                <button
+                  type="button"
+                  className={styles.actionPill}
+                  onClick={() => setDialog('archivedBoards')}
+                >
+                  <ArchiveRestore />
+                  <span>Archived</span>
+                </button>
+                <button
+                  type="button"
+                  className={styles.actionPill}
+                  onClick={() => setEdit({ kind: 'board' })}
+                >
+                  <Plus />
+                  <span>New board</span>
+                </button>
+              </>
             )}
           </div>
         </header>
@@ -223,32 +365,92 @@ function Workspace() {
           </div>
         ) : boards.isPending || (boardId && current.isPending) ? (
           <LoaderCircle className="spinner" aria-label="Loading" />
-        ) : board ? (
+        ) : board && visibleBoard ? (
           <div className={styles.boardView}>
-            <div className={styles.hero}>
-              <h1 className="truncate">{board.title}</h1>
-              <p className="tabular">
-                {board.lists.length}{' '}
-                {board.lists.length === 1 ? 'list' : 'lists'} · {totalCards}{' '}
-                {totalCards === 1 ? 'card' : 'cards'}
-              </p>
+            <div className={styles.heroRow}>
+              <div className={styles.hero}>
+                <h1 className="truncate">{board.title}</h1>
+                <p className="tabular">
+                  {board.lists.length}{' '}
+                  {board.lists.length === 1 ? 'list' : 'lists'} ·{' '}
+                  {isFiltered
+                    ? `${visibleCards} of ${totalCards} cards`
+                    : `${totalCards} ${totalCards === 1 ? 'card' : 'cards'}`}
+                </p>
+                {board.description && (
+                  <p className={styles.boardDesc}>{board.description}</p>
+                )}
+              </div>
+
+              <div
+                className={styles.viewSwitch}
+                role="tablist"
+                aria-label="Board view"
+              >
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={view === 'board'}
+                  onClick={() => setView('board')}
+                >
+                  <Kanban />
+                  <span>Board</span>
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={view === 'table'}
+                  onClick={() => setView('table')}
+                >
+                  <Table2 />
+                  <span>Table</span>
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={view === 'calendar'}
+                  onClick={() => setView('calendar')}
+                >
+                  <CalendarIcon />
+                  <span>Calendar</span>
+                </button>
+              </div>
             </div>
-            <Suspense
-              fallback={
-                <LoaderCircle className="spinner" aria-label="Loading" />
-              }
-            >
-              <BoardCanvas
-                key={board.id}
-                board={board}
-                openCardId={card?.id}
-                onEdit={setEdit}
-                onError={setError}
+
+            {view === 'board' ? (
+              <Suspense
+                fallback={
+                  <LoaderCircle className="spinner" aria-label="Loading" />
+                }
+              >
+                <BoardCanvas
+                  key={board.id}
+                  board={visibleBoard}
+                  openCardId={card?.id}
+                  onEdit={setEdit}
+                  onError={setError}
+                  onToggleComplete={(c) => quickComplete.mutate(c)}
+                  onOpenCard={(id) =>
+                    navigate('/boards/' + board.id + '/cards/' + id)
+                  }
+                />
+              </Suspense>
+            ) : view === 'table' ? (
+              <BoardTableView
+                board={visibleBoard}
+                onToggleComplete={(c) => quickComplete.mutate(c)}
                 onOpenCard={(id) =>
                   navigate('/boards/' + board.id + '/cards/' + id)
                 }
               />
-            </Suspense>
+            ) : (
+              <BoardCalendarView
+                board={visibleBoard}
+                onOpenCard={(id) =>
+                  navigate('/boards/' + board.id + '/cards/' + id)
+                }
+              />
+            )}
           </div>
         ) : (
           <div className={styles.overview}>
@@ -276,7 +478,26 @@ function Workspace() {
                         {item.role !== 'owner' && <small>Member</small>}
                       </span>
                     </Link>
-                    {actions(item)}
+                    <button
+                      type="button"
+                      className={`icon ${styles.starBtn}`}
+                      data-starred={item.starred || undefined}
+                      aria-label={
+                        item.starred
+                          ? 'Unstar ' + item.title
+                          : 'Star ' + item.title
+                      }
+                      aria-pressed={!!item.starred}
+                      onClick={() =>
+                        starMutation.mutate({
+                          id: item.id,
+                          starred: !item.starred,
+                        })
+                      }
+                    >
+                      <Star />
+                    </button>
+                    {overviewActions(item)}
                   </div>
                 ))}
                 <button
@@ -293,6 +514,15 @@ function Workspace() {
       </main>
 
       {dialog === 'search' && <Search close={() => setDialog(undefined)} />}
+      {dialog === 'archive' && board && (
+        <ArchiveDrawer
+          boardId={board.id}
+          close={() => setDialog(undefined)}
+        />
+      )}
+      {dialog === 'archivedBoards' && (
+        <ArchivedBoardsModal close={() => setDialog(undefined)} />
+      )}
       {dialog === 'share' && board && me.data && (
         <Share
           board={board}

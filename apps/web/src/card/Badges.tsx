@@ -60,26 +60,41 @@ export function Chip({ label }: { label: Label }) {
 }
 export function CardBadges({ card }: { card: Card }) {
   const meta = card.badges;
+  const assignees =
+    meta?.assignees && meta.assignees.length > 0
+      ? meta.assignees
+      : meta?.assigneeEmail
+        ? [{ id: card.assigneeId ?? 'primary', email: meta.assigneeEmail }]
+        : [];
   if (
     !meta ||
     (!meta.total &&
       !meta.comments &&
       !meta.attachments &&
-      !meta.assigneeEmail &&
+      assignees.length === 0 &&
       !card.completed &&
+      !card.startDate &&
       !card.dueDate)
   )
     return null;
   const overdue = card.dueDate && card.dueDate < localDay() && !card.completed;
+  const dateLabel =
+    card.startDate && card.dueDate
+      ? `${displayDate(card.startDate)} – ${displayDate(card.dueDate)}`
+      : card.dueDate
+        ? displayDate(card.dueDate)
+        : card.startDate
+          ? `Starts ${displayDate(card.startDate)}`
+          : null;
   return (
     <span className={`${s.badges} tabular`}>
-      {(card.completed || card.dueDate) && (
+      {(card.completed || dateLabel) && (
         <span
           className={card.completed ? s.done : overdue ? s.late : undefined}
-          title={card.completed ? 'Complete' : overdue ? 'Overdue' : 'Due date'}
+          title={card.completed ? 'Complete' : overdue ? 'Overdue' : 'Dates'}
         >
           {card.completed ? <CircleCheck /> : <Clock />}
-          {card.dueDate && displayDate(card.dueDate)}
+          {dateLabel}
         </span>
       )}
       {meta.comments > 0 && (
@@ -103,7 +118,16 @@ export function CardBadges({ card }: { card: Card }) {
           {meta.done}/{meta.total}
         </span>
       )}
-      {meta.assigneeEmail && <Avatar email={meta.assigneeEmail} size="sm" />}
+      {assignees.length > 0 && (
+        <span className={s.avatarGroup}>
+          {assignees.slice(0, 3).map((m) => (
+            <Avatar key={m.id} email={m.email} size="sm" />
+          ))}
+          {assignees.length > 3 && (
+            <span className={s.more}>+{assignees.length - 3}</span>
+          )}
+        </span>
+      )}
     </span>
   );
 }

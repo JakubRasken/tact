@@ -1,0 +1,370 @@
+.toolPill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 32px;
+  padding: 0 12px;
+  border-radius: var(--radius-pill);
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid var(--border-hairline);
+  color: var(--text-secondary);
+  font-size: 12.5px;
+  font-weight: 510;
+  white-space: nowrap;
+}
+
+.toolPill:hover,
+.toolPill[data-active='true'] {
+  background: rgba(255, 255, 255, 0.12);
+  border-color: var(--border-strong);
+  color: var(--text-primary);
+}
+
+.toolPill svg {
+  width: 14px;
+  height: 14px;
+}
+
+.pillBadge {
+  display: inline-grid;
+  place-items: center;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: var(--radius-pill);
+  background: var(--pill-active-bg);
+  color: var(--pill-active-fg);
+  font-size: 11px;
+  font-weight: 600;
+}
+
+/* Filter menu internals */
+.filterSearch {
+  padding: 4px 4px 8px;
+}
+
+.filterSearch input {
+  height: 34px;
+  font-size: 13px;
+  padding: 6px 10px;
+}
+
+.filterOptions {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding-top: 4px;
+}
+
+.filterOpt {
+  width: 100%;
+  min-height: 34px;
+  padding: 5px 8px;
+  border-radius: var(--radius-xs);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  color: var(--text-primary);
+  text-align: left;
+}
+
+.filterOpt:hover,
+.filterOpt[data-selected='true'] {
+  background: rgba(255, 255, 255, 0.09);
+}
+
+.filterOpt > svg:last-child {
+  margin-left: auto;
+  width: 14px;
+  height: 14px;
+}
+
+.filterMuted {
+  font-size: 12px;
+  color: var(--text-muted);
+  padding: 6px 8px;
+}
+
+/* Table View */
+.tableWrap {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: 8px 32px 32px;
+}
+
+.table {
+  width: 100%;
+  border-collapse: separate;
+  border-spacing: 0;
+  background: var(--surface-card);
+  border: 1px solid var(--border-hairline);
+  border-radius: var(--radius-lg);
+  overflow: hidden;
+  font-size: 13.5px;
+}
+
+.table th {
+  text-align: left;
+  padding: 12px 16px;
+  font-size: 12px;
+  font-weight: 520;
+  color: var(--text-secondary);
+  background: rgba(255, 255, 255, 0.025);
+  border-bottom: 1px solid var(--border-hairline);
+  white-space: nowrap;
+}
+
+.table td {
+  padding: 12px 16px;
+  border-bottom: 1px solid var(--border-hairline);
+  vertical-align: middle;
+}
+
+.table tbody tr:last-child td {
+  border-bottom: none;
+}
+
+.table tbody tr {
+  cursor: pointer;
+  transition: background-color 150ms var(--ease-spring);
+}
+
+.table tbody tr:hover {
+  background: var(--surface-card-hover);
+}
+
+.cardCell {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-width: 180px;
+  max-width: 340px;
+  font-weight: 530;
+}
+
+.cardCell [data-completed='true'] {
+  color: var(--text-secondary);
+  text-decoration: line-through;
+}
+
+.checkBtn {
+  display: grid;
+  place-items: center;
+  color: var(--text-muted);
+  flex: none;
+}
+
+.checkBtn:hover {
+  color: var(--text-primary);
+}
+
+.checkBtn[aria-pressed='true'] {
+  color: var(--success);
+}
+
+.coverDot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  flex: none;
+}
+
+.listPill {
+  display: inline-block;
+  padding: 3px 9px;
+  border-radius: var(--radius-pill);
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid var(--border-hairline);
+  color: var(--text-secondary);
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.tableLabels {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.tableLabels > span {
+  font-size: 11px;
+  line-height: 20px;
+  padding: 0 7px;
+}
+
+.tableMembers {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.dateCell {
+  display: inline-block;
+  padding: 2px 7px;
+  border-radius: 6px;
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+.dateCell[data-done='true'] {
+  background: var(--success-soft);
+  color: var(--success);
+}
+
+.dateCell[data-late='true'] {
+  background: var(--danger-soft);
+  color: var(--danger);
+}
+
+.checkCell {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+.checkCell svg {
+  width: 13px;
+  height: 13px;
+}
+
+.mutedCell {
+  color: var(--text-muted);
+}
+
+.emptyCell {
+  text-align: center;
+  color: var(--text-secondary);
+  padding: 36px 16px;
+}
+
+/* Calendar View */
+.calWrap {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: 8px 32px 32px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.calBar {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.calNav {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.calNav h2 {
+  font-size: 15px;
+  font-weight: 590;
+  min-width: 148px;
+  text-align: center;
+}
+
+.calMeta {
+  margin-left: auto;
+  font-size: 12.5px;
+  color: var(--text-secondary);
+}
+
+.calGrid {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  border: 1px solid var(--border-hairline);
+  border-radius: var(--radius-lg);
+  overflow: hidden;
+  background: var(--surface-lane);
+}
+
+.calWeekday {
+  padding: 9px 10px;
+  font-size: 11.5px;
+  font-weight: 520;
+  color: var(--text-secondary);
+  border-bottom: 1px solid var(--border-hairline);
+  background: rgba(255, 255, 255, 0.025);
+}
+
+.calCell,
+.calBlank {
+  min-height: 108px;
+  padding: 8px;
+  border-right: 1px solid var(--border-hairline);
+  border-bottom: 1px solid var(--border-hairline);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.calBlank {
+  background: rgba(0, 0, 0, 0.16);
+}
+
+.calDay {
+  font-size: 12px;
+  font-weight: 520;
+  color: var(--text-secondary);
+  align-self: flex-start;
+  padding: 1px 6px;
+  border-radius: var(--radius-pill);
+}
+
+.calCell[data-today='true'] .calDay {
+  background: var(--pill-active-bg);
+  color: var(--pill-active-fg);
+  font-weight: 620;
+}
+
+.calEvents {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.calCard {
+  width: 100%;
+  padding: 5px 7px;
+  border-radius: 7px;
+  background: var(--surface-card);
+  border: 1px solid var(--border-hairline);
+  border-left: 3px solid rgba(255, 255, 255, 0.25);
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--text-primary);
+  text-align: left;
+  display: flex;
+}
+
+.calCard:hover {
+  background: var(--surface-card-hover);
+  border-color: var(--border-strong);
+}
+
+.calCard[data-completed='true'] {
+  color: var(--text-secondary);
+  text-decoration: line-through;
+}
+
+@media (max-width: 760px) {
+  .tableWrap,
+  .calWrap {
+    padding: 8px 16px 24px;
+  }
+
+  .calCell,
+  .calBlank {
+    min-height: 82px;
+    padding: 5px;
+  }
+}

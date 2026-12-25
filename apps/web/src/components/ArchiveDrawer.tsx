@@ -1,0 +1,208 @@
+import { useState } from 'react';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { ArchiveRestore, LoaderCircle, Trash2 } from 'lucide-react';
+import type { ArchivedItems, Board } from '@tact/shared';
+import { api } from '../lib/api';
+import { boardQueryKey } from '../board/keys';
+import { Modal, Toast } from './Controls';
+import s from './ArchiveDrawer.module.css';
+
+export function ArchiveDrawer({
+  boardId,
+  close,
+}: {
+  boardId: string;
+  close: () => void;
+}) {
+  const [tab, setTab] = useState<'cards' | 'lists'>('cards');
+  const cache = useQueryClient();
+  const queryKey = ['archived', boardId];
+  const archived = useQuery({
+    queryKey,
+    queryFn: () => api<ArchivedItems>('/boards/' + boardId + '/archived'),
+    gcTime: 0,
+  });
+
+  const action = useMutation({
+    mutationFn: ({ path, method }: { path: string; method: 'POST' | 'DELETE' }) =>
+      api(path, method),
+    onSuccess: async () => {
+      await Promise.all([
+        cache.invalidateQueries({ queryKey }),
+        cache.invalidateQueries({ queryKey: boardQueryKey(boardId) }),
+      ]);
+    },
+  });
+
+  const cards = archived.data?.cards ?? [];
+  const lists = archived.data?.lists ?? [];
+
+  return (
+    <Modal name="Archived items" close={close}>
+      <h2>Archived items</h2>
+      <div className={s.tabs} role="tablist">
+        <button
+          type="button"
+          role="tab"
+          aria-selected={tab === 'cards'}
+          className={s.tab}
+          onClick={() => setTab('cards')}
+        >
+          Cards <span className="tabular">{cards.length}</span>
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={tab === 'lists'}
+          className={s.tab}
+          onClick={() => setTab('lists')}
+        >
+          Lists <span className="tabular">{lists.length}</span>
+        </button>
+      </div>
+
+      {archived.isPending ? (
+        <LoaderCircle className="spinner" aria-label="Loading archived items" />
+      ) : (
+        <div className={s.list}>
+          {tab === 'cards' ? (
+            cards.length === 0 ? (
+              <p className={s.empty}>No archived cards</p>
+            ) : (
+              cards.map((card) => (
+                <div key={card.id} className={s.item}>
+                  <div className={s.meta}>
+                    <strong className="truncate">{card.title}</strong>
+                    <small className="truncate">{card.listTitle}</small>
+                  </div>
+                  <div className={s.btns}>
+                    <button
+                      type="button"
+                      className="subtle"
+                      disabled={action.isPending}
+                      onClick={() =>
+                        action.mutate({
+                          path: '/cards/' + card.id + '/restore',
+                          method: 'POST',
+                        })
+                      }
+                    >
+                      <ArchiveRestore />
+                      Restore
+                    </button>
+                    <button
+                      type="button"
+                      className="icon archive"
+                      aria-label={'Delete ' + card.title}
+                      disabled={action.isPending}
+                      onClick={() =>
+                        action.mutate({
+                          path: '/cards/' + card.id,
+                          method: 'DELETE',
+                        })
+                      }
+                    >
+                      <Trash2 />
+                    </button>
+                  </div>
+                </div>
+              ))
+            )
+          ) : lists.length === 0 ? (
+            <p className={s.empty}>No archived lists</p>
+          ) : (
+            lists.map((list) => (
+              <div key={list.id} className={s.item}>
+                <div className={s.meta}>
+                  <strong className="truncate">{list.title}</strong>
+                </div>
+                <button
+                  type="button"
+                  className="subtle"
+                  disabled={action.isPending}
+                  onClick={() =>
+                    action.mutate({
+                      path: '/lists/' + list.id + '/restore',
+                      method: 'POST',
+                    })
+                  }
+                >
+                  <ArchiveRestore />
+                  Restore
+                </button>
+              </div>
+            ))
+          )}
+        </div>
+      )}
+
+      {(archived.error || action.error) && (
+        <Toast
+          message={(archived.error ?? action.error)?.message ?? ''}
+          close={() => action.reset()}
+        />
+      )}
+    </Modal>
+  );
+}
+
+export function ArchivedBoardsModal({ close }: { close: () => void }) {
+  const cache = useQueryClient();
+  const archived = useQuery({
+    queryKey: ['boards', 'archived'],
+    queryFn: () => api<Board[]>('/boards?archived=true'),
+    gcTime: 0,
+  });
+
+  const restore = useMutation({
+    mutationFn: (id: string) => api('/boards/' + id + '/restore', 'POST'),
+    onSuccess: async () => {
+      await Promise.all([
+        cache.invalidateQueries({ queryKey: ['boards'] }),
+        cache.invalidateQueries({ queryKey: ['boards', 'archived'] }),
+      ]);
+    },
+  });
+
+  const list = archived.data ?? [];
+
+  return (
+    <Modal name="Archived boards" close={close}>
+      <h2>Archived boards</h2>
+      {archived.isPending ? (
+        <LoaderCircle className="spinner" aria-label="Loading archived boards" />
+      ) : (
+        <div className={s.list}>
+          {list.length === 0 ? (
+            <p className={s.empty}>No archived boards</p>
+          ) : (
+            list.map((board) => (
+              <div key={board.id} className={s.item}>
+                <div className={s.meta}>
+                  <strong className="truncate">{board.title}</strong>
+                </div>
+                {board.role === 'owner' && (
+                  <button
+                    type="button"
+                    className="subtle"
+                    disabled={restore.isPending}
+                    onClick={() => restore.mutate(board.id)}
+                  >
+                    <ArchiveRestore />
+                    Restore
+                  </button>
+                )}
+              </div>
+            ))
+          )}
+        </div>
+      )}
+      {(archived.error || restore.error) && (
+        <Toast
+          message={(archived.error ?? restore.error)?.message ?? ''}
+          close={() => restore.reset()}
+        />
+      )}
+    </Modal>
+  );
+}

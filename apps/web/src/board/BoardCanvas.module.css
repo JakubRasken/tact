@@ -137,18 +137,47 @@
   outline-offset: 2px;
 }
 
-/* Flat dark card, 1px hairline border, large radius (Reference 1) */
+/* Flat dark card, 1px hairline border, large radius */
 .face {
   display: block;
-  padding: 15px 16px;
   background: var(--surface-card);
   border: 1px solid var(--border-hairline);
   border-radius: var(--radius-lg);
+  overflow: hidden;
   overflow-wrap: anywhere;
   transition:
     border-color 180ms var(--ease-spring),
     background-color 180ms var(--ease-spring),
     transform 180ms var(--ease-spring);
+}
+
+.faceBody {
+  display: block;
+  padding: 15px 16px;
+}
+
+.coverBar {
+  display: block;
+  height: 24px;
+  width: 100%;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.coverImage {
+  display: block;
+  width: 100%;
+  max-height: 152px;
+  overflow: hidden;
+  border-bottom: 1px solid var(--border-hairline);
+  background: rgba(0, 0, 0, 0.28);
+}
+
+.coverImage img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  max-height: 152px;
+  object-fit: cover;
 }
 
 .task:hover .face {
@@ -162,23 +191,85 @@
   font-weight: 540;
   letter-spacing: -0.014em;
   color: var(--text-primary);
-  justify-content: space-between;
+  justify-content: flex-start;
   align-items: flex-start;
   gap: 8px;
 }
 
-.title svg {
+.titleText {
+  flex: 1;
+  min-width: 0;
+}
+
+.quickCheck {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  margin-top: 1px;
+  color: var(--text-muted);
+  opacity: 0;
+  transition:
+    opacity 150ms var(--ease-spring),
+    color 150ms var(--ease-spring);
+}
+
+.task:hover .quickCheck,
+.task:focus-within .quickCheck,
+.quickCheck[data-done='true'] {
+  opacity: 1;
+}
+
+.quickCheck:hover {
+  color: var(--text-primary);
+}
+
+.quickCheck[data-done='true'] {
+  color: var(--success);
+}
+
+.quickCheck svg {
+  width: 15px;
+  height: 15px;
+}
+
+.editHint {
   width: 14px;
   height: 14px;
   color: var(--text-secondary);
   opacity: 0;
   margin-top: 3px;
+  flex: none;
   transition: opacity 160ms var(--ease-spring);
 }
 
-.task:hover .title svg,
-.task:focus-visible .title svg {
+.task:hover .editHint,
+.task:focus-visible .editHint {
   opacity: 1;
+}
+
+.menuChoices {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding-top: 4px;
+}
+
+.menuChoices button {
+  width: 100%;
+  min-height: 32px;
+  padding: 5px 8px;
+  border-radius: var(--radius-xs);
+  display: flex;
+  align-items: center;
+  font-size: 13px;
+  color: var(--text-primary);
+  text-align: left;
+}
+
+.menuChoices button:hover {
+  background: rgba(255, 255, 255, 0.09);
 }
 
 .title[data-completed='true'] {

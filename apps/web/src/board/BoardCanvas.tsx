@@ -1,5 +1,5 @@
 import { CardBadges, Chip } from '../card/Badges';
-import { useEffect, useState, type KeyboardEvent } from 'react';
+import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
 import { useQueryClient, useMutation } from '@tanstack/react-query';
 import {
   DndContext,
@@ -11,10 +11,27 @@ import {
   useDraggable,
   useDroppable,
 } from '@dnd-kit/core';
-import { GripVertical, Plus, X, Pencil } from 'lucide-react';
+import {
+  Archive,
+  ArchiveX,
+  ArrowRightLeft,
+  ArrowUpDown,
+  CheckCircle2,
+  Circle,
+  Copy,
+  EllipsisVertical,
+  GripVertical,
+  Pencil,
+  Plus,
+  X,
+} from 'lucide-react';
 import type { BoardDetail, Card } from '@tact/shared';
 import { api, useChange } from '../lib/api';
-import { Actions } from '../components/Controls';
+import {
+  SmokedMenu,
+  SmokedMenuRow,
+  SmokedSubmenu,
+} from '../components/SmokedMenu';
 import type { Edit } from '../components/Editor';
 import { stripMarkdown } from './description';
 import { boardQueryKey } from './keys';
@@ -34,6 +51,7 @@ interface Props {
   onOpenCard: (id: string) => void;
   onError: (message: string) => void;
   onEdit: (edit: Edit) => void;
+  onToggleComplete?: (card: Card) => void;
 }
 
 export default function BoardCanvas({
@@ -42,6 +60,7 @@ export default function BoardCanvas({
   onOpenCard,
   onError,
   onEdit,
+  onToggleComplete,
 }: Props) {
   const [active, setActive] = useState<DragItem>();
   const { canvas, canScroll, revealDrop, collisionDetection } = useEdgeScroll(
@@ -81,6 +100,16 @@ export default function BoardCanvas({
         ? undefined
         : cache.invalidateQueries({ queryKey }),
   });
+
+  const listOp = useMutation({
+    mutationFn: ({ path, body }: { path: string; body?: unknown }) =>
+      api(path, 'POST', body),
+    onSuccess: async () => {
+      await cache.invalidateQueries({ queryKey });
+    },
+    onError: (err: Error) => onError(err.message),
+  });
+
   function commit(drag: DragItem, dest: Target) {
     const update = projectMove(board, drag, dest);
     if (update && !move.isPending) move.mutate(update);
@@ -136,6 +165,7 @@ export default function BoardCanvas({
           <Lane
             key={list.id}
             list={list}
+            allLists={board.lists}
             locked={move.isPending}
             marker={
               active?.kind === 'list' && destColumn === i && activeColumn !== i
@@ -152,6 +182,8 @@ export default function BoardCanvas({
             draggedId={active?.item.id}
             onEdit={onEdit}
             onOpenCard={onOpenCard}
+            onToggleComplete={onToggleComplete}
+            onListOp={(path, body) => listOp.mutate({ path, body })}
             keyMove={keyMove}
             add={() => setAdding(list.id)}
           >
@@ -203,12 +235,186 @@ export default function BoardCanvas({
   );
 }
 
-interface LaneProps extends Pick<Props, 'onEdit' | 'onOpenCard'> {
+function ListMenu({
+  list,
+  allLists,
+  onRename,
+  onArchive,
+  onListOp,
+}: {
   list: Column;
+  allLists: Column[];
+  onRename: () => void;
+  onArchive: () => void;
+  onListOp: (path: string, body?: unknown) => void;
+}) {
+  const trigger = useRef<HTMLButtonElement>(null);
+  const [open, setOpen] = useState(false);
+  const [expanded, setExpanded] = useState<'sort' | 'move' | null>(null);
+  const otherLists = allLists.filter((l) => l.id !== list.id);
+
+  function close() {
+    setOpen(false);
+    setExpanded(null);
+  }
+
+  return (
+    <>
+      <button
+        type="button"
+        className="icon"
+        ref={trigger}
+        aria-expanded={open}
+        aria-haspopup="menu"
+        aria-label={list.title + ' actions'}
+        onClick={() => {
+          setOpen((prev) => !prev);
+          setExpanded(null);
+        }}
+      >
+        <EllipsisVertical />
+      </button>
+      {open && trigger.current && (
+        <SmokedMenu
+          anchor={trigger.current}
+          label={list.title + ' actions'}
+          align="right"
+          width={248}
+          onClose={close}
+        >
+          {({ onRowEnter, clearHighlight }) => (
+            <>
+              <SmokedMenuRow
+                icon={<Pencil />}
+                label="Rename"
+                onEnter={onRowEnter}
+                onClick={() => {
+                  close();
+                  onRename();
+                }}
+              />
+              <SmokedMenuRow
+                icon={<Copy />}
+                label="Copy list"
+                onEnter={onRowEnter}
+                onClick={() => {
+                  close();
+                  onListOp('/lists/' + list.id + '/copy');
+                }}
+              />
+              {list.cards.length > 1 && (
+                <SmokedSubmenu
+                  expanded={expanded === 'sort'}
+                  trigger={
+                    <SmokedMenuRow
+                      icon={<ArrowUpDown />}
+                      label="Sort by"
+                      chevron
+                      expanded={expanded === 'sort'}
+                      onEnter={onRowEnter}
+                      onClick={() => {
+                        clearHighlight();
+                        setExpanded((p) => (p === 'sort' ? null : 'sort'));
+                      }}
+                    />
+                  }
+                >
+                  <div className={s.menuChoices}>
+                    {(
+                      [
+                        ['dueDate', 'Due date'],
+                        ['title', 'Title (A–Z)'],
+                        ['newest', 'Newest first'],
+                        ['oldest', 'Oldest first'],
+                      ] as const
+                    ).map(([by, label]) => (
+                      <button
+                        key={by}
+                        type="button"
+                        onClick={() => {
+                          close();
+                          onListOp('/lists/' + list.id + '/sort', { by });
+                        }}
+                      >
+                        {label}
+                      </button>
+                    ))}
+                  </div>
+                </SmokedSubmenu>
+              )}
+              {list.cards.length > 0 && otherLists.length > 0 && (
+                <SmokedSubmenu
+                  expanded={expanded === 'move'}
+                  trigger={
+                    <SmokedMenuRow
+                      icon={<ArrowRightLeft />}
+                      label="Move all cards"
+                      chevron
+                      expanded={expanded === 'move'}
+                      onEnter={onRowEnter}
+                      onClick={() => {
+                        clearHighlight();
+                        setExpanded((p) => (p === 'move' ? null : 'move'));
+                      }}
+                    />
+                  }
+                >
+                  <div className={s.menuChoices}>
+                    {otherLists.map((dest) => (
+                      <button
+                        key={dest.id}
+                        type="button"
+                        onClick={() => {
+                          close();
+                          onListOp('/lists/' + list.id + '/move-cards', {
+                            targetListId: dest.id,
+                          });
+                        }}
+                      >
+                        <span className="truncate">{dest.title}</span>
+                      </button>
+                    ))}
+                  </div>
+                </SmokedSubmenu>
+              )}
+              {list.cards.length > 0 && (
+                <SmokedMenuRow
+                  icon={<ArchiveX />}
+                  label="Archive all cards"
+                  onEnter={onRowEnter}
+                  onClick={() => {
+                    close();
+                    onListOp('/lists/' + list.id + '/archive-cards');
+                  }}
+                />
+              )}
+              <SmokedMenuRow
+                icon={<Archive />}
+                label="Archive list"
+                destructive
+                onEnter={onRowEnter}
+                onClick={() => {
+                  close();
+                  onArchive();
+                }}
+              />
+            </>
+          )}
+        </SmokedMenu>
+      )}
+    </>
+  );
+}
+
+interface LaneProps
+  extends Pick<Props, 'onEdit' | 'onOpenCard' | 'onToggleComplete'> {
+  list: Column;
+  allLists: Column[];
   locked: boolean;
   marker?: string;
   insertion?: number;
   draggedId?: string;
+  onListOp: (path: string, body?: unknown) => void;
   keyMove: (
     e: KeyboardEvent,
     item: DragItem,
@@ -221,12 +427,15 @@ interface LaneProps extends Pick<Props, 'onEdit' | 'onOpenCard'> {
 
 function Lane({
   list,
+  allLists,
   locked,
   marker,
   insertion,
   draggedId,
   onEdit,
   onOpenCard,
+  onToggleComplete,
+  onListOp,
   keyMove,
   add,
   children,
@@ -266,10 +475,12 @@ function Lane({
         >
           <Plus />
         </button>
-        <Actions
-          name={list.title}
-          rename={() => onEdit({ kind: 'list', item: list })}
-          archive={() => onEdit({ kind: 'list', item: list, archive: true })}
+        <ListMenu
+          list={list}
+          allLists={allLists}
+          onRename={() => onEdit({ kind: 'list', item: list })}
+          onArchive={() => onEdit({ kind: 'list', item: list, archive: true })}
+          onListOp={onListOp}
         />
       </div>
       <div className={s.stack}>
@@ -280,6 +491,9 @@ function Lane({
             locked={locked}
             before={before === card.id}
             onOpen={() => onOpenCard(card.id)}
+            onToggleComplete={
+              onToggleComplete ? () => onToggleComplete(card) : undefined
+            }
             onKey={(e) => keyMove(e, { kind: 'card', item: card }, list, index)}
           />
         ))}
@@ -295,12 +509,14 @@ function Task({
   locked,
   before,
   onOpen,
+  onToggleComplete,
   onKey,
 }: {
   card: Card;
   locked: boolean;
   before: boolean;
   onOpen: () => void;
+  onToggleComplete?: () => void;
   onKey: (e: KeyboardEvent) => void;
 }) {
   const drag = useDraggable({
@@ -309,39 +525,96 @@ function Task({
     disabled: locked,
   });
   return (
-    <button
+    <div
       className={s.task}
       ref={drag.setNodeRef}
       {...drag.attributes}
       {...drag.listeners}
+      role="button"
+      tabIndex={0}
+      aria-label={card.title}
       aria-keyshortcuts="Alt+ArrowLeft Alt+ArrowRight Alt+ArrowUp Alt+ArrowDown"
       data-card={card.id}
       data-before={before}
       data-dragging={drag.isDragging}
       onClick={onOpen}
-      onKeyDown={onKey}
+      onKeyDown={(e) => {
+        if (e.key === 'Enter' || e.key === ' ') {
+          if (e.target === e.currentTarget) {
+            e.preventDefault();
+            onOpen();
+            return;
+          }
+        }
+        onKey(e);
+      }}
     >
-      <CardFace card={card} />
-    </button>
+      <CardFace card={card} onToggleComplete={onToggleComplete} />
+    </div>
   );
 }
-function CardFace({ card }: { card: Card }) {
+
+function CardFace({
+  card,
+  onToggleComplete,
+}: {
+  card: Card;
+  onToggleComplete?: () => void;
+}) {
   const description = stripMarkdown(card.description.slice(0, 500));
+  const hasCover = !!(card.coverAttachmentId || card.coverColor);
   return (
-    <span className={s.face}>
-      {!!card.badges?.labels.length && (
-        <span className={s.labelSet}>
-          {card.badges.labels.map((label) => (
-            <Chip key={label.id} label={label} />
-          ))}
+    <span className={s.face} data-cover={hasCover || undefined}>
+      {card.coverAttachmentId ? (
+        <span className={s.coverImage}>
+          <img
+            src={`/api/attachments/${card.coverAttachmentId}/preview`}
+            alt=""
+            loading="lazy"
+          />
         </span>
-      )}
-      <span className={s.title} data-completed={card.completed}>
-        {card.title}
-        <Pencil />
+      ) : card.coverColor ? (
+        <span
+          className={s.coverBar}
+          style={{ background: card.coverColor }}
+          aria-hidden="true"
+        />
+      ) : null}
+      <span className={s.faceBody}>
+        {!!card.badges?.labels.length && (
+          <span className={s.labelSet}>
+            {card.badges.labels.map((label) => (
+              <Chip key={label.id} label={label} />
+            ))}
+          </span>
+        )}
+        <span className={s.title} data-completed={card.completed}>
+          {onToggleComplete && (
+            <button
+              type="button"
+              className={s.quickCheck}
+              data-done={card.completed || undefined}
+              aria-label={
+                card.completed
+                  ? `Mark ${card.title} incomplete`
+                  : `Mark ${card.title} complete`
+              }
+              aria-pressed={card.completed}
+              onPointerDown={(e) => e.stopPropagation()}
+              onClick={(e) => {
+                e.stopPropagation();
+                onToggleComplete();
+              }}
+            >
+              {card.completed ? <CheckCircle2 /> : <Circle />}
+            </button>
+          )}
+          <span className={s.titleText}>{card.title}</span>
+          <Pencil className={s.editHint} />
+        </span>
+        {description && <span className={s.preview}>{description}</span>}
+        <CardBadges card={card} />
       </span>
-      {description && <span className={s.preview}>{description}</span>}
-      <CardBadges card={card} />
     </span>
   );
 }

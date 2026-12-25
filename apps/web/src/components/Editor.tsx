@@ -2,9 +2,11 @@ import { useState } from 'react';
 import type { Board, List } from '@tact/shared';
 import { useChange } from '../lib/api';
 import { Modal, Toast } from './Controls';
+
 export type Edit =
   | { kind: 'board'; item?: Board; archive?: boolean }
   | { kind: 'list'; item: List; archive?: boolean };
+
 type Props = {
   edit: Edit;
   boardId?: string;
@@ -15,11 +17,16 @@ type Props = {
 export function Editor({ edit, boardId, close, go }: Props) {
   const { kind, item, archive } = edit;
   const [title, setTitle] = useState(item?.title ?? '');
+  const [description, setDescription] = useState(
+    kind === 'board' ? (item?.description ?? '') : '',
+  );
   const change = useChange(archive && kind === 'board' ? undefined : boardId);
   const label = archive
     ? 'Archive ' + kind + '?'
     : item
-      ? 'Rename ' + kind
+      ? kind === 'board'
+        ? 'Edit board'
+        : 'Rename list'
       : 'Create board';
   const cancel = () => {
     if (!change.isPending) close();
@@ -30,11 +37,16 @@ export function Editor({ edit, boardId, close, go }: Props) {
         onSubmit={(event) => {
           event.preventDefault();
           if (change.isPending || (!archive && !title.trim())) return;
+          const body = archive
+            ? { archived: true }
+            : kind === 'board'
+              ? { title, description }
+              : { title };
           change.mutate(
             {
               path: item ? '/' + kind + 's/' + item.id : '/boards',
               method: item ? 'PATCH' : 'POST',
-              body: archive ? { archived: true } : { title },
+              body,
             },
             {
               onSuccess: (result) => {
@@ -51,14 +63,27 @@ export function Editor({ edit, boardId, close, go }: Props) {
         {archive ? (
           <p className="archive-title">{item?.title}</p>
         ) : (
-          <input
-            aria-label="Title"
-            value={title}
-            onChange={(e) => setTitle(e.target.value)}
-            maxLength={200}
-            required
-            placeholder={item ? 'Title' : 'Board name'}
-          />
+          <>
+            <input
+              aria-label="Title"
+              value={title}
+              onChange={(e) => setTitle(e.target.value)}
+              maxLength={200}
+              required
+              placeholder={item ? 'Title' : 'Board name'}
+            />
+            {kind === 'board' && (
+              <textarea
+                aria-label="Board description"
+                value={description}
+                onChange={(e) => setDescription(e.target.value)}
+                rows={3}
+                maxLength={20000}
+                placeholder="Description (optional)"
+                style={{ marginTop: 10 }}
+              />
+            )}
+          </>
         )}
         <div className="actions">
           <button type="button" className="subtle" onClick={cancel}>

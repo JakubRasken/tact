@@ -7,6 +7,7 @@ import {
   LayoutGrid,
   Plus,
   Search as SearchIcon,
+  Star,
   Users,
   X,
 } from 'lucide-react';
@@ -239,6 +240,12 @@ export function Sidebar({
                 >
                   <Columns3 />
                   <span className="truncate">{item.title}</span>
+                  {item.starred && (
+                    <Star
+                      className={s.starIcon}
+                      aria-label="Starred"
+                    />
+                  )}
                 </NavLink>
               );
             })}

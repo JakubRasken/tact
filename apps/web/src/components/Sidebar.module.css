@@ -308,6 +308,14 @@
   color: var(--pill-active-fg);
 }
 
+.starIcon {
+  width: 13px !important;
+  height: 13px !important;
+  color: #e9c46a !important;
+  fill: #e9c46a;
+  opacity: 0.9;
+}
+
 .account {
   display: flex;
   align-items: center;
