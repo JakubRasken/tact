@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { createPortal } from 'react-dom';
 import { Archive, EllipsisVertical, Pencil, X } from 'lucide-react';
+import { SmokedMenu, SmokedMenuRow } from './SmokedMenu';
 
 export function Actions({
   name,
@@ -12,89 +12,59 @@ export function Actions({
   archive: () => void;
 }) {
   const trigger = useRef<HTMLButtonElement>(null);
-  const menu = useRef<HTMLDivElement>(null);
-  const [pos, setPos] = useState<{ top: number; left: number }>();
-  useEffect(() => {
-    if (!pos) return;
-    menu.current?.querySelector('button')?.focus({ preventScroll: true });
-    function close() {
-      setPos(undefined);
-    }
-    function outside(e: Event) {
-      if (
-        e.target instanceof Node &&
-        !menu.current?.contains(e.target) &&
-        !trigger.current?.contains(e.target)
-      )
-        close();
-    }
-    function escape(e: KeyboardEvent) {
-      if (e.key === 'Escape') {
-        close();
-        trigger.current?.focus();
-      }
-    }
-    window.addEventListener('keydown', escape);
-    window.addEventListener('resize', close);
-    window.addEventListener('scroll', close, true);
-    document.addEventListener('pointerdown', outside);
-    document.addEventListener('focusin', outside);
-    return () => {
-      window.removeEventListener('keydown', escape);
-      window.removeEventListener('resize', close);
-      window.removeEventListener('scroll', close, true);
-      document.removeEventListener('pointerdown', outside);
-      document.removeEventListener('focusin', outside);
-    };
-  }, [pos]);
+  const [open, setOpen] = useState(false);
+
   return (
     <>
       <button
+        type="button"
         className="icon"
         ref={trigger}
-        aria-expanded={!!pos}
+        aria-expanded={open}
+        aria-haspopup="menu"
         aria-label={name + ' actions'}
-        onClick={(e) => {
-          const r = e.currentTarget.getBoundingClientRect();
-          setPos(
-            pos
-              ? undefined
-              : {
-                  top: r.bottom + 105 > innerHeight ? r.top - 96 : r.bottom + 4,
-                  left: Math.max(8, Math.min(innerWidth - 168, r.right - 160)),
-                },
-          );
-        }}
+        onClick={() => setOpen((prev) => !prev)}
       >
         <EllipsisVertical />
       </button>
-      {pos &&
-        createPortal(
-          <div ref={menu} className="menu" style={pos}>
-            <button
-              onClick={() => {
-                setPos(undefined);
-                rename();
-              }}
-            >
-              <Pencil />
-              Rename
-            </button>
-            <button
-              onClick={() => {
-                setPos(undefined);
-                archive();
-              }}
-            >
-              <Archive />
-              Archive
-            </button>
-          </div>,
-          document.body,
-        )}
+      {open && trigger.current && (
+        <SmokedMenu
+          anchor={trigger.current}
+          label={name + ' actions'}
+          align="right"
+          width={216}
+          onClose={() => setOpen(false)}
+        >
+          {({ onRowEnter }) => (
+            <>
+              <SmokedMenuRow
+                icon={<Pencil />}
+                label="Rename"
+                value="Edit"
+                onEnter={onRowEnter}
+                onClick={() => {
+                  setOpen(false);
+                  rename();
+                }}
+              />
+              <SmokedMenuRow
+                icon={<Archive />}
+                label="Archive"
+                destructive
+                onEnter={onRowEnter}
+                onClick={() => {
+                  setOpen(false);
+                  archive();
+                }}
+              />
+            </>
+          )}
+        </SmokedMenu>
+      )}
     </>
   );
 }
+
 export function Modal({
   name,
   close,
@@ -134,6 +104,7 @@ export function Modal({
     </dialog>
   );
 }
+
 export function Toast({
   message,
   close,

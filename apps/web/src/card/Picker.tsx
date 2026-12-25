@@ -1,9 +1,8 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
   Archive,
   Trash2,
   Pencil,
-  X,
   Tag,
   Clock,
   UserRoundPlus,
@@ -13,9 +12,10 @@ import {
   Upload,
 } from 'lucide-react';
 import type { Label } from '@tact/shared';
-import { useCard, type Panel } from './model';
+import { displayDate, useCard, type Panel } from './model';
 import { Dates } from './Dates';
 import { Avatar, Chip } from './Badges';
+import { SmokedMenu, SmokedMenuRow, SmokedSubmenu } from '../components/SmokedMenu';
 import s from './Card.module.css';
 
 export const tools = {
@@ -25,6 +25,7 @@ export const tools = {
   Members: UserRoundPlus,
   Attachment: Paperclip,
 };
+
 const palette = [
   '#baf3db',
   '#f8e6a0',
@@ -53,14 +54,17 @@ function Labels() {
   const [editing, setEditing] = useState<Label | null>();
   const [name, setName] = useState('');
   const [color, setColor] = useState(palette[0]);
+
   function edit(label: Label | null) {
     setName(label?.name ?? '');
     setColor(label?.color ?? palette[0]);
     setEditing(label);
   }
-  if (editing !== undefined)
+
+  if (editing !== undefined) {
     return (
       <form
+        className={s.submenuForm}
         onSubmit={async (e) => {
           e.preventDefault();
           const ok = await write({
@@ -130,8 +134,10 @@ function Labels() {
         </div>
       </form>
     );
+  }
+
   return (
-    <>
+    <div className={s.submenuStack}>
       {card.availableLabels.map((label) => {
         const checked = card.labels.some((l) => l.id === label.id);
         return (
@@ -151,6 +157,7 @@ function Labels() {
               <Chip label={label} />
             </label>
             <button
+              type="button"
               className="icon"
               aria-label={'Edit ' + label.name}
               onClick={() => edit(label)}
@@ -160,35 +167,41 @@ function Labels() {
           </div>
         );
       })}
-      <button className={s.wide} onClick={() => edit(null)}>
-        Create a new label
+      <button type="button" className={s.wide} onClick={() => edit(null)}>
+        Create label
       </button>
-    </>
+    </div>
   );
 }
 
 function Members() {
   const { card, patch, pending, dismiss } = useCard();
-  return card.members.map((member) => (
-    <button
-      key={member.id}
-      className={s.option}
-      disabled={pending}
-      aria-pressed={card.assigneeId === member.id}
-      onClick={async () => {
-        if (
-          await patch({
-            assigneeId: card.assigneeId === member.id ? null : member.id,
-          })
-        )
-          dismiss();
-      }}
-    >
-      <Avatar email={member.email} />
-      <span className="truncate">{member.email}</span>
-      {card.assigneeId === member.id && <Check />}
-    </button>
-  ));
+  return (
+    <div className={s.submenuStack}>
+      {card.members.map((member) => (
+        <button
+          type="button"
+          key={member.id}
+          className={s.option}
+          disabled={pending}
+          aria-pressed={card.assigneeId === member.id}
+          onClick={async () => {
+            if (
+              await patch({
+                assigneeId: card.assigneeId === member.id ? null : member.id,
+              })
+            ) {
+              dismiss();
+            }
+          }}
+        >
+          <Avatar email={member.email} size="sm" />
+          <span className="truncate">{member.email}</span>
+          {card.assigneeId === member.id && <Check />}
+        </button>
+      ))}
+    </div>
+  );
 }
 
 function UploadFile() {
@@ -199,12 +212,14 @@ function UploadFile() {
       onDragOver={(e) => e.preventDefault()}
       onDrop={(e) => {
         e.preventDefault();
-        if (!pending && e.dataTransfer.files[0])
+        if (!pending && e.dataTransfer.files[0]) {
           attach(e.dataTransfer.files[0]);
+        }
       }}
     >
       <Upload />
-      Choose a file <small>10 MB max</small>
+      <span>Choose a file</span>
+      <small>10 MB max</small>
       <input
         disabled={pending}
         type="file"
@@ -224,101 +239,189 @@ export interface PickerProps {
   anchor: HTMLElement;
   remove: (permanent: boolean) => void;
 }
+
+type ExpandableSection = 'Labels' | 'Members' | 'Dates' | 'Attachment';
+
+function initialSection(panel: Panel): ExpandableSection | null {
+  if (
+    panel === 'Labels' ||
+    panel === 'Members' ||
+    panel === 'Dates' ||
+    panel === 'Attachment'
+  ) {
+    return panel;
+  }
+  return null;
+}
+
 export function Picker({ panel, anchor, remove }: PickerProps) {
-  const { open, dismiss, addItem, confirm } = useCard();
-  const ref = useRef<HTMLDivElement>(null);
-  useLayoutEffect(() => {
-    const el = ref.current!;
-    function place() {
-      const a = anchor.getBoundingClientRect();
-      const above = a.top - 8,
-        below = innerHeight - a.bottom - 8;
-      el.style.left =
-        Math.max(8, Math.min(innerWidth - el.offsetWidth - 8, a.left)) + 'px';
-      const ideal =
-        below < el.offsetHeight && above > below
-          ? a.top - el.offsetHeight - 6
-          : a.bottom + 6;
-      el.style.top =
-        Math.max(8, Math.min(innerHeight - el.offsetHeight - 8, ideal)) + 'px';
-    }
-    place();
-    el.focus({ preventScroll: true });
-    const observer = new ResizeObserver(place);
-    observer.observe(el);
-    window.addEventListener('resize', place);
-    document.addEventListener('scroll', place, true);
-    return () => {
-      observer.disconnect();
-      window.removeEventListener('resize', place);
-      document.removeEventListener('scroll', place, true);
-    };
-  }, [anchor, panel]);
+  const { card, dismiss, addItem, confirm } = useCard();
+  const [expanded, setExpanded] = useState<ExpandableSection | null>(() =>
+    initialSection(panel),
+  );
+
   useEffect(() => {
-    function outside(e: PointerEvent) {
-      if (
-        e.target instanceof Node &&
-        !ref.current?.contains(e.target) &&
-        !anchor.contains(e.target)
-      )
-        dismiss();
-    }
-    document.addEventListener('pointerdown', outside);
-    return () => document.removeEventListener('pointerdown', outside);
-  }, [anchor, dismiss]);
+    setExpanded(initialSection(panel));
+  }, [panel]);
+
+  if (panel === 'Actions') {
+    return (
+      <SmokedMenu
+        anchor={anchor}
+        label="Card actions"
+        align="right"
+        width={232}
+        portal={false}
+        onClose={dismiss}
+      >
+        {({ onRowEnter }) => (
+          <>
+            <SmokedMenuRow
+              icon={<Archive />}
+              label="Archive"
+              value="Hide"
+              onEnter={onRowEnter}
+              onClick={() => confirm('Archive this card?', () => remove(false))}
+            />
+            <SmokedMenuRow
+              icon={<Trash2 />}
+              label="Delete"
+              value="Permanent"
+              destructive
+              onEnter={onRowEnter}
+              onClick={() =>
+                confirm('Permanently delete this card and its files?', () =>
+                  remove(true),
+                )
+              }
+            />
+          </>
+        )}
+      </SmokedMenu>
+    );
+  }
+
+  const assignedMember = card.members.find((m) => m.id === card.assigneeId);
+  const doneChecklist = card.checklist.filter((i) => i.completed).length;
+
+  function toggle(section: ExpandableSection) {
+    setExpanded((prev) => (prev === section ? null : section));
+  }
+
   return (
-    <div
-      ref={ref}
-      className={s.picker}
-      role="dialog"
-      aria-label={panel}
-      tabIndex={-1}
+    <SmokedMenu
+      anchor={anchor}
+      label={panel === 'Add' ? 'Card options' : panel}
+      align="left"
+      width={318}
+      portal={false}
+      onClose={dismiss}
     >
-      <header>
-        <strong>{panel === 'Add' ? 'Add to card' : panel}</strong>
-        <button className="icon" aria-label="Close menu" onClick={dismiss}>
-          <X />
-        </button>
-      </header>
-      {panel === 'Add' &&
-        Object.entries(tools).map(([name, Icon]) => (
-          <button
-            key={name}
-            className={s.option}
-            onClick={() =>
-              name === 'Checklist' ? addItem() : open(name as Panel, anchor)
-            }
-          >
-            <Icon />
-            {name}
-          </button>
-        ))}
-      {panel === 'Labels' && <Labels />}
-      {panel === 'Members' && <Members />}
-      {panel === 'Dates' && <Dates />}
-      {panel === 'Attachment' && <UploadFile />}
-      {panel === 'Actions' && (
+      {({ onRowEnter, clearHighlight }) => (
         <>
-          <button
-            className={s.option}
-            onClick={() => confirm('Archive this card?', () => remove(false))}
-          >
-            <Archive />
-            Archive
-          </button>
-          <button
-            className={s.option + ' ' + s.destructive}
-            onClick={() =>
-              confirm('Permanently delete this card and its files?', () =>
-                remove(true),
-              )
+          <SmokedSubmenu
+            expanded={expanded === 'Labels'}
+            trigger={
+              <SmokedMenuRow
+                icon={<Tag />}
+                label="Labels"
+                value={
+                  card.labels.length > 0 ? String(card.labels.length) : 'None'
+                }
+                chevron
+                expanded={expanded === 'Labels'}
+                onEnter={onRowEnter}
+                onClick={() => {
+                  clearHighlight();
+                  toggle('Labels');
+                }}
+              />
             }
           >
-            <Trash2 />
-            Delete
-          </button>
+            <Labels />
+          </SmokedSubmenu>
+
+          <SmokedSubmenu
+            expanded={expanded === 'Members'}
+            trigger={
+              <SmokedMenuRow
+                icon={<UserRoundPlus />}
+                label="Assignee"
+                value={
+                  assignedMember
+                    ? assignedMember.email.split('@')[0]
+                    : 'Unassigned'
+                }
+                chevron
+                expanded={expanded === 'Members'}
+                onEnter={onRowEnter}
+                onClick={() => {
+                  clearHighlight();
+                  toggle('Members');
+                }}
+              />
+            }
+          >
+            <Members />
+          </SmokedSubmenu>
+
+          <SmokedSubmenu
+            expanded={expanded === 'Dates'}
+            trigger={
+              <SmokedMenuRow
+                icon={<Clock />}
+                label="Due date"
+                value={card.dueDate ? displayDate(card.dueDate) : 'None'}
+                chevron
+                expanded={expanded === 'Dates'}
+                onEnter={onRowEnter}
+                onClick={() => {
+                  clearHighlight();
+                  toggle('Dates');
+                }}
+              />
+            }
+          >
+            <Dates />
+          </SmokedSubmenu>
+
+          <SmokedMenuRow
+            icon={<SquareCheckBig />}
+            label="Checklist"
+            value={
+              card.checklist.length > 0
+                ? `${doneChecklist}/${card.checklist.length}`
+                : 'Add'
+            }
+            onEnter={onRowEnter}
+            onClick={addItem}
+          />
+
+          <SmokedSubmenu
+            expanded={expanded === 'Attachment'}
+            trigger={
+              <SmokedMenuRow
+                icon={<Paperclip />}
+                label="Attachment"
+                value={
+                  card.attachments.length > 0
+                    ? String(card.attachments.length)
+                    : 'Upload'
+                }
+                chevron
+                expanded={expanded === 'Attachment'}
+                onEnter={onRowEnter}
+                onClick={() => {
+                  clearHighlight();
+                  toggle('Attachment');
+                }}
+              />
+            }
+          >
+            <UploadFile />
+          </SmokedSubmenu>
         </>
       )}
-    </div>
+    </SmokedMenu>
   );
 }

@@ -1,0 +1,161 @@
+/* Dark smoked glass menu & in-place expanding submenus (Reference 2) */
+.panel {
+  position: fixed;
+  z-index: var(--z-menu);
+  max-height: calc(100dvh - 20px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  padding: 7px;
+  border-radius: var(--radius-xl);
+  background: var(--glass-menu-bg);
+  backdrop-filter:
+    blur(var(--glass-menu-blur))
+    saturate(var(--glass-menu-saturate));
+  -webkit-backdrop-filter:
+    blur(var(--glass-menu-blur))
+    saturate(var(--glass-menu-saturate));
+  border: 1px solid var(--glass-border);
+  box-shadow: var(--glass-menu-shadow), var(--glass-menu-edge);
+  outline: none;
+  animation: panelFadeIn var(--dur-panel) var(--ease-spring);
+  transition:
+    backdrop-filter var(--dur-glass) var(--ease-spring),
+    -webkit-backdrop-filter var(--dur-glass) var(--ease-spring),
+    background-color var(--dur-glass) var(--ease-spring);
+}
+
+.list {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+/* Full-width translucent highlight pill that glides smoothly between rows */
+.glide {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  border-radius: var(--radius-md);
+  background: rgba(255, 255, 255, 0.095);
+  border: 1px solid rgba(255, 255, 255, 0.085);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.10);
+  pointer-events: none;
+  z-index: 1;
+  will-change: transform, height, opacity;
+  transition:
+    transform var(--dur-glide) var(--ease-spring),
+    height var(--dur-glide) var(--ease-spring),
+    opacity 150ms ease;
+}
+
+.row {
+  position: relative;
+  z-index: 2;
+  width: 100%;
+  min-height: 40px;
+  padding: 0 11px;
+  border-radius: var(--radius-md);
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  color: var(--text-primary);
+  font-size: 13.5px;
+  font-weight: 480;
+  text-align: left;
+}
+
+.rowIcon {
+  display: grid;
+  place-items: center;
+  color: rgba(245, 245, 247, 0.78);
+  flex: none;
+}
+
+.rowIcon svg {
+  width: 16px;
+  height: 16px;
+}
+
+.rowLabel {
+  flex: 1;
+  min-width: 0;
+}
+
+.rowValue {
+  max-width: 112px;
+  font-size: 12.5px;
+  font-weight: 450;
+  color: rgba(245, 245, 247, 0.46);
+}
+
+.rowChevron {
+  width: 14px;
+  height: 14px;
+  color: rgba(245, 245, 247, 0.44);
+  transition:
+    transform var(--dur-expand) var(--ease-spring),
+    color 180ms var(--ease-spring);
+}
+
+.rowChevron[data-open='true'] {
+  transform: rotate(90deg);
+  color: var(--text-primary);
+}
+
+.row[data-destructive='true'] {
+  color: var(--danger);
+}
+
+.row[data-destructive='true'] .rowIcon {
+  color: var(--danger);
+}
+
+.row[data-destructive='true']:hover,
+.row[data-destructive='true']:focus-visible {
+  background: var(--danger-soft);
+}
+
+/* In-place expandable submenu container with spring height transition */
+.group {
+  position: relative;
+  z-index: 2;
+  border-radius: 13px;
+  border: 1px solid transparent;
+  transition:
+    background-color var(--dur-expand) var(--ease-spring),
+    border-color var(--dur-expand) var(--ease-spring);
+}
+
+.group[data-expanded='true'] {
+  background: rgba(255, 255, 255, 0.065);
+  border-color: rgba(255, 255, 255, 0.09);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08);
+  margin: 2px 0;
+}
+
+.expandWrap {
+  display: grid;
+  grid-template-rows: 0fr;
+  opacity: 0;
+  transition:
+    grid-template-rows var(--dur-expand) var(--ease-spring),
+    opacity 200ms ease;
+}
+
+.expandWrap[data-open='true'] {
+  grid-template-rows: 1fr;
+  opacity: 1;
+}
+
+.expandInner {
+  overflow: hidden;
+  min-height: 0;
+}
+
+.expandBody {
+  padding: 6px 10px 11px;
+  border-top: 1px solid rgba(255, 255, 255, 0.07);
+}

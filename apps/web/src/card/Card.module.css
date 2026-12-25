@@ -478,6 +478,24 @@
 .picker :global(.actions) {
   margin-top: 14px;
 }
+.submenuStack {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding-top: 4px;
+}
+.submenuForm {
+  padding-top: 4px;
+}
+.submenuForm label {
+  display: block;
+  color: var(--text-secondary);
+  font-size: 12px;
+  font-weight: 560;
+}
+.submenuForm label input {
+  margin-top: 6px;
+}
 .option {
   width: 100%;
   gap: 10px;
