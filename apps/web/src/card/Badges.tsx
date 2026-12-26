@@ -60,12 +60,7 @@ export function Chip({ label }: { label: Label }) {
 }
 export function CardBadges({ card }: { card: Card }) {
   const meta = card.badges;
-  const assignees =
-    meta?.assignees && meta.assignees.length > 0
-      ? meta.assignees
-      : meta?.assigneeEmail
-        ? [{ id: card.assigneeId ?? 'primary', email: meta.assigneeEmail }]
-        : [];
+  const assignees = meta?.assignees ?? [];
   if (
     !meta ||
     (!meta.total &&

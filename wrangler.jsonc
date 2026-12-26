@@ -3,6 +3,12 @@
   "name": "tact",
   "main": "apps/api/src/index.ts",
   "compatibility_date": "2025-09-01",
+  "placement": {
+    "mode": "smart"
+  },
+  "observability": {
+    "enabled": true
+  },
   "workers_dev": false,
   "preview_urls": false,
   "assets": {

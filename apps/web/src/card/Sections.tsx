@@ -227,7 +227,28 @@ function ChecklistBlock({
               maxLength={200}
               value={editingTitle}
               onChange={(e) => setEditingTitle(e.target.value)}
-              onBlur={() => setEditingTitle(undefined)}
+              onKeyDown={(e) => {
+                if (e.key === 'Escape') {
+                  e.stopPropagation();
+                  setEditingTitle(undefined);
+                }
+              }}
+              onBlur={async () => {
+                const next = editingTitle.trim();
+                if (!next || next === group.title) {
+                  setEditingTitle(undefined);
+                  return;
+                }
+                if (
+                  await write({
+                    path: '/checklists/' + group.id,
+                    method: 'PATCH',
+                    body: { title: next },
+                  })
+                ) {
+                  setEditingTitle(undefined);
+                }
+              }}
             />
           </form>
         ) : group ? (

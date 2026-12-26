@@ -99,14 +99,15 @@ function Workspace() {
   const boards = useQuery({
     queryKey: ['boards'],
     queryFn: () => api<Board[]>('/boards'),
+    staleTime: 10_000,
     refetchOnWindowFocus: true,
   });
   const current = useQuery({
     queryKey: boardQueryKey(boardId ?? ''),
     queryFn: () => api<BoardDetail>('/boards/' + boardId),
     enabled: !!boardId,
+    staleTime: 10_000,
     refetchOnWindowFocus: true,
-    gcTime: 0,
   });
   const members = useQuery({
     queryKey: ['members', boardId],
@@ -146,7 +147,6 @@ function Workspace() {
   const card = cardId
     ? board?.lists.flatMap((l) => l.cards).find((c) => c.id === cardId)
     : undefined;
-  const modal = edit;
   const failure = me.error ?? boards.error ?? current.error;
 
   useEffect(() => {
@@ -159,8 +159,11 @@ function Workspace() {
     setError('');
     setView('board');
     setFilter(emptyFilter);
+  }, [boardId]);
+
+  useEffect(() => {
     document.title = (board?.title ?? 'Overview') + ' · Tact';
-  }, [boardId, board?.title]);
+  }, [board?.title]);
 
   useEffect(() => {
     if (!drawer) return;
@@ -546,10 +549,10 @@ function Workspace() {
           />
         </Suspense>
       )}
-      {modal && (
+      {edit && (
         <Editor
-          key={modal.item?.id}
-          edit={modal}
+          key={edit.item?.id}
+          edit={edit}
           boardId={boardId}
           close={() => {
             setEdit(undefined);
@@ -557,7 +560,7 @@ function Workspace() {
           go={navigate}
         />
       )}
-      {cardId && board && !card && !current.isFetching && !modal && (
+      {cardId && board && !card && !current.isFetching && !edit && (
         <Toast
           message="Card unavailable."
           close={() => navigate('/boards/' + boardId, { replace: true })}

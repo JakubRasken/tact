@@ -13,7 +13,7 @@ export function Search({ close }: { close: () => void }) {
   const results = useRef<HTMLDivElement>(null);
   const value = text.trim();
   useEffect(() => {
-    const timer = setTimeout(() => setQuery(value), 180);
+    const timer = setTimeout(() => setQuery(value), 280);
     return () => clearTimeout(timer);
   }, [value]);
   const search = useInfiniteQuery({
@@ -26,7 +26,7 @@ export function Search({ close }: { close: () => void }) {
           new URLSearchParams({ q: query, offset: String(pageParam) }),
       ),
     getNextPageParam: (page) => page.nextOffset,
-    gcTime: 0,
+    staleTime: 15_000,
   });
   const matches =
     query === value

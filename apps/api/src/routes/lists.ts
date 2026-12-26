@@ -35,7 +35,7 @@ import {
 } from '../db/schema';
 import type { AppEnv } from '../env';
 import { apiError } from '../errors';
-import { readJson, validationError } from '../lib/http';
+import { optionalInput, readJson, validationError } from '../lib/http';
 import { computePlacement, planInsertion } from '../lib/order';
 
 export const listRoutes = new Hono<AppEnv>();
@@ -307,19 +307,9 @@ listRoutes.post('/lists/:id/restore', async (c) => {
 
 listRoutes.post('/lists/:id/copy', async (c) => {
   const listId = c.req.param('id');
-  const rawBody = await c.req.text();
-  let parsedTitle: string | undefined;
-  if (rawBody.trim()) {
-    let json: unknown;
-    try {
-      json = JSON.parse(rawBody);
-    } catch {
-      return c.json(apiError('VALIDATION_ERROR', 'Invalid JSON body.'), 400);
-    }
-    const parsed = CopyListInputSchema.safeParse(json);
-    if (!parsed.success) return validationError(c, parsed.error);
-    parsedTitle = parsed.data.title;
-  }
+  const parsedBody = await optionalInput(c, CopyListInputSchema);
+  if (!parsedBody.ok) return parsedBody.response;
+  const parsedTitle = parsedBody.value?.title;
 
   const db = getDb(c.env);
   const user = await getOrCreateUser(db, c.get('email'));
@@ -585,7 +575,13 @@ listRoutes.post('/lists/:id/sort', async (c) => {
   if (!list) return c.json(apiError('NOT_FOUND', 'List not found.'), 404);
 
   const activeCards = await db
-    .select()
+    .select({
+      id: cards.id,
+      title: cards.title,
+      createdAt: cards.createdAt,
+      dueDate: cards.dueDate,
+      position: cards.position,
+    })
     .from(cards)
     .where(and(eq(cards.listId, listId), isNull(cards.archivedAt)))
     .orderBy(asc(cards.position), asc(cards.id));

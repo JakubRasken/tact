@@ -1,10 +1,25 @@
-import { ApiErrorSchema } from '@tact/shared';
 import {
   QueryClient,
   useQueryClient,
   useMutation,
 } from '@tanstack/react-query';
 import { boardQueryKey } from '../board/keys';
+
+function parseApiErrorMessage(data: unknown): string | undefined {
+  if (!data || typeof data !== 'object' || !('error' in data)) return undefined;
+  const err = (data as { error?: unknown }).error;
+  if (!err || typeof err !== 'object') return undefined;
+  const { message, fields } = err as {
+    message?: unknown;
+    fields?: Record<string, unknown>;
+  };
+  if (fields && typeof fields === 'object') {
+    for (const val of Object.values(fields)) {
+      if (Array.isArray(val) && typeof val[0] === 'string') return val[0];
+    }
+  }
+  return typeof message === 'string' && message.length > 0 ? message : undefined;
+}
 
 export const client = new QueryClient({
   defaultOptions: {
@@ -33,10 +48,8 @@ export async function api<T>(
   if (res.status === 204) return undefined as T;
   const data: unknown = await res.json().catch(() => null);
   if (!res.ok || !data) {
-    const parsed = ApiErrorSchema.safeParse(data);
-    if (!parsed.success) throw new Error('Unable to reach Tact.');
-    const { message, fields } = parsed.data.error;
-    throw new Error(Object.values(fields ?? {}).flat()[0] ?? message);
+    const msg = parseApiErrorMessage(data);
+    throw new Error(msg ?? 'Unable to reach Tact.');
   }
   return data as T;
 }

@@ -8,16 +8,17 @@
     "packages/*"
   ],
   "scripts": {
-    "predev": "npm run build",
     "dev": "concurrently -n api,web -c blue,green \"npm:dev:api\" \"npm:dev:web\"",
     "dev:api": "wrangler dev",
     "dev:web": "npm run dev --workspace @tact/web",
     "build": "npm run build --workspace @tact/web",
     "typecheck": "npm run typecheck --workspaces --if-present && tsc -p tests/tsconfig.json",
+    "verify": "concurrently --kill-others-on-fail \"npm:test\" \"npm:typecheck\" \"npm:build\"",
     "db:migrate:local": "wrangler d1 migrations apply DB --local",
     "db:migrate:remote": "wrangler d1 migrations apply DB --remote --config wrangler.local.jsonc",
     "deploy:dry-run": "npm run build && wrangler deploy --dry-run",
     "deploy": "npm run build && wrangler deploy --config wrangler.local.jsonc",
+    "pretest": "node -e 'if (Number(process.versions.node.split(\".\")[0]) < 22) { console.error(\"Node >= 22 required for node:sqlite tests\"); process.exit(1); }'",
     "test": "vitest run"
   },
   "devDependencies": {

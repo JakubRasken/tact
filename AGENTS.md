@@ -4,10 +4,11 @@
 
 After implementing and verifying any requested change in this repository:
 
-1. **Verify locally** before shipping:
+1. **Verify locally** before shipping (runs tests, typecheck, and build in parallel):
    ```bash
-   npm test && npm run typecheck && npm run build
+   npm run verify
    ```
+   - **Headless-first verification**: verify API/D1 behavior via `vitest`, `curl`, or `wrangler d1 execute` rather than polling macOS Safari Accessibility trees; use a browser only for visual layout checks.
 2. **Commit and push to GitHub (`origin main`)**:
    - Keep commits small, focused, and clearly described.
    - Never stage or commit local/secret files (`.dev.vars`, `wrangler.local.jsonc`, `.wrangler/`).

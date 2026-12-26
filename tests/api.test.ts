@@ -1170,4 +1170,34 @@ describe('Tact API', () => {
     const finalListPositions = boardState.lists.map((l) => l.position);
     expect(new Set(finalListPositions).size).toBe(4);
   });
+
+  it('enforces application/json on copy endpoints when a body is provided', async () => {
+    const owner = 'csrf@example.com';
+    const board = await createBoard(owner, 'CSRF Board');
+    const list = await createList(owner, board.id, 'Todo');
+    const card = await createCard(owner, list.id, 'Item');
+
+    // Empty body without Content-Type remains allowed
+    expect(
+      (await request(owner, `/api/cards/${card.id}/copy`, { method: 'POST' })).status,
+    ).toBe(201);
+    expect(
+      (await request(owner, `/api/lists/${list.id}/copy`, { method: 'POST' })).status,
+    ).toBe(201);
+
+    // Non-empty text/plain body must be rejected with 415
+    const badCardCopy = await request(owner, `/api/cards/${card.id}/copy`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'text/plain' },
+      body: JSON.stringify({ title: 'Forged' }),
+    });
+    await expectError(badCardCopy, 415, 'VALIDATION_ERROR', 'Expected application/json.');
+
+    const badListCopy = await request(owner, `/api/lists/${list.id}/copy`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'text/plain' },
+      body: JSON.stringify({ title: 'Forged' }),
+    });
+    await expectError(badListCopy, 415, 'VALIDATION_ERROR', 'Expected application/json.');
+  });
 });

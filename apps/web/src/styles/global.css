@@ -341,54 +341,6 @@ textarea:focus {
   }
 }
 
-@keyframes flyoutFadeIn {
-  from {
-    opacity: 0;
-    transform: translate3d(-8px, 0, 0);
-  }
-  to {
-    opacity: 1;
-    transform: translate3d(0, 0, 0);
-  }
-}
-
-/* Legacy fallback menu styling (replaced by SmokedMenu in Controls) */
-.menu {
-  position: fixed;
-  z-index: var(--z-menu);
-  min-width: 184px;
-  padding: 6px;
-  border-radius: var(--radius-xl);
-  background: var(--glass-menu-bg);
-  backdrop-filter: blur(var(--glass-menu-blur)) saturate(var(--glass-menu-saturate));
-  -webkit-backdrop-filter: blur(var(--glass-menu-blur)) saturate(var(--glass-menu-saturate));
-  border: 1px solid var(--glass-border);
-  box-shadow: var(--glass-menu-shadow), var(--glass-menu-edge);
-  animation: panelFadeIn var(--dur-panel) var(--ease-spring);
-}
-
-.menu button {
-  width: 100%;
-  display: flex;
-  align-items: center;
-  justify-content: start;
-  padding: 0 10px;
-  gap: 10px;
-  height: 36px;
-  border-radius: var(--radius-sm);
-  font-size: 13.5px;
-  color: var(--text-primary);
-}
-
-.menu button:hover {
-  background: rgba(255, 255, 255, 0.09);
-}
-
-.menu button:last-child:hover {
-  background: var(--danger-soft);
-  color: var(--danger);
-}
-
 @media (max-width: 760px) {
   input,
   textarea {

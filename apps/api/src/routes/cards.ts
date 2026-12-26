@@ -34,7 +34,7 @@ import {
 } from '../db/schema';
 import type { AppEnv } from '../env';
 import { apiError } from '../errors';
-import { readJson, validationError } from '../lib/http';
+import { optionalInput, readJson, validationError } from '../lib/http';
 import { computePlacement, planInsertion } from '../lib/order';
 
 export const cardRoutes = new Hono<AppEnv>();
@@ -224,10 +224,7 @@ cardRoutes.patch('/cards/:id', async (c) => {
   }
 
   if (!updated) {
-    return c.json(
-      apiError('VALIDATION_ERROR', 'Choose a member of this board.'),
-      400,
-    );
+    return c.json(apiError('NOT_FOUND', 'Card not found.'), 404);
   }
 
   return c.json(toCard(updated), 200);
@@ -402,19 +399,9 @@ cardRoutes.post('/cards/:id/restore', async (c) => {
 
 cardRoutes.post('/cards/:id/copy', async (c) => {
   const cardId = c.req.param('id');
-  const rawBody = await c.req.text();
-  let parsedData: { title?: string; listId?: string } = {};
-  if (rawBody.trim()) {
-    let json: unknown;
-    try {
-      json = JSON.parse(rawBody);
-    } catch {
-      return c.json(apiError('VALIDATION_ERROR', 'Invalid JSON body.'), 400);
-    }
-    const parsed = CopyCardInputSchema.safeParse(json);
-    if (!parsed.success) return validationError(c, parsed.error);
-    parsedData = parsed.data;
-  }
+  const parsedBody = await optionalInput(c, CopyCardInputSchema);
+  if (!parsedBody.ok) return parsedBody.response;
+  const parsedData = parsedBody.value ?? {};
 
   const db = getDb(c.env);
   const user = await getOrCreateUser(db, c.get('email'));
