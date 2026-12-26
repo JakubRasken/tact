@@ -47,6 +47,7 @@ import s from './BoardCanvas.module.css';
 
 interface Props {
   board: BoardDetail;
+  visibleBoard?: BoardDetail;
   openCardId?: string;
   onOpenCard: (id: string) => void;
   onError: (message: string) => void;
@@ -56,6 +57,7 @@ interface Props {
 
 export default function BoardCanvas({
   board,
+  visibleBoard = board,
   openCardId,
   onOpenCard,
   onError,
@@ -111,7 +113,7 @@ export default function BoardCanvas({
   });
 
   function commit(drag: DragItem, dest: Target) {
-    const update = projectMove(board, drag, dest);
+    const update = projectMove(board, drag, dest, visibleBoard);
     if (update && !move.isPending) move.mutate(update);
   }
   function reset() {
@@ -128,12 +130,16 @@ export default function BoardCanvas({
     e.preventDefault();
     const dx = e.key === 'ArrowRight' ? 1 : e.key === 'ArrowLeft' ? -1 : 0;
     const dy = e.key === 'ArrowDown' ? 1 : e.key === 'ArrowUp' ? -1 : 0;
-    const dest = board.lists[board.lists.indexOf(list) + dx];
+    const dest = visibleBoard.lists[visibleBoard.lists.indexOf(list) + dx];
     if (!dest || (item.kind === 'list' && !dx) || index + dy < 0) return;
     commit(item, { listId: dest.id, index: index + dy });
   }
-  const activeColumn = board.lists.findIndex((l) => l.id === active?.item.id);
-  const destColumn = board.lists.findIndex((l) => l.id === target?.listId);
+  const activeColumn = visibleBoard.lists.findIndex(
+    (l) => l.id === active?.item.id,
+  );
+  const destColumn = visibleBoard.lists.findIndex(
+    (l) => l.id === target?.listId,
+  );
   return (
     <DndContext
       autoScroll={{ threshold: { x: 0.065, y: 0.12 }, canScroll }}
@@ -161,10 +167,11 @@ export default function BoardCanvas({
       }}
     >
       <div ref={canvas} className={s.canvas}>
-        {board.lists.map((list, i) => (
+        {visibleBoard.lists.map((list, i) => (
           <Lane
             key={list.id}
             list={list}
+            fullList={board.lists[i] ?? list}
             allLists={board.lists}
             locked={move.isPending}
             marker={
@@ -409,6 +416,7 @@ function ListMenu({
 interface LaneProps
   extends Pick<Props, 'onEdit' | 'onOpenCard' | 'onToggleComplete'> {
   list: Column;
+  fullList: Column;
   allLists: Column[];
   locked: boolean;
   marker?: string;
@@ -427,6 +435,7 @@ interface LaneProps
 
 function Lane({
   list,
+  fullList,
   allLists,
   locked,
   marker,
@@ -476,10 +485,12 @@ function Lane({
           <Plus />
         </button>
         <ListMenu
-          list={list}
+          list={fullList}
           allLists={allLists}
-          onRename={() => onEdit({ kind: 'list', item: list })}
-          onArchive={() => onEdit({ kind: 'list', item: list, archive: true })}
+          onRename={() => onEdit({ kind: 'list', item: fullList })}
+          onArchive={() =>
+            onEdit({ kind: 'list', item: fullList, archive: true })
+          }
           onListOp={onListOp}
         />
       </div>

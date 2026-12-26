@@ -15,6 +15,10 @@ export function ArchiveDrawer({
   close: () => void;
 }) {
   const [tab, setTab] = useState<'cards' | 'lists'>('cards');
+  const [confirmDelete, setConfirmDelete] = useState<{
+    id: string;
+    title: string;
+  }>();
   const cache = useQueryClient();
   const queryKey = ['archived', boardId];
   const archived = useQuery({
@@ -38,51 +42,135 @@ export function ArchiveDrawer({
   const lists = archived.data?.lists ?? [];
 
   return (
-    <Modal name="Archived items" close={close}>
-      <h2>Archived items</h2>
-      <div className={s.tabs} role="tablist">
-        <button
-          type="button"
-          role="tab"
-          aria-selected={tab === 'cards'}
-          className={s.tab}
-          onClick={() => setTab('cards')}
-        >
-          Cards <span className="tabular">{cards.length}</span>
-        </button>
-        <button
-          type="button"
-          role="tab"
-          aria-selected={tab === 'lists'}
-          className={s.tab}
-          onClick={() => setTab('lists')}
-        >
-          Lists <span className="tabular">{lists.length}</span>
-        </button>
-      </div>
-
-      {archived.isPending ? (
-        <LoaderCircle className="spinner" aria-label="Loading archived items" />
+    <Modal
+      name={confirmDelete ? 'Delete card permanently?' : 'Archived items'}
+      close={() => {
+        if (action.isPending) return;
+        if (confirmDelete) setConfirmDelete(undefined);
+        else close();
+      }}
+    >
+      {confirmDelete ? (
+        <div>
+          <h2>Delete card permanently?</h2>
+          <p className="archive-title">{confirmDelete.title}</p>
+          <p className={s.warn}>
+            This permanently deletes the card and its comments, checklists, and
+            attachments. This cannot be undone.
+          </p>
+          <div className="actions">
+            <button
+              type="button"
+              className="subtle"
+              disabled={action.isPending}
+              onClick={() => setConfirmDelete(undefined)}
+            >
+              Cancel
+            </button>
+            <button
+              type="button"
+              className="danger"
+              disabled={action.isPending}
+              onClick={() =>
+                action.mutate(
+                  {
+                    path: '/cards/' + confirmDelete.id,
+                    method: 'DELETE',
+                  },
+                  { onSuccess: () => setConfirmDelete(undefined) },
+                )
+              }
+            >
+              Delete permanently
+            </button>
+          </div>
+        </div>
       ) : (
-        <div className={s.list}>
-          {tab === 'cards' ? (
-            cards.length === 0 ? (
-              <p className={s.empty}>No archived cards</p>
-            ) : (
-              cards.map((card) => (
-                <div key={card.id} className={s.item}>
-                  <div className={s.meta}>
-                    <strong className="truncate">{card.title}</strong>
-                    <small className="truncate">{card.listTitle}</small>
-                  </div>
-                  <div className={s.btns}>
+        <>
+          <h2>Archived items</h2>
+          <div className={s.tabs} role="tablist">
+            <button
+              type="button"
+              role="tab"
+              aria-selected={tab === 'cards'}
+              className={s.tab}
+              onClick={() => setTab('cards')}
+            >
+              Cards <span className="tabular">{cards.length}</span>
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={tab === 'lists'}
+              className={s.tab}
+              onClick={() => setTab('lists')}
+            >
+              Lists <span className="tabular">{lists.length}</span>
+            </button>
+          </div>
+
+          {archived.isPending ? (
+            <LoaderCircle
+              className="spinner"
+              aria-label="Loading archived items"
+            />
+          ) : (
+            <div className={s.list}>
+              {tab === 'cards' ? (
+                cards.length === 0 ? (
+                  <p className={s.empty}>No archived cards</p>
+                ) : (
+                  cards.map((card) => (
+                    <div key={card.id} className={s.item}>
+                      <div className={s.meta}>
+                        <strong className="truncate">{card.title}</strong>
+                        <small className="truncate">{card.listTitle}</small>
+                      </div>
+                      <div className={s.btns}>
+                        <button
+                          type="button"
+                          className="subtle"
+                          disabled={action.isPending}
+                          onClick={() =>
+                            action.mutate({
+                              path: '/cards/' + card.id + '/restore',
+                              method: 'POST',
+                            })
+                          }
+                        >
+                          <ArchiveRestore />
+                          Restore
+                        </button>
+                        <button
+                          type="button"
+                          className="icon archive"
+                          aria-label={'Delete ' + card.title}
+                          disabled={action.isPending}
+                          onClick={() =>
+                            setConfirmDelete({ id: card.id, title: card.title })
+                          }
+                        >
+                          <Trash2 />
+                        </button>
+                      </div>
+                    </div>
+                  ))
+                )
+              ) : lists.length === 0 ? (
+                <p className={s.empty}>No archived lists</p>
+              ) : (
+                lists.map((list) => (
+                  <div key={list.id} className={s.item}>
+                    <div className={s.meta}>
+                      <strong className="truncate">{list.title}</strong>
+                    </div>
                     <button
                       type="button"
                       className="subtle"
                       disabled={action.isPending}
                       onClick={() =>
                         action.mutate({
-                          path: '/cards/' + card.id + '/restore',
+                          path: '/lists/' + list.id + '/restore',
                           method: 'POST',
                         })
                       }
@@ -90,50 +178,12 @@ export function ArchiveDrawer({
                       <ArchiveRestore />
                       Restore
                     </button>
-                    <button
-                      type="button"
-                      className="icon archive"
-                      aria-label={'Delete ' + card.title}
-                      disabled={action.isPending}
-                      onClick={() =>
-                        action.mutate({
-                          path: '/cards/' + card.id,
-                          method: 'DELETE',
-                        })
-                      }
-                    >
-                      <Trash2 />
-                    </button>
                   </div>
-                </div>
-              ))
-            )
-          ) : lists.length === 0 ? (
-            <p className={s.empty}>No archived lists</p>
-          ) : (
-            lists.map((list) => (
-              <div key={list.id} className={s.item}>
-                <div className={s.meta}>
-                  <strong className="truncate">{list.title}</strong>
-                </div>
-                <button
-                  type="button"
-                  className="subtle"
-                  disabled={action.isPending}
-                  onClick={() =>
-                    action.mutate({
-                      path: '/lists/' + list.id + '/restore',
-                      method: 'POST',
-                    })
-                  }
-                >
-                  <ArchiveRestore />
-                  Restore
-                </button>
-              </div>
-            ))
+                ))
+              )}
+            </div>
           )}
-        </div>
+        </>
       )}
 
       {(archived.error || action.error) && (

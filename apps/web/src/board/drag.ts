@@ -55,6 +55,7 @@ export function projectMove(
   board: BoardDetail,
   drag: DragItem,
   target: Target,
+  visibleBoard: BoardDetail = board,
 ) {
   const { lists } = board;
   const dest = lists.findIndex((l) => l.id === target.listId);
@@ -73,21 +74,40 @@ export function projectMove(
       next: { ...board, lists: next },
     };
   }
-  const cards = lists[dest].cards;
-  const source = cards.findIndex((c) => c.id === id);
-  if (source === target.index) return;
-  const remaining = cards.filter((c) => c.id !== id);
-  const index = Math.max(0, Math.min(target.index, remaining.length));
+  const visibleDest = visibleBoard.lists.find((l) => l.id === target.listId);
+  const visibleCards = visibleDest?.cards ?? lists[dest].cards;
+  const visibleSource = visibleCards.findIndex((c) => c.id === id);
+  const visibleRemaining = visibleCards.filter((c) => c.id !== id);
+  const visibleIndex = Math.max(
+    0,
+    Math.min(target.index, visibleRemaining.length),
+  );
+  if (visibleSource === visibleIndex) return;
+
+  const fullRemaining = lists[dest].cards.filter((c) => c.id !== id);
+  let index: number;
+  if (visibleIndex < visibleRemaining.length) {
+    const anchorId = visibleRemaining[visibleIndex].id;
+    const anchorPos = fullRemaining.findIndex((c) => c.id === anchorId);
+    index = anchorPos >= 0 ? anchorPos : fullRemaining.length;
+  } else if (visibleRemaining.length > 0) {
+    const lastVisibleId = visibleRemaining[visibleRemaining.length - 1].id;
+    const lastPos = fullRemaining.findIndex((c) => c.id === lastVisibleId);
+    index = lastPos >= 0 ? lastPos + 1 : fullRemaining.length;
+  } else {
+    index = fullRemaining.length;
+  }
+
   const listId = target.listId;
   const body = {
     listId,
-    previousCardId: remaining[index - 1]?.id ?? null,
-    nextCardId: remaining[index]?.id ?? null,
+    previousCardId: fullRemaining[index - 1]?.id ?? null,
+    nextCardId: fullRemaining[index]?.id ?? null,
   };
-  remaining.splice(index, 0, { ...drag.item, listId });
+  fullRemaining.splice(index, 0, { ...drag.item, listId });
   const next = lists.map((l) =>
     l.id === listId
-      ? { ...l, cards: remaining }
+      ? { ...l, cards: fullRemaining }
       : l.id === drag.item.listId
         ? { ...l, cards: l.cards.filter((c) => c.id !== id) }
         : l,

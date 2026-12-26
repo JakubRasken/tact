@@ -81,3 +81,10 @@
   padding: 18px 4px;
   text-align: center;
 }
+
+.warn {
+  margin-top: 8px;
+  color: var(--text-secondary);
+  font-size: 13px;
+  line-height: 1.45;
+}

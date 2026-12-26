@@ -425,7 +425,8 @@ function Workspace() {
               >
                 <BoardCanvas
                   key={board.id}
-                  board={visibleBoard}
+                  board={board}
+                  visibleBoard={visibleBoard}
                   openCardId={card?.id}
                   onEdit={setEdit}
                   onError={setError}
