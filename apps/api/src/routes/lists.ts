@@ -3,7 +3,7 @@ import {
   and,
   asc,
   eq,
-  inArray,
+  exists,
   isNotNull,
   isNull,
   ne,
@@ -235,6 +235,14 @@ listRoutes.patch('/lists/:id/move', async (c) => {
   return c.json(updated, 200);
 });
 
+function chunk<T>(items: readonly T[], size: number): T[][] {
+  const out: T[][] = [];
+  for (let i = 0; i < items.length; i += size) {
+    out.push(items.slice(i, i + size));
+  }
+  return out;
+}
+
 listRoutes.post('/lists/:id/restore', async (c) => {
   const listId = c.req.param('id');
   const db = getDb(c.env);
@@ -262,12 +270,39 @@ listRoutes.post('/lists/:id/restore', async (c) => {
   if (!found) return c.json(apiError('NOT_FOUND', 'List not found.'), 404);
 
   const now = new Date().toISOString();
-  await db
+  const [restored] = await db
     .update(lists)
-    .set({ archivedAt: null, updatedAt: now })
-    .where(eq(lists.id, listId));
+    .set({
+      archivedAt: null,
+      position: sql`CASE
+        WHEN EXISTS (
+          SELECT 1 FROM lists AS other
+          WHERE other.board_id = ${lists.boardId}
+            AND other.archived_at IS NULL
+            AND other.id <> ${lists.id}
+            AND other.position = ${lists.position}
+        )
+        THEN (
+          SELECT coalesce(max(other.position), 0)
+          FROM lists AS other
+          WHERE other.board_id = ${lists.boardId}
+            AND other.archived_at IS NULL
+            AND other.id <> ${lists.id}
+        ) + ${POSITION_STEP}
+        ELSE ${lists.position}
+      END`,
+      updatedAt: now,
+    })
+    .where(and(eq(lists.id, listId), isNotNull(lists.archivedAt)))
+    .returning({
+      id: lists.id,
+      boardId: lists.boardId,
+      title: lists.title,
+      position: lists.position,
+    });
 
-  return c.json(found satisfies List, 200);
+  if (!restored) return c.json(apiError('NOT_FOUND', 'List not found.'), 404);
+  return c.json(restored satisfies List, 200);
 });
 
 listRoutes.post('/lists/:id/copy', async (c) => {
@@ -291,6 +326,61 @@ listRoutes.post('/lists/:id/copy', async (c) => {
   const source = await visibleList(db, listId, user.id);
   if (!source) return c.json(apiError('NOT_FOUND', 'List not found.'), 404);
 
+  // Fetch all source cards and related records via joins before writing so we
+  // never exceed D1's 100 bound-parameter limit or leave a partial copy behind.
+  const activeSourceCards = and(
+    eq(cards.listId, source.id),
+    isNull(cards.archivedAt),
+  );
+  const [sourceCards, srcLabels, srcMembers, srcGroups, srcItems] =
+    await db.batch([
+      db
+        .select()
+        .from(cards)
+        .where(activeSourceCards)
+        .orderBy(asc(cards.position), asc(cards.id)),
+      db
+        .select({ cardId: cardLabels.cardId, labelId: cardLabels.labelId })
+        .from(cardLabels)
+        .innerJoin(cards, eq(cards.id, cardLabels.cardId))
+        .where(activeSourceCards),
+      db
+        .select({ cardId: cardMembers.cardId, userId: cardMembers.userId })
+        .from(cardMembers)
+        .innerJoin(cards, eq(cards.id, cardMembers.cardId))
+        .innerJoin(
+          boardMembers,
+          and(
+            eq(boardMembers.boardId, source.boardId),
+            eq(boardMembers.userId, cardMembers.userId),
+          ),
+        )
+        .where(activeSourceCards),
+      db
+        .select({
+          id: checklists.id,
+          cardId: checklists.cardId,
+          title: checklists.title,
+          position: checklists.position,
+        })
+        .from(checklists)
+        .innerJoin(cards, eq(cards.id, checklists.cardId))
+        .where(activeSourceCards)
+        .orderBy(asc(checklists.position)),
+      db
+        .select({
+          cardId: checklistItems.cardId,
+          checklistId: checklistItems.checklistId,
+          title: checklistItems.title,
+          completed: checklistItems.completed,
+          position: checklistItems.position,
+        })
+        .from(checklistItems)
+        .innerJoin(cards, eq(cards.id, checklistItems.cardId))
+        .where(activeSourceCards)
+        .orderBy(asc(checklistItems.position)),
+    ]);
+
   const tail = db
     .select({ value: sql<number>`coalesce(max(${lists.position}), 0)` })
     .from(lists)
@@ -300,136 +390,176 @@ listRoutes.post('/lists/:id/copy', async (c) => {
   const title = parsedTitle ?? `${source.title} (Copy)`.slice(0, 200);
   const now = new Date().toISOString();
 
-  const [insertedList] = await db
-    .insert(lists)
-    .values({
-      id: newListId,
-      boardId: source.boardId,
-      title,
-      position: sql`(${tail}) + ${POSITION_STEP}`,
-      createdAt: now,
-      updatedAt: now,
-    })
-    .returning();
-
-  const sourceCards = await db
-    .select()
-    .from(cards)
-    .where(and(eq(cards.listId, source.id), isNull(cards.archivedAt)))
-    .orderBy(asc(cards.position), asc(cards.id));
+  type BatchOp = Parameters<typeof db.batch>[0][number];
+  const writes: BatchOp[] = [
+    db
+      .insert(lists)
+      .values({
+        id: newListId,
+        boardId: source.boardId,
+        title,
+        position: sql`(${tail}) + ${POSITION_STEP}`,
+        createdAt: now,
+        updatedAt: now,
+      })
+      .returning(),
+  ];
 
   if (sourceCards.length > 0) {
-    const oldCardIds = sourceCards.map((card) => card.id);
-    const [srcLabels, srcMembers, srcGroups, srcItems] = await db.batch([
-      db
-        .select()
-        .from(cardLabels)
-        .where(inArray(cardLabels.cardId, oldCardIds)),
-      db
-        .select()
-        .from(cardMembers)
-        .where(inArray(cardMembers.cardId, oldCardIds)),
-      db
-        .select()
-        .from(checklists)
-        .where(inArray(checklists.cardId, oldCardIds))
-        .orderBy(asc(checklists.position)),
-      db
-        .select()
-        .from(checklistItems)
-        .where(inArray(checklistItems.cardId, oldCardIds))
-        .orderBy(asc(checklistItems.position)),
-    ]);
-
     const cardIdMap = new Map<string, string>();
     const groupIdMap = new Map<string, string>();
-    type BatchOp = Parameters<typeof db.batch>[0][number];
-    const writes: BatchOp[] = [];
 
-    sourceCards.forEach((card, index) => {
+    const cardRows = sourceCards.map((card, index) => {
       const nextCardId = crypto.randomUUID();
       cardIdMap.set(card.id, nextCardId);
-      writes.push(
-        db.insert(cards).values({
-          id: nextCardId,
-          listId: newListId,
-          title: card.title,
-          description: card.description,
-          startDate: card.startDate,
-          dueDate: card.dueDate,
-          completed: card.completed,
-          assigneeId: card.assigneeId,
-          coverColor: card.coverColor,
-          coverAttachmentId: null,
-          position: (index + 1) * POSITION_STEP,
-          createdAt: now,
-          updatedAt: now,
-        }),
-      );
+      return {
+        id: nextCardId,
+        listId: newListId,
+        title: card.title,
+        description: card.description,
+        startDate: card.startDate,
+        dueDate: card.dueDate,
+        completed: card.completed,
+        assigneeId: card.assigneeId,
+        coverColor: card.coverColor,
+        coverAttachmentId: null,
+        position: (index + 1) * POSITION_STEP,
+        createdAt: now,
+        updatedAt: now,
+      };
     });
 
+    // Keep each multi-row INSERT well below D1's 100 bound-parameter limit.
+    for (const batch of chunk(cardRows, 7)) {
+      writes.push(db.insert(cards).values(batch));
+    }
+
+    const labelRows: Array<{ cardId: string; labelId: string }> = [];
     for (const lbl of srcLabels) {
       const nextCardId = cardIdMap.get(lbl.cardId);
-      if (nextCardId) {
-        writes.push(
-          db.insert(cardLabels).values({
-            cardId: nextCardId,
-            labelId: lbl.labelId,
-          }),
-        );
-      }
+      if (nextCardId) labelRows.push({ cardId: nextCardId, labelId: lbl.labelId });
+    }
+    for (const batch of chunk(labelRows, 45)) {
+      writes.push(db.insert(cardLabels).values(batch));
     }
 
+    const memberRows: Array<{ cardId: string; userId: string }> = [];
     for (const mem of srcMembers) {
       const nextCardId = cardIdMap.get(mem.cardId);
-      if (nextCardId) {
-        writes.push(
-          db.insert(cardMembers).values({
-            cardId: nextCardId,
-            userId: mem.userId,
-          }),
-        );
-      }
+      if (nextCardId) memberRows.push({ cardId: nextCardId, userId: mem.userId });
+    }
+    for (const batch of chunk(memberRows, 45)) {
+      writes.push(db.insert(cardMembers).values(batch));
     }
 
+    const groupRows: Array<{
+      id: string;
+      cardId: string;
+      title: string;
+      position: number;
+    }> = [];
     for (const grp of srcGroups) {
       const nextCardId = cardIdMap.get(grp.cardId);
       if (nextCardId) {
         const nextGroupId = crypto.randomUUID();
         groupIdMap.set(grp.id, nextGroupId);
-        writes.push(
-          db.insert(checklists).values({
-            id: nextGroupId,
-            cardId: nextCardId,
-            title: grp.title,
-            position: grp.position,
-          }),
-        );
+        groupRows.push({
+          id: nextGroupId,
+          cardId: nextCardId,
+          title: grp.title,
+          position: grp.position,
+        });
       }
     }
+    for (const batch of chunk(groupRows, 24)) {
+      writes.push(db.insert(checklists).values(batch));
+    }
 
+    const itemRows: Array<{
+      id: string;
+      cardId: string;
+      checklistId: string | null;
+      title: string;
+      completed: boolean;
+      position: number;
+    }> = [];
     for (const item of srcItems) {
       const nextCardId = cardIdMap.get(item.cardId);
       if (nextCardId) {
-        writes.push(
-          db.insert(checklistItems).values({
-            id: crypto.randomUUID(),
-            cardId: nextCardId,
-            checklistId: item.checklistId
-              ? (groupIdMap.get(item.checklistId) ?? null)
-              : null,
-            title: item.title,
-            completed: item.completed,
-            position: item.position,
-          }),
-        );
+        itemRows.push({
+          id: crypto.randomUUID(),
+          cardId: nextCardId,
+          checklistId: item.checklistId
+            ? (groupIdMap.get(item.checklistId) ?? null)
+            : null,
+          title: item.title,
+          completed: item.completed,
+          position: item.position,
+        });
       }
     }
+    for (const batch of chunk(itemRows, 16)) {
+      writes.push(db.insert(checklistItems).values(batch));
+    }
 
-    if (writes.length > 0) {
-      await db.batch(writes as [BatchOp, ...BatchOp[]]);
+    const hasAssignees =
+      memberRows.length > 0 || sourceCards.some((card) => card.assigneeId);
+    if (hasAssignees) {
+      writes.push(
+        db.delete(cardMembers).where(
+          and(
+            exists(
+              db
+                .select({ id: cards.id })
+                .from(cards)
+                .where(
+                  and(
+                    eq(cards.id, cardMembers.cardId),
+                    eq(cards.listId, newListId),
+                  ),
+                ),
+            ),
+            notExists(
+              db
+                .select({ id: boardMembers.userId })
+                .from(boardMembers)
+                .where(
+                  and(
+                    eq(boardMembers.boardId, source.boardId),
+                    eq(boardMembers.userId, cardMembers.userId),
+                  ),
+                ),
+            ),
+          ),
+        ),
+        db
+          .update(cards)
+          .set({
+            assigneeId: sql`(SELECT cm.user_id FROM card_members cm WHERE cm.card_id = ${cards.id} LIMIT 1)`,
+          })
+          .where(
+            and(
+              eq(cards.listId, newListId),
+              isNotNull(cards.assigneeId),
+              notExists(
+                db
+                  .select({ id: boardMembers.userId })
+                  .from(boardMembers)
+                  .where(
+                    and(
+                      eq(boardMembers.boardId, source.boardId),
+                      eq(boardMembers.userId, cards.assigneeId),
+                    ),
+                  ),
+              ),
+            ),
+          ),
+      );
     }
   }
+
+  const batchResults = await db.batch(writes as [BatchOp, ...BatchOp[]]);
+  const [insertedList] = batchResults[0] as Array<typeof lists.$inferSelect>;
 
   return c.json(
     {

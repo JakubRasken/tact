@@ -164,40 +164,70 @@ cardRoutes.patch('/cards/:id', async (c) => {
           ),
       )
     : undefined;
-  const [updated] = await db
-    .update(cards)
-    .set({
-      title,
-      description,
-      startDate,
-      dueDate,
-      assigneeId,
-      completed,
-      coverColor,
-      coverAttachmentId,
-      updatedAt: now,
-    })
-    .where(and(eq(cards.id, cardId), member))
-    .returning();
-  if (!updated)
+  const changes = {
+    title,
+    description,
+    startDate,
+    dueDate,
+    assigneeId,
+    completed,
+    coverColor,
+    coverAttachmentId,
+    updatedAt: now,
+  };
+
+  let updated: typeof cards.$inferSelect | undefined;
+  if (assigneeId === undefined) {
+    [updated] = await db
+      .update(cards)
+      .set(changes)
+      .where(eq(cards.id, cardId))
+      .returning();
+  } else if (assigneeId === null) {
+    const [[row]] = await db.batch([
+      db.update(cards).set(changes).where(eq(cards.id, cardId)).returning(),
+      db.delete(cardMembers).where(eq(cardMembers.cardId, cardId)),
+    ]);
+    updated = row;
+  } else {
+    const updateQuery = db
+      .update(cards)
+      .set(changes)
+      .where(and(eq(cards.id, cardId), member))
+      .returning({ id: cards.id });
+    const { sql: updateSql, params: updateParams } = updateQuery.toSQL();
+    const [updateRes] = await c.env.DB.batch([
+      c.env.DB.prepare(updateSql).bind(...updateParams),
+      c.env.DB.prepare(
+        `DELETE FROM card_members
+         WHERE card_id = ?
+           AND EXISTS (
+             SELECT 1 FROM board_members
+             WHERE board_id = ? AND user_id = ?
+           )`,
+      ).bind(cardId, result.boardId, assigneeId),
+      c.env.DB.prepare(
+        `INSERT INTO card_members (card_id, user_id)
+         SELECT ?, bm.user_id
+         FROM board_members bm
+         WHERE bm.board_id = ? AND bm.user_id = ?
+         ON CONFLICT(card_id, user_id) DO NOTHING`,
+      ).bind(cardId, result.boardId, assigneeId),
+    ]);
+    if (!updateRes.results.length) {
+      return c.json(
+        apiError('VALIDATION_ERROR', 'Choose a member of this board.'),
+        400,
+      );
+    }
+    [updated] = await db.select().from(cards).where(eq(cards.id, cardId));
+  }
+
+  if (!updated) {
     return c.json(
       apiError('VALIDATION_ERROR', 'Choose a member of this board.'),
       400,
     );
-
-  // Keep card_members in sync when legacy single assigneeId is updated.
-  if (assigneeId !== undefined) {
-    if (assigneeId === null) {
-      await db.delete(cardMembers).where(eq(cardMembers.cardId, cardId));
-    } else {
-      await db.batch([
-        db.delete(cardMembers).where(eq(cardMembers.cardId, cardId)),
-        db
-          .insert(cardMembers)
-          .values({ cardId, userId: assigneeId })
-          .onConflictDoNothing(),
-      ]);
-    }
   }
 
   return c.json(toCard(updated), 200);
@@ -213,45 +243,76 @@ cardRoutes.on(
     const found = await visibleCard(db, cardId, user.id);
     if (!found) return c.json(apiError('NOT_FOUND', 'Card not found.'), 404);
 
+    const now = new Date().toISOString();
     if (c.req.method === 'PUT') {
-      const [member] = await db
-        .select({ userId: boardMembers.userId })
-        .from(boardMembers)
-        .where(
-          and(
-            eq(boardMembers.boardId, found.boardId),
-            eq(boardMembers.userId, userId),
-          ),
-        );
-      if (!member) {
+      // Check board membership atomically inside the write transaction so a
+      // concurrent member removal cannot leave a non-member assigned.
+      const [, check] = await c.env.DB.batch([
+        c.env.DB.prepare(
+          `INSERT INTO card_members (card_id, user_id)
+           SELECT ?, bm.user_id
+           FROM board_members bm
+           JOIN cards c ON c.id = ?
+           JOIN lists l ON l.id = c.list_id AND l.board_id = bm.board_id
+           JOIN boards b ON b.id = bm.board_id
+           WHERE bm.board_id = ?
+             AND bm.user_id = ?
+             AND c.archived_at IS NULL
+             AND l.archived_at IS NULL
+             AND b.archived_at IS NULL
+           ON CONFLICT(card_id, user_id) DO NOTHING`,
+        ).bind(cardId, cardId, found.boardId, userId),
+        c.env.DB.prepare(
+          `SELECT 1 AS ok
+           FROM card_members cm
+           JOIN board_members bm
+             ON bm.board_id = ? AND bm.user_id = cm.user_id
+           WHERE cm.card_id = ? AND cm.user_id = ?`,
+        ).bind(found.boardId, cardId, userId),
+        c.env.DB.prepare(
+          `UPDATE cards
+           SET assignee_id = (
+             SELECT cm.user_id
+             FROM card_members cm
+             JOIN board_members bm
+               ON bm.board_id = ? AND bm.user_id = cm.user_id
+             WHERE cm.card_id = ?
+             LIMIT 1
+           ),
+           updated_at = ?
+           WHERE id = ?
+             AND EXISTS (
+               SELECT 1 FROM board_members bm
+               WHERE bm.board_id = ? AND bm.user_id = ?
+             )`,
+        ).bind(found.boardId, cardId, now, cardId, found.boardId, userId),
+      ]);
+      if (!check.results.length) {
         return c.json(
           apiError('VALIDATION_ERROR', 'Choose a member of this board.'),
           400,
         );
       }
-      await db
-        .insert(cardMembers)
-        .values({ cardId, userId })
-        .onConflictDoNothing();
     } else {
-      await db
-        .delete(cardMembers)
-        .where(
-          and(eq(cardMembers.cardId, cardId), eq(cardMembers.userId, userId)),
-        );
+      await c.env.DB.batch([
+        c.env.DB.prepare(
+          `DELETE FROM card_members WHERE card_id = ? AND user_id = ?`,
+        ).bind(cardId, userId),
+        c.env.DB.prepare(
+          `UPDATE cards
+           SET assignee_id = (
+             SELECT cm.user_id
+             FROM card_members cm
+             JOIN board_members bm
+               ON bm.board_id = ? AND bm.user_id = cm.user_id
+             WHERE cm.card_id = ?
+             LIMIT 1
+           ),
+           updated_at = ?
+           WHERE id = ?`,
+        ).bind(found.boardId, cardId, now, cardId),
+      ]);
     }
-
-    // Keep legacy primary assigneeId synced to the first assigned member.
-    const remaining = await db
-      .select({ userId: cardMembers.userId })
-      .from(cardMembers)
-      .where(eq(cardMembers.cardId, cardId))
-      .limit(1);
-    const primary = remaining[0]?.userId ?? null;
-    await db
-      .update(cards)
-      .set({ assigneeId: primary, updatedAt: new Date().toISOString() })
-      .where(eq(cards.id, cardId));
 
     return c.body(null, 204);
   },
@@ -263,7 +324,10 @@ cardRoutes.post('/cards/:id/restore', async (c) => {
   const user = await getOrCreateUser(db, c.get('email'));
 
   const [found] = await db
-    .select({ card: cards, listArchivedAt: lists.archivedAt })
+    .select({
+      card: cards,
+      boardId: lists.boardId,
+    })
     .from(cards)
     .innerJoin(lists, eq(lists.id, cards.listId))
     .innerJoin(boards, eq(boards.id, lists.boardId))
@@ -280,24 +344,60 @@ cardRoutes.post('/cards/:id/restore', async (c) => {
   if (!found) return c.json(apiError('NOT_FOUND', 'Card not found.'), 404);
 
   const now = new Date().toISOString();
-  type BatchOp = Parameters<typeof db.batch>[0][number];
-  const writes: BatchOp[] = [
+  const [[restored]] = await db.batch([
     db
       .update(cards)
-      .set({ archivedAt: null, updatedAt: now })
-      .where(eq(cards.id, cardId)),
-  ];
-  if (found.listArchivedAt) {
-    writes.push(
-      db
-        .update(lists)
-        .set({ archivedAt: null, updatedAt: now })
-        .where(eq(lists.id, found.card.listId)),
-    );
-  }
-  await db.batch(writes as [BatchOp, ...BatchOp[]]);
+      .set({
+        archivedAt: null,
+        position: sql`CASE
+          WHEN EXISTS (
+            SELECT 1 FROM cards AS other
+            WHERE other.list_id = ${cards.listId}
+              AND other.archived_at IS NULL
+              AND other.id <> ${cards.id}
+              AND other.position = ${cards.position}
+          )
+          THEN (
+            SELECT coalesce(max(other.position), 0)
+            FROM cards AS other
+            WHERE other.list_id = ${cards.listId}
+              AND other.archived_at IS NULL
+              AND other.id <> ${cards.id}
+          ) + ${POSITION_STEP}
+          ELSE ${cards.position}
+        END`,
+        updatedAt: now,
+      })
+      .where(and(eq(cards.id, cardId), isNotNull(cards.archivedAt)))
+      .returning(),
+    db
+      .update(lists)
+      .set({
+        archivedAt: null,
+        position: sql`CASE
+          WHEN EXISTS (
+            SELECT 1 FROM lists AS other
+            WHERE other.board_id = ${lists.boardId}
+              AND other.archived_at IS NULL
+              AND other.id <> ${lists.id}
+              AND other.position = ${lists.position}
+          )
+          THEN (
+            SELECT coalesce(max(other.position), 0)
+            FROM lists AS other
+            WHERE other.board_id = ${lists.boardId}
+              AND other.archived_at IS NULL
+              AND other.id <> ${lists.id}
+          ) + ${POSITION_STEP}
+          ELSE ${lists.position}
+        END`,
+        updatedAt: now,
+      })
+      .where(and(eq(lists.id, found.card.listId), isNotNull(lists.archivedAt))),
+  ]);
 
-  return c.json(toCard({ ...found.card, archivedAt: null }), 200);
+  if (!restored) return c.json(apiError('NOT_FOUND', 'Card not found.'), 404);
+  return c.json(toCard(restored), 200);
 });
 
 cardRoutes.post('/cards/:id/copy', async (c) => {
@@ -356,28 +456,28 @@ cardRoutes.post('/cards/:id/copy', async (c) => {
   const title = parsedData.title ?? `${found.card.title} (Copy)`.slice(0, 200);
   const now = new Date().toISOString();
 
-  const [inserted] = await db
-    .insert(cards)
-    .values({
-      id: newCardId,
-      listId: targetListId,
-      title,
-      description: found.card.description,
-      startDate: found.card.startDate,
-      dueDate: found.card.dueDate,
-      completed: false,
-      assigneeId: found.card.assigneeId,
-      coverColor: found.card.coverColor,
-      coverAttachmentId: null,
-      position: sql`(${tail}) + ${POSITION_STEP}`,
-      createdAt: now,
-      updatedAt: now,
-    })
-    .returning();
-
   const groupIdMap = new Map<string, string>();
   type BatchOp = Parameters<typeof db.batch>[0][number];
-  const writes: BatchOp[] = [];
+  const writes: BatchOp[] = [
+    db
+      .insert(cards)
+      .values({
+        id: newCardId,
+        listId: targetListId,
+        title,
+        description: found.card.description,
+        startDate: found.card.startDate,
+        dueDate: found.card.dueDate,
+        completed: false,
+        assigneeId: found.card.assigneeId,
+        coverColor: found.card.coverColor,
+        coverAttachmentId: null,
+        position: sql`(${tail}) + ${POSITION_STEP}`,
+        createdAt: now,
+        updatedAt: now,
+      })
+      .returning(),
+  ];
 
   for (const lbl of srcLabels) {
     writes.push(
@@ -416,11 +516,54 @@ cardRoutes.post('/cards/:id/copy', async (c) => {
     );
   }
 
-  if (writes.length > 0) {
-    await db.batch(writes as [BatchOp, ...BatchOp[]]);
+  if (srcMembers.length > 0 || found.card.assigneeId) {
+    writes.push(
+      db.delete(cardMembers).where(
+        and(
+          eq(cardMembers.cardId, newCardId),
+          notExists(
+            db
+              .select({ id: boardMembers.userId })
+              .from(boardMembers)
+              .where(
+                and(
+                  eq(boardMembers.boardId, found.boardId),
+                  eq(boardMembers.userId, cardMembers.userId),
+                ),
+              ),
+          ),
+        ),
+      ),
+      db
+        .update(cards)
+        .set({
+          assigneeId: sql`(SELECT cm.user_id FROM card_members cm WHERE cm.card_id = ${cards.id} LIMIT 1)`,
+        })
+        .where(
+          and(
+            eq(cards.id, newCardId),
+            isNotNull(cards.assigneeId),
+            notExists(
+              db
+                .select({ id: boardMembers.userId })
+                .from(boardMembers)
+                .where(
+                  and(
+                    eq(boardMembers.boardId, found.boardId),
+                    eq(boardMembers.userId, cards.assigneeId),
+                  ),
+                ),
+            ),
+          ),
+        ),
+    );
   }
 
-  return c.json(toCard(inserted), 201);
+  const batchResults = await db.batch(writes as [BatchOp, ...BatchOp[]]);
+  const [inserted] = batchResults[0] as Array<typeof cards.$inferSelect>;
+  const [copied] = await db.select().from(cards).where(eq(cards.id, newCardId));
+
+  return c.json(toCard(copied ?? inserted), 201);
 });
 
 cardRoutes.patch('/cards/:id/move', async (c) => {

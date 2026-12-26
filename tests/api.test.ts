@@ -51,6 +51,35 @@ function returnsRows(sql: string): boolean {
   );
 }
 
+const D1_MAX_BOUND_PARAMS = 100;
+const D1_MAX_LIKE_PATTERN_BYTES = 50;
+
+function assertD1Limits(sql: string, params: readonly SqlValue[]) {
+  if (params.length > D1_MAX_BOUND_PARAMS) {
+    throw new Error(
+      `D1_ERROR: too many SQL variables (${params.length} > ${D1_MAX_BOUND_PARAMS})`,
+    );
+  }
+  if (!/\b(?:LIKE|GLOB)\b/i.test(sql)) return;
+  let paramIndex = 0;
+  for (let i = 0; i < sql.length; i++) {
+    if (sql[i] !== '?') continue;
+    const before = sql.slice(0, i).trimEnd();
+    if (/\b(?:LIKE|GLOB)$/i.test(before)) {
+      const value = params[paramIndex];
+      if (
+        typeof value === 'string' &&
+        Buffer.byteLength(value, 'utf8') > D1_MAX_LIKE_PATTERN_BYTES
+      ) {
+        throw new Error(
+          `D1_ERROR: LIKE or GLOB pattern too complex (${Buffer.byteLength(value, 'utf8')} > ${D1_MAX_LIKE_PATTERN_BYTES} bytes)`,
+        );
+      }
+    }
+    paramIndex++;
+  }
+}
+
 class TestD1Statement {
   constructor(
     private readonly sqlite: DatabaseSync,
@@ -67,6 +96,7 @@ class TestD1Statement {
   }
 
   async first<T = Row>(columnName?: string): Promise<T | null> {
+    assertD1Limits(this.sql, this.params);
     const statement = this.sqlite.prepare(this.sql);
     const row = statement.get(...this.params) as Row | undefined;
     if (!row) {
@@ -79,6 +109,7 @@ class TestD1Statement {
   }
 
   async raw<T = unknown[]>(): Promise<T[]> {
+    assertD1Limits(this.sql, this.params);
     const statement = this.sqlite.prepare(this.sql);
     statement.setReturnArrays(true);
     return statement.all(...this.params) as unknown as T[];
@@ -89,12 +120,14 @@ class TestD1Statement {
   }
 
   async run<T = Row>(): Promise<TestD1Result<T>> {
+    assertD1Limits(this.sql, this.params);
     const statement = this.sqlite.prepare(this.sql);
     const { changes, lastInsertRowid } = statement.run(...this.params);
     return makeResult<T>([], Number(changes), Number(lastInsertRowid));
   }
 
   executeAll<T = Row>(): TestD1Result<T> {
+    assertD1Limits(this.sql, this.params);
     const statement = this.sqlite.prepare(this.sql);
     if (!returnsRows(this.sql)) {
       const { changes, lastInsertRowid } = statement.run(...this.params);
@@ -894,5 +927,247 @@ describe('Tact API', () => {
       await request(owner, `/api/cards/${card.id}`),
     );
     expect(detailAfter.assigneeIds).toEqual([ownerUser.id]);
+  });
+
+  it('prevents removed board members from being assigned during concurrent updates', async () => {
+    const owner = 'owner@example.invalid';
+    const member = 'member@example.invalid';
+    const board = await createBoard(owner, 'Race Board');
+    const memberRecord = await addMember(owner, board.id, member);
+    const list = await createList(owner, board.id, 'Todo');
+    const card = await createCard(owner, list.id, 'Assigned Card');
+
+    // Simulate the member being removed right before the assignment write batch runs.
+    const originalBatch = database.batch.bind(database);
+    let intercepted = false;
+    database.batch = (async <T = unknown>(statements: D1PreparedStatement[]) => {
+      if (!intercepted) {
+        intercepted = true;
+        sqlite
+          .prepare('DELETE FROM board_members WHERE board_id = ? AND user_id = ?')
+          .run(board.id, memberRecord.id);
+      }
+      return originalBatch<T>(statements);
+    }) as Env['DB']['batch'];
+
+    try {
+      const putRes = await request(
+        owner,
+        `/api/cards/${card.id}/members/${memberRecord.id}`,
+        { method: 'PUT' },
+      );
+      await expectError(putRes, 400, 'VALIDATION_ERROR', 'Choose a member of this board.');
+
+      const detail = await readJson<CardDetailBody & { assigneeIds: string[] }>(
+        await request(owner, `/api/cards/${card.id}`),
+      );
+      expect(detail.assigneeIds).toEqual([]);
+      expect(detail.assigneeId).toBeNull();
+
+      // Re-add member and test PATCH /cards/:id with concurrent removal too.
+      const readded = await addMember(owner, board.id, member);
+      intercepted = false;
+      const patchRes = await request(
+        owner,
+        `/api/cards/${card.id}`,
+        jsonRequest('PATCH', { assigneeId: readded.id }),
+      );
+      await expectError(patchRes, 400, 'VALIDATION_ERROR', 'Choose a member of this board.');
+
+      const detailAfterPatch = await readJson<CardDetailBody & { assigneeIds: string[] }>(
+        await request(owner, `/api/cards/${card.id}`),
+      );
+      expect(detailAfterPatch.assigneeIds).toEqual([]);
+      expect(detailAfterPatch.assigneeId).toBeNull();
+
+      // Unknown user UUID should also return 400 without FK error.
+      const unknownRes = await request(
+        owner,
+        `/api/cards/${card.id}`,
+        jsonRequest('PATCH', { assigneeId: crypto.randomUUID() }),
+      );
+      await expectError(unknownRes, 400, 'VALIDATION_ERROR', 'Choose a member of this board.');
+    } finally {
+      database.batch = originalBatch;
+    }
+  });
+
+  it('copies a list with 105 cards under D1 bound-parameter limits', async () => {
+    const owner = 'owner@example.invalid';
+    const ownerUser = await me(owner);
+    const board = await createBoard(owner, 'Large Copy Board');
+    const list = await createList(owner, board.id, 'Big List');
+    const label = await readJson<{ id: string }>(
+      await request(
+        owner,
+        `/api/boards/${board.id}/labels`,
+        jsonRequest('POST', { name: 'Bug', color: '#ef4444' }),
+      ),
+    );
+
+    // Seed 105 active cards directly to keep the test fast while exercising the API copy path.
+    const now = new Date().toISOString();
+    const insertCard = sqlite.prepare(
+      `INSERT INTO cards (id, list_id, title, description, completed, assignee_id, position, created_at, updated_at)
+       VALUES (?, ?, ?, '', 0, ?, ?, ?, ?)`,
+    );
+    const insertLabel = sqlite.prepare(
+      `INSERT INTO card_labels (card_id, label_id) VALUES (?, ?)`,
+    );
+    const insertMember = sqlite.prepare(
+      `INSERT INTO card_members (card_id, user_id) VALUES (?, ?)`,
+    );
+    const insertChecklist = sqlite.prepare(
+      `INSERT INTO checklists (id, card_id, title, position) VALUES (?, ?, ?, 1)`,
+    );
+    const insertItem = sqlite.prepare(
+      `INSERT INTO checklist_items (id, card_id, checklist_id, title, completed, position) VALUES (?, ?, ?, ?, 0, 1)`,
+    );
+
+    sqlite.exec('BEGIN');
+    for (let i = 1; i <= 105; i++) {
+      const cardId = crypto.randomUUID();
+      insertCard.run(cardId, list.id, `Card ${i}`, i === 1 ? ownerUser.id : null, i * 1024, now, now);
+      if (i <= 20) {
+        insertLabel.run(cardId, label.id);
+      }
+      if (i === 1) {
+        insertMember.run(cardId, ownerUser.id);
+        const groupId = crypto.randomUUID();
+        insertChecklist.run(groupId, cardId, 'Tasks');
+        insertItem.run(crypto.randomUUID(), cardId, groupId, 'Subtask 1');
+      }
+    }
+    sqlite.exec('COMMIT');
+
+    const copyRes = await request(
+      owner,
+      `/api/lists/${list.id}/copy`,
+      jsonRequest('POST', { title: 'Big List Copy' }),
+    );
+    expect(copyRes.status).toBe(201);
+    const copiedList = await readJson<ListBody>(copyRes);
+
+    const boardState = await readJson<{ lists: Array<ListBody & { cards: CardBody[] }> }>(
+      await request(owner, `/api/boards/${board.id}`),
+    );
+    const dup = boardState.lists.find((l) => l.id === copiedList.id);
+    expect(dup?.cards).toHaveLength(105);
+    expect(dup?.cards[0].title).toBe('Card 1');
+    expect(dup?.cards[104].title).toBe('Card 105');
+
+    const firstCopiedDetail = await readJson<
+      CardDetailBody & {
+        labels: Array<{ id: string }>;
+        assigneeIds: string[];
+        checklists: Array<{ title: string }>;
+        checklist: Array<{ title: string }>;
+      }
+    >(await request(owner, `/api/cards/${dup!.cards[0].id}`));
+    expect(firstCopiedDetail.labels.map((l) => l.id)).toEqual([label.id]);
+    expect(firstCopiedDetail.assigneeIds).toEqual([ownerUser.id]);
+    expect(firstCopiedDetail.checklists.map((g) => g.title)).toEqual(['Tasks']);
+    expect(firstCopiedDetail.checklist.map((item) => item.title)).toEqual(['Subtask 1']);
+  });
+
+  it('searches long queries, wildcards, and multibyte characters without hitting D1 LIKE limits', async () => {
+    const owner = 'owner@example.invalid';
+    const board = await createBoard(owner, 'Search Limits');
+    const list = await createList(owner, board.id, 'Backlog');
+
+    const longAscii = 'a'.repeat(49) + 'LongQueryTail_100%_Match\\End';
+    const multibyte = '🚀'.repeat(20) + '日本語検索テスト';
+    const c1 = await createCard(owner, list.id, longAscii);
+    const c2 = await createCard(owner, list.id, 'Plain card');
+    await request(
+      owner,
+      `/api/cards/${c2.id}`,
+      jsonRequest('PATCH', { description: `Contains ${multibyte} inside body` }),
+    );
+
+    const longRes = await request(
+      owner,
+      `/api/search?q=${encodeURIComponent(longAscii.toUpperCase())}`,
+    );
+    expect(longRes.status).toBe(200);
+    const longPage = await readJson<{ results: Array<{ id: string }> }>(longRes);
+    expect(longPage.results.map((r) => r.id)).toEqual([c1.id]);
+
+    const multiRes = await request(
+      owner,
+      `/api/search?q=${encodeURIComponent(multibyte)}`,
+    );
+    expect(multiRes.status).toBe(200);
+    const multiPage = await readJson<{ results: Array<{ id: string }> }>(multiRes);
+    expect(multiPage.results.map((r) => r.id)).toEqual([c2.id]);
+  });
+
+  it('assigns unique positions when restoring archived cards and lists', async () => {
+    const owner = 'owner@example.invalid';
+    const board = await createBoard(owner, 'Restore Ordering');
+    const l1 = await createList(owner, board.id, 'List 1');
+    const l2 = await createList(owner, board.id, 'List 2');
+
+    // Archive last card, create another, then restore original -> positions must be distinct.
+    const c1 = await createCard(owner, l1.id, 'Card 1');
+    const c2 = await createCard(owner, l1.id, 'Card 2');
+    expect(
+      (await request(owner, `/api/cards/${c2.id}`, jsonRequest('PATCH', { archived: true }))).status,
+    ).toBe(204);
+    const c3 = await createCard(owner, l1.id, 'Card 3');
+    expect(c3.position).toBe(c2.position);
+
+    const restoredCardRes = await request(owner, `/api/cards/${c2.id}/restore`, { method: 'POST' });
+    expect(restoredCardRes.status).toBe(200);
+    const restoredCard = await readJson<CardBody>(restoredCardRes);
+    expect(restoredCard.position).toBeGreaterThan(c3.position);
+
+    let boardState = await readJson<{ lists: Array<ListBody & { cards: CardBody[] }> }>(
+      await request(owner, `/api/boards/${board.id}`),
+    );
+    const cardPositions = boardState.lists
+      .find((l) => l.id === l1.id)!
+      .cards.map((c) => c.position);
+    expect(new Set(cardPositions).size).toBe(3);
+    expect(cardPositions).toEqual([c1.position, c3.position, restoredCard.position]);
+
+    // Archive last list, create another, then restore original -> positions must be distinct.
+    expect(
+      (await request(owner, `/api/lists/${l2.id}`, jsonRequest('PATCH', { archived: true }))).status,
+    ).toBe(204);
+    const l3 = await createList(owner, board.id, 'List 3');
+    expect(l3.position).toBe(l2.position);
+
+    const restoredListRes = await request(owner, `/api/lists/${l2.id}/restore`, { method: 'POST' });
+    expect(restoredListRes.status).toBe(200);
+    const restoredList = await readJson<ListBody>(restoredListRes);
+    expect(restoredList.position).toBeGreaterThan(l3.position);
+
+    boardState = await readJson<{ lists: Array<ListBody & { cards: CardBody[] }> }>(
+      await request(owner, `/api/boards/${board.id}`),
+    );
+    const listPositions = boardState.lists.map((l) => l.position);
+    expect(new Set(listPositions).size).toBe(3);
+
+    // Restoring an archived card inside an archived list also avoids list position collisions.
+    const cInL2 = await createCard(owner, l2.id, 'Nested Card');
+    expect(
+      (await request(owner, `/api/cards/${cInL2.id}`, jsonRequest('PATCH', { archived: true }))).status,
+    ).toBe(204);
+    expect(
+      (await request(owner, `/api/lists/${l2.id}`, jsonRequest('PATCH', { archived: true }))).status,
+    ).toBe(204);
+    const l4 = await createList(owner, board.id, 'List 4');
+    expect(l4.position).toBe(restoredList.position);
+
+    const nestedRestoreRes = await request(owner, `/api/cards/${cInL2.id}/restore`, {
+      method: 'POST',
+    });
+    expect(nestedRestoreRes.status).toBe(200);
+    boardState = await readJson<{ lists: Array<ListBody & { cards: CardBody[] }> }>(
+      await request(owner, `/api/boards/${board.id}`),
+    );
+    const finalListPositions = boardState.lists.map((l) => l.position);
+    expect(new Set(finalListPositions).size).toBe(4);
   });
 });

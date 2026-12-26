@@ -13,8 +13,8 @@ searchRoutes.get('/search', async (c) => {
   if (!parsed.success) return validationError(c, parsed.error);
   const { q, offset } = parsed.data;
   const { db, user } = await account(c);
-  // Escape the escape character too. Drizzle binds the entire pattern as a parameter.
-  const pattern = '%' + q.replace(/[\\%_]/g, (char) => '\\' + char) + '%';
+  // Use instr(lower(...), lower(...)) instead of LIKE to avoid D1's 50-byte
+  // LIKE pattern limit and treat wildcards literally without escaping.
   const rows = await db
     .select({
       id: cards.id,
@@ -34,8 +34,8 @@ searchRoutes.get('/search', async (c) => {
         isNull(lists.archivedAt),
         isNull(cards.archivedAt),
         or(
-          sql`${cards.title} LIKE ${pattern} ESCAPE char(92)`,
-          sql`${cards.description} LIKE ${pattern} ESCAPE char(92)`,
+          sql`instr(lower(${cards.title}), lower(${q})) > 0`,
+          sql`instr(lower(${cards.description}), lower(${q})) > 0`,
         ),
       ),
     )
