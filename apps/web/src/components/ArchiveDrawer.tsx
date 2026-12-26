@@ -217,7 +217,12 @@ export function ArchivedBoardsModal({ close }: { close: () => void }) {
   const list = archived.data ?? [];
 
   return (
-    <Modal name="Archived boards" close={close}>
+    <Modal
+      name="Archived boards"
+      close={() => {
+        if (!restore.isPending) close();
+      }}
+    >
       <h2>Archived boards</h2>
       {archived.isPending ? (
         <LoaderCircle className="spinner" aria-label="Loading archived boards" />

@@ -161,7 +161,7 @@ attachmentRoutes.get('/attachments/:id/preview', async (c) => {
       'Content-Length': String(object.size),
       'X-Content-Type-Options': 'nosniff',
       'Content-Security-Policy': "default-src 'none'",
-      'Cache-Control': 'private, max-age=300',
+      'Cache-Control': 'private, max-age=86400, immutable',
     },
   });
 });

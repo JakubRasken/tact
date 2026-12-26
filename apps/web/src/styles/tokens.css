@@ -11,7 +11,6 @@
   --surface-card-hover: #1d1d22;
   --surface-lane: #121215;
   --surface-input: rgba(255, 255, 255, 0.055);
-  --surface-subtle: rgba(255, 255, 255, 0.065);
 
   /* Hairlines & borders */
   --border-hairline: rgba(255, 255, 255, 0.08);
@@ -46,7 +45,6 @@
   --radius-md: 12px;
   --radius-lg: 16px;
   --radius-xl: 20px;
-  --radius-frame: 22px;
   --radius-pill: 9999px;
 
   /* Motion */
@@ -58,7 +56,6 @@
 
   /* Z-index layers */
   --z-rail: 20;
-  --z-flyout: 45;
   --z-nav: 50;
   --z-menu: 70;
   --z-toast: 100;
@@ -75,9 +72,6 @@
     rgba(10, 13, 12, 0.16) 36%,
     rgba(10, 13, 12, 0.18) 100%
   );
-  --glass-flyout-bg: rgba(20, 22, 24, 0.72);
-  --glass-flyout-blur: 36px;
-  --glass-flyout-saturate: 185%;
   --glass-menu-bg: rgba(18, 18, 22, 0.78);
   --glass-menu-blur: 32px;
   --glass-menu-saturate: 190%;
@@ -106,19 +100,7 @@
   --chrome-muted-opacity: 1;
   --backdrop-dim: 0;
 
-  /* Compatibility aliases for incremental styling */
-  --bg: var(--bg-canvas);
-  --surface: var(--surface-card);
-  --surface-2: var(--surface-lane);
-  --hover: var(--surface-card-hover);
-  --border: var(--border-hairline);
-  --text: var(--text-primary);
-  --muted: var(--text-secondary);
-  --accent: var(--pill-active-bg);
-  --accent-text: var(--pill-active-fg);
   --overlay: rgba(6, 7, 10, 0.62);
-  --shadow: var(--glass-menu-shadow);
-  --radius: var(--radius-md);
 }
 
 :root[data-glass='clear'] {
@@ -133,9 +115,6 @@
     rgba(10, 12, 12, 0.20) 38%,
     rgba(10, 12, 12, 0.22) 100%
   );
-  --glass-flyout-bg: rgba(18, 20, 22, 0.54);
-  --glass-flyout-blur: 16px;
-  --glass-flyout-saturate: 205%;
   --glass-menu-bg: rgba(18, 18, 22, 0.60);
   --glass-menu-blur: 16px;
   --glass-menu-saturate: 215%;

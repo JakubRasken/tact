@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import type { Card, BoardDetail, User, CardDetail } from '@tact/shared';
-import { MAX_ATTACHMENT_BYTES } from '@tact/shared';
+import { MAX_ATTACHMENT_BYTES } from '@tact/shared/constants';
 import {
   CheckCircle2,
   ChevronDown,
