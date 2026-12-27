@@ -50,6 +50,7 @@ import {
 } from './board/filters';
 import { Avatar } from './card/Badges';
 import { boardQueryKey } from './board/keys';
+const Agents = lazy(() => import('./Agents'));
 const CardDialog = lazy(() => import('./card/CardDialog'));
 const BoardCanvas = lazy(() => import('./board/BoardCanvas'));
 import styles from './App.module.css';
@@ -573,6 +574,14 @@ export default function App() {
     <QueryClientProvider client={client}>
       <BrowserRouter>
         <Routes>
+          <Route
+            path="/agents"
+            element={
+              <Suspense fallback="Loading agents…">
+                <Agents />
+              </Suspense>
+            }
+          />
           <Route path="/" element={<Workspace />} />
           <Route path="/boards/:boardId" element={<Workspace />} />
           <Route

@@ -6,6 +6,8 @@ export interface AuthEnv {
 }
 
 export interface Env extends AuthEnv {
+  HELICON_TOKEN?: string;
+  HELICON_OWNER_EMAIL?: string;
   DB: D1Database;
   ATTACHMENTS: R2Bucket;
 }

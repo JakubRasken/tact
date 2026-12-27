@@ -1,0 +1,39 @@
+import { z } from 'zod';
+const timestamp = z.string().datetime({ offset: true });
+// Strip all fields outside the view, including task results and future hub metadata.
+export const OverviewSchema = z.object({
+  generated_at: timestamp,
+  runners: z.array(
+    z.object({
+      name: z.string(),
+      last_heartbeat_at: timestamp,
+      stale: z.boolean(),
+      current_task_id: z.string().nullable(),
+      quota_checked_at: timestamp.nullable(),
+      quota: z.array(
+        z.object({
+          provider: z.string(),
+          group: z.string(),
+          window: z.string(),
+          remaining_percent: z.number().min(0).max(100),
+          reset_at: timestamp.nullable(),
+        }),
+      ),
+    }),
+  ),
+  tasks: z.array(
+    z.object({
+      id: z.string(),
+      repo: z.string(),
+      title: z.string(),
+      agent: z.string(),
+      profile: z.string().nullish(),
+      risk: z.string(),
+      status: z.string(),
+      claimed_at: timestamp.nullable(),
+      updated_at: timestamp,
+      pr_url: z.string().nullable(),
+    }),
+  ),
+});
+export type Overview = z.infer<typeof OverviewSchema>;

@@ -1,3 +1,4 @@
+import { agents } from './routes/agents';
 import { detailRoutes } from './routes/details';
 import { attachmentRoutes } from './routes/attachments';
 import { Hono } from 'hono';
@@ -33,6 +34,7 @@ app.get('/api/me', async (c) => {
   }
 });
 
+app.route('/api/agents', agents);
 app.route('/api', boardRoutes);
 app.route('/api', listRoutes);
 app.route('/api', cardRoutes);
