@@ -1,0 +1,148 @@
+.page {
+  height: 100%;
+  overflow: auto;
+  background: radial-gradient(
+    ellipse at top left,
+    rgba(86, 160, 143, 0.11),
+    transparent 55%
+  );
+  overflow-wrap: anywhere;
+}
+.wrap {
+  max-width: 1540px;
+  margin: auto;
+  padding: clamp(16px, 3vw, 54px);
+}
+.page a,
+.page button {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  color: inherit;
+}
+.page button {
+  padding: 9px 14px;
+  border: 1px solid var(--border-strong);
+  background: var(--surface-subtle);
+  border-radius: 24px;
+  cursor: pointer;
+}
+.page button:hover {
+  background: var(--border-strong);
+}
+.page button:disabled {
+  opacity: 0.55;
+}
+.page h1 {
+  font-size: 34px;
+  letter-spacing: -0.04em;
+}
+.page h2 {
+  font-size: 19px;
+}
+.page h3 {
+  font-size: 15px;
+}
+.page header {
+  margin: 18px 0 30px;
+}
+.row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.page span,
+.page [data-old='true'] {
+  color: var(--text-secondary);
+  font-size: 13px;
+}
+.runner,
+.column,
+.column article {
+  border: 1px solid var(--border-hairline);
+  background: var(--surface-input);
+  border-radius: var(--radius-lg);
+  padding: 16px;
+}
+.runner {
+  display: grid;
+  grid-template-columns: 22% 1fr;
+  gap: 18px;
+  margin: 12px 0;
+  backdrop-filter: blur(16px);
+}
+.info h3 {
+  font-size: 18px;
+}
+.info p,
+.column p {
+  margin-top: 7px;
+}
+.buckets {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 232px), 1fr));
+  gap: 16px;
+  margin-top: 8px;
+}
+.bucket {
+  font-variant-numeric: tabular-nums;
+}
+.track {
+  height: 7px;
+  border-radius: 6px;
+  overflow: hidden;
+  background: var(--border-strong);
+  margin: 7px 0;
+}
+.track div {
+  height: 100%;
+  border-radius: inherit;
+}
+.runner + h2 {
+  margin-top: 32px;
+}
+.board {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 12px;
+  margin-top: 12px;
+}
+.column {
+  padding: 12px;
+}
+.column article {
+  margin-top: 12px;
+  border-radius: 12px;
+  background: var(--surface-card);
+  padding: 12px;
+}
+.column article h3 {
+  margin-top: 5px;
+}
+.column button {
+  display: flex;
+  margin-top: 12px;
+  background: var(--success-soft);
+  color: var(--success);
+}
+.column a {
+  text-decoration: underline;
+}
+@media (max-width: 1050px) {
+  .board {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+@media (max-width: 680px) {
+  .runner,
+  .board {
+    grid-template-columns: 100%;
+  }
+  .runner {
+    gap: 12px;
+  }
+  .page h1 {
+    font-size: 28px;
+  }
+}

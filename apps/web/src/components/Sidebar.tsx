@@ -4,6 +4,7 @@ import type { Board } from '@tact/shared';
 import {
   Columns3,
   Home,
+  Bot,
   LayoutGrid,
   Plus,
   Search as SearchIcon,
@@ -96,6 +97,15 @@ export function Sidebar({
             onClick={onCloseDrawer}
           >
             <Home />
+          </Link>
+          <Link
+            to="/agents"
+            className={s.railBtn}
+            aria-label="Agents"
+            title="Agents"
+            onClick={onCloseDrawer}
+          >
+            <Bot />
           </Link>
           <button
             type="button"
@@ -216,6 +226,10 @@ export function Sidebar({
               <LayoutGrid />
               <span className="truncate">Overview</span>
             </NavLink>
+            <Link to="/agents" className={s.navRow} onClick={onCloseDrawer}>
+              <Bot />
+              Agents
+            </Link>
 
             {boards.length > 0 && (
               <div className={s.sectionLabel}>Boards</div>
