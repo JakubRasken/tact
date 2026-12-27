@@ -433,6 +433,7 @@ export default function CardDialog({
                     e.preventDefault();
                 }}
                 onDrop={(e) => {
+                  if (!e.dataTransfer.types.includes('Files')) return;
                   e.preventDefault();
                   if (e.dataTransfer.files[0] && !pending)
                     void attach(e.dataTransfer.files[0]);

@@ -36,6 +36,7 @@ import type { AppEnv } from '../env';
 import { apiError } from '../errors';
 import { readJson, validationError } from '../lib/http';
 import { computePlacement, planInsertion } from '../lib/order';
+import { SAFE_IMAGE_TYPES } from './attachments';
 
 export const cardRoutes = new Hono<AppEnv>();
 
@@ -134,7 +135,7 @@ cardRoutes.patch('/cards/:id', async (c) => {
 
   if (coverAttachmentId) {
     const [att] = await db
-      .select({ id: attachments.id })
+      .select({ id: attachments.id, contentType: attachments.contentType })
       .from(attachments)
       .where(
         and(
@@ -145,6 +146,12 @@ cardRoutes.patch('/cards/:id', async (c) => {
     if (!att) {
       return c.json(
         apiError('VALIDATION_ERROR', 'Choose an attachment on this card.'),
+        400,
+      );
+    }
+    if (!SAFE_IMAGE_TYPES.has(att.contentType)) {
+      return c.json(
+        apiError('VALIDATION_ERROR', 'Cover attachments must be images.'),
         400,
       );
     }

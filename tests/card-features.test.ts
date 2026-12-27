@@ -1,0 +1,974 @@
+import { readdirSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
+import { fileURLToPath } from 'node:url';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import {
+  MAX_ATTACHMENT_BYTES,
+  type Attachment,
+  type Board,
+  type Card,
+  type CardDetail,
+  type ChecklistGroup,
+  type ChecklistItem,
+  type Comment,
+  type Label,
+  type List,
+  type SearchPage,
+} from '@tact/shared';
+import type { Env } from '../apps/api/src/env';
+import app from '../apps/api/src/index';
+import { safeName } from '../apps/api/src/routes/attachments';
+
+type SqlValue = string | number | bigint | null | Uint8Array;
+type Row = Record<string, unknown>;
+
+interface TestD1Result<T = Row> {
+  results: T[];
+  success: true;
+  meta: {
+    changes: number;
+    last_row_id: number;
+  };
+}
+
+function normalizeBind(value: unknown): SqlValue {
+  if (typeof value === 'boolean') {
+    return value ? 1 : 0;
+  }
+  if (value === null || value === undefined) {
+    return null;
+  }
+  if (
+    typeof value === 'string' ||
+    typeof value === 'number' ||
+    typeof value === 'bigint' ||
+    value instanceof Uint8Array
+  ) {
+    return value;
+  }
+  throw new TypeError(`Unsupported SQLite bind value: ${typeof value}`);
+}
+
+function makeResult<T>(rows: T[], changes = 0, lastRowId = 0): TestD1Result<T> {
+  return {
+    results: rows,
+    success: true,
+    meta: { changes, last_row_id: lastRowId },
+  };
+}
+
+function returnsRows(sql: string): boolean {
+  return (
+    /^\s*(select|with|pragma|explain)\b/i.test(sql) ||
+    /\breturning\b/i.test(sql)
+  );
+}
+
+class TestD1Statement {
+  constructor(
+    private readonly sqlite: DatabaseSync,
+    private readonly sql: string,
+    private readonly params: readonly SqlValue[] = [],
+  ) {}
+
+  bind(...values: unknown[]): TestD1Statement {
+    return new TestD1Statement(
+      this.sqlite,
+      this.sql,
+      values.map(normalizeBind),
+    );
+  }
+
+  async first<T = Row>(columnName?: string): Promise<T | null> {
+    const statement = this.sqlite.prepare(this.sql);
+    const row = statement.get(...this.params) as Row | undefined;
+    if (!row) {
+      return null;
+    }
+    if (columnName !== undefined) {
+      return (row[columnName] as T | null) ?? null;
+    }
+    return row as unknown as T;
+  }
+
+  async raw<T = unknown[]>(): Promise<T[]> {
+    const statement = this.sqlite.prepare(this.sql);
+    statement.setReturnArrays(true);
+    return statement.all(...this.params) as unknown as T[];
+  }
+
+  async all<T = Row>(): Promise<TestD1Result<T>> {
+    return this.executeAll<T>();
+  }
+
+  async run<T = Row>(): Promise<TestD1Result<T>> {
+    const statement = this.sqlite.prepare(this.sql);
+    const { changes, lastInsertRowid } = statement.run(...this.params);
+    return makeResult<T>([], Number(changes), Number(lastInsertRowid));
+  }
+
+  executeAll<T = Row>(): TestD1Result<T> {
+    const statement = this.sqlite.prepare(this.sql);
+    if (!returnsRows(this.sql)) {
+      const { changes, lastInsertRowid } = statement.run(...this.params);
+      return makeResult<T>([], Number(changes), Number(lastInsertRowid));
+    }
+    const rows = statement.all(...this.params) as unknown as T[];
+    return makeResult(rows);
+  }
+}
+
+class TestD1Database {
+  constructor(private readonly sqlite: DatabaseSync) {}
+
+  prepare(query: string): TestD1Statement {
+    return new TestD1Statement(this.sqlite, query);
+  }
+
+  async batch(statements: TestD1Statement[]): Promise<TestD1Result[]> {
+    this.sqlite.exec('BEGIN');
+    try {
+      const results = statements.map((statement) => statement.executeAll());
+      this.sqlite.exec('COMMIT');
+      return results;
+    } catch (error) {
+      this.sqlite.exec('ROLLBACK');
+      throw error;
+    }
+  }
+}
+
+class TestR2Bucket {
+  readonly objects = new Map<string, Uint8Array>();
+  failPut = false;
+  failGet = false;
+  failDelete = false;
+
+  async put(
+    key: string,
+    value:
+      | ReadableStream<Uint8Array>
+      | Uint8Array
+      | ArrayBuffer
+      | string
+      | null,
+  ): Promise<void> {
+    if (this.failPut) throw new Error('R2 put failed');
+    if (value === null) {
+      this.objects.set(key, new Uint8Array(0));
+      return;
+    }
+    if (typeof value === 'string') {
+      this.objects.set(key, new TextEncoder().encode(value));
+      return;
+    }
+    if (value instanceof Uint8Array) {
+      this.objects.set(key, value);
+      return;
+    }
+    if (value instanceof ArrayBuffer) {
+      this.objects.set(key, new Uint8Array(value));
+      return;
+    }
+    const reader = value.getReader();
+    const chunks: Uint8Array[] = [];
+    let total = 0;
+    for (;;) {
+      const { done, value: chunk } = await reader.read();
+      if (done) break;
+      if (chunk) {
+        chunks.push(chunk);
+        total += chunk.byteLength;
+      }
+    }
+    const merged = new Uint8Array(total);
+    let offset = 0;
+    for (const chunk of chunks) {
+      merged.set(chunk, offset);
+      offset += chunk.byteLength;
+    }
+    this.objects.set(key, merged);
+  }
+
+  async get(
+    key: string,
+  ): Promise<{ body: ReadableStream<Uint8Array>; size: number } | null> {
+    if (this.failGet) throw new Error('R2 get failed');
+    const bytes = this.objects.get(key);
+    if (!bytes) return null;
+    const body = new ReadableStream<Uint8Array>({
+      start(controller) {
+        if (bytes.byteLength > 0) controller.enqueue(bytes);
+        controller.close();
+      },
+    });
+    return { body, size: bytes.byteLength };
+  }
+
+  async delete(keys: string | string[]): Promise<void> {
+    if (this.failDelete) throw new Error('R2 delete failed');
+    for (const key of Array.isArray(keys) ? keys : [keys]) {
+      this.objects.delete(key);
+    }
+  }
+}
+
+const repositoryRoot = fileURLToPath(new URL('..', import.meta.url));
+const migrationsDirectory = join(repositoryRoot, 'apps', 'api', 'migrations');
+const migrationSql = readdirSync(migrationsDirectory)
+  .filter((file) => file.endsWith('.sql'))
+  .sort()
+  .map((file) => readFileSync(join(migrationsDirectory, file), 'utf8'));
+
+function createSqlite(): DatabaseSync {
+  const sqlite = new DatabaseSync(':memory:');
+  sqlite.exec('PRAGMA foreign_keys = ON;');
+  for (const sql of migrationSql) {
+    sqlite.exec(sql);
+  }
+  return sqlite;
+}
+
+let sqlite: DatabaseSync;
+let database: Env['DB'];
+let bucket: TestR2Bucket;
+
+function developmentEnv(email: string): Env {
+  return {
+    APP_ENV: 'development',
+    DEV_USER_EMAIL: email,
+    DB: database,
+    ATTACHMENTS: bucket as unknown as Env['ATTACHMENTS'],
+  };
+}
+
+async function request(
+  email: string,
+  path: string,
+  init?: RequestInit,
+): Promise<Response> {
+  return app.request(`http://localhost${path}`, init, developmentEnv(email));
+}
+
+function jsonRequest(method: string, body: unknown): RequestInit {
+  return {
+    method,
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify(body),
+  };
+}
+
+async function readJson<T>(response: Response): Promise<T> {
+  return (await response.json()) as T;
+}
+
+interface ErrorBody {
+  error: {
+    code: string;
+    message: string;
+  };
+}
+
+async function expectError(
+  response: Response,
+  status: number,
+  code: string,
+  message: string,
+): Promise<void> {
+  expect(response.status).toBe(status);
+  expect(await readJson<ErrorBody>(response)).toMatchObject({
+    error: { code, message },
+  });
+}
+
+async function createBoard(email: string, title: string): Promise<Board> {
+  const response = await request(
+    email,
+    '/api/boards',
+    jsonRequest('POST', { title }),
+  );
+  expect(response.status).toBe(201);
+  return readJson<Board>(response);
+}
+
+async function createList(
+  email: string,
+  boardId: string,
+  title: string,
+): Promise<List> {
+  const response = await request(
+    email,
+    `/api/boards/${boardId}/lists`,
+    jsonRequest('POST', { title }),
+  );
+  expect(response.status).toBe(201);
+  return readJson<List>(response);
+}
+
+async function createCard(
+  email: string,
+  listId: string,
+  title: string,
+  description?: string,
+): Promise<Card> {
+  const response = await request(
+    email,
+    `/api/lists/${listId}/cards`,
+    jsonRequest('POST', description !== undefined ? { title, description } : { title }),
+  );
+  expect(response.status).toBe(201);
+  return readJson<Card>(response);
+}
+
+async function addMember(
+  ownerEmail: string,
+  boardId: string,
+  email: string,
+): Promise<{ id: string; email: string; role: 'owner' | 'member' }> {
+  const response = await request(
+    ownerEmail,
+    `/api/boards/${boardId}/members`,
+    jsonRequest('POST', { email, role: 'member' }),
+  );
+  expect(response.status).toBe(201);
+  return readJson<{ id: string; email: string; role: 'owner' | 'member' }>(
+    response,
+  );
+}
+
+async function uploadAttachment(
+  email: string,
+  cardId: string,
+  filename: string,
+  content: BlobPart,
+  type: string,
+): Promise<Response> {
+  const form = new FormData();
+  form.set('file', new File([content], filename, { type }));
+  return request(email, `/api/cards/${cardId}/attachments`, {
+    method: 'POST',
+    body: form,
+  });
+}
+
+describe('safeName', () => {
+  it('strips directory paths, control characters, and outer dots/spaces', () => {
+    expect(safeName('../../etc/passwd')).toBe('passwd');
+    expect(safeName('C:\\fakepath\\quarterly report.pdf')).toBe(
+      'quarterly report.pdf',
+    );
+    expect(safeName('  ..hello\r\n"world"?.txt..  ')).toBe(
+      'hello___world__.txt',
+    );
+  });
+
+  it('falls back to attachment for empty or dot-only names and caps length at 160', () => {
+    expect(safeName('')).toBe('attachment');
+    expect(safeName('...')).toBe('attachment');
+    expect(safeName('   ')).toBe('attachment');
+    expect(safeName('a'.repeat(220))).toHaveLength(160);
+  });
+});
+
+describe('Card search, card details, and attachments', () => {
+  beforeEach(() => {
+    sqlite = createSqlite();
+    database = new TestD1Database(sqlite) as unknown as D1Database;
+    bucket = new TestR2Bucket();
+  });
+
+  afterEach(() => {
+    sqlite.close();
+  });
+
+  it('searches across accessible boards, paginates results, and validates queries', async () => {
+    const owner = 'owner@example.invalid';
+    const member = 'member@example.invalid';
+    const outsider = 'outsider@example.invalid';
+
+    const b1 = await createBoard(owner, 'Alpha Board');
+    const b2 = await createBoard(owner, 'Beta Board');
+    const memberRec = await addMember(owner, b1.id, member);
+
+    const l1 = await createList(owner, b1.id, 'Backlog');
+    const l2 = await createList(owner, b2.id, 'Private');
+
+    const titleHit = await createCard(owner, l1.id, 'Searchable Rocket');
+    const descHit = await createCard(
+      owner,
+      l1.id,
+      'Plain title',
+      'Contains searchable ROCKET details in body',
+    );
+    const privateHit = await createCard(owner, l2.id, 'Private Rocket');
+
+    // Owner sees matches from both boards in board-title / list / card order
+    const ownerRes = await request(owner, '/api/search?q=rocket');
+    expect(ownerRes.status).toBe(200);
+    const ownerPage = await readJson<SearchPage>(ownerRes);
+    expect(ownerPage).toEqual({
+      results: [
+        {
+          id: titleHit.id,
+          title: 'Searchable Rocket',
+          boardId: b1.id,
+          boardTitle: 'Alpha Board',
+          listTitle: 'Backlog',
+        },
+        {
+          id: descHit.id,
+          title: 'Plain title',
+          boardId: b1.id,
+          boardTitle: 'Alpha Board',
+          listTitle: 'Backlog',
+        },
+        {
+          id: privateHit.id,
+          title: 'Private Rocket',
+          boardId: b2.id,
+          boardTitle: 'Beta Board',
+          listTitle: 'Private',
+        },
+      ],
+      nextOffset: null,
+    });
+
+    // Member sees only the shared board; outsider sees nothing
+    const memberPage = await readJson<SearchPage>(
+      await request(member, '/api/search?q=rocket'),
+    );
+    expect(memberPage.results.map((r) => r.id)).toEqual([
+      titleHit.id,
+      descHit.id,
+    ]);
+
+    const outsiderPage = await readJson<SearchPage>(
+      await request(outsider, '/api/search?q=rocket'),
+    );
+    expect(outsiderPage).toEqual({ results: [], nextOffset: null });
+
+    // Removed member immediately loses search access
+    expect(
+      (
+        await request(owner, `/api/boards/${b1.id}/members/${memberRec.id}`, {
+          method: 'DELETE',
+        })
+      ).status,
+    ).toBe(204);
+    const afterRemoval = await readJson<SearchPage>(
+      await request(member, '/api/search?q=rocket'),
+    );
+    expect(afterRemoval).toEqual({ results: [], nextOffset: null });
+
+    // Query parameter validation
+    expect((await request(owner, '/api/search?q=')).status).toBe(400);
+    expect((await request(owner, '/api/search?q=%20%20')).status).toBe(400);
+    expect(
+      (await request(owner, `/api/search?q=${'x'.repeat(201)}`)).status,
+    ).toBe(400);
+    expect(
+      (await request(owner, '/api/search?q=rocket&offset=-1')).status,
+    ).toBe(400);
+    expect(
+      (await request(owner, '/api/search?q=rocket&offset=abc')).status,
+    ).toBe(400);
+
+    // Pagination over >50 matching cards
+    const now = new Date().toISOString();
+    const insertCard = sqlite.prepare(
+      `INSERT INTO cards (id, list_id, title, description, completed, position, created_at, updated_at)
+       VALUES (?, ?, ?, '', 0, ?, ?, ?)`,
+    );
+    sqlite.exec('BEGIN');
+    for (let i = 1; i <= 55; i++) {
+      insertCard.run(
+        crypto.randomUUID(),
+        l1.id,
+        `PageToken ${i}`,
+        (i + 10) * 1024,
+        now,
+        now,
+      );
+    }
+    sqlite.exec('COMMIT');
+
+    const page1 = await readJson<SearchPage>(
+      await request(owner, '/api/search?q=PageToken&offset=0'),
+    );
+    expect(page1.results).toHaveLength(50);
+    expect(page1.nextOffset).toBe(50);
+
+    const page2 = await readJson<SearchPage>(
+      await request(owner, '/api/search?q=PageToken&offset=50'),
+    );
+    expect(page2.results).toHaveLength(5);
+    expect(page2.nextOffset).toBeNull();
+  });
+
+  it('opens, edits, and saves card details including labels, checklists, and comments with ownership checks', async () => {
+    const owner = 'owner@example.invalid';
+    const member = 'member@example.invalid';
+    const outsider = 'outsider@example.invalid';
+
+    const board = await createBoard(owner, 'Details Board');
+    const otherBoard = await createBoard(owner, 'Other Board');
+    await addMember(owner, board.id, member);
+
+    const list = await createList(owner, board.id, 'Todo');
+    const card = await createCard(owner, list.id, 'Original title');
+    const secondCard = await createCard(owner, list.id, 'Second card');
+
+    // Edit core card fields and verify persistence via GET /api/cards/:id
+    const patchedRes = await request(
+      member,
+      `/api/cards/${card.id}`,
+      jsonRequest('PATCH', {
+        title: 'Updated title',
+        description: 'Markdown **body**',
+        startDate: '2026-12-01',
+        dueDate: '2026-12-15',
+        completed: true,
+        coverColor: '#355e4b',
+      }),
+    );
+    expect(patchedRes.status).toBe(200);
+    expect(await readJson<Card>(patchedRes)).toMatchObject({
+      id: card.id,
+      title: 'Updated title',
+      description: 'Markdown **body**',
+      startDate: '2026-12-01',
+      dueDate: '2026-12-15',
+      completed: true,
+      coverColor: '#355e4b',
+    });
+
+    // Empty PATCH is rejected
+    expect(
+      (await request(owner, `/api/cards/${card.id}`, jsonRequest('PATCH', {})))
+        .status,
+    ).toBe(400);
+
+    // Clear nullable fields
+    const clearedRes = await request(
+      owner,
+      `/api/cards/${card.id}`,
+      jsonRequest('PATCH', {
+        startDate: null,
+        dueDate: null,
+        coverColor: null,
+        completed: false,
+      }),
+    );
+    expect(clearedRes.status).toBe(200);
+    expect(await readJson<Card>(clearedRes)).toMatchObject({
+      startDate: null,
+      dueDate: null,
+      coverColor: null,
+      completed: false,
+    });
+
+    // Labels: create, rename, attach, reject cross-board label, detach, delete
+    const label = await readJson<Label>(
+      await request(
+        owner,
+        `/api/boards/${board.id}/labels`,
+        jsonRequest('POST', { name: 'Urgent', color: '#f87462' }),
+      ),
+    );
+    const foreignLabel = await readJson<Label>(
+      await request(
+        owner,
+        `/api/boards/${otherBoard.id}/labels`,
+        jsonRequest('POST', { name: 'Foreign', color: '#579dff' }),
+      ),
+    );
+
+    expect(
+      (
+        await request(owner, `/api/cards/${card.id}/labels/${label.id}`, {
+          method: 'PUT',
+        })
+      ).status,
+    ).toBe(204);
+    expect(
+      (
+        await request(
+          owner,
+          `/api/cards/${card.id}/labels/${foreignLabel.id}`,
+          { method: 'PUT' },
+        )
+      ).status,
+    ).toBe(404);
+
+    const renamedLabel = await readJson<Label>(
+      await request(
+        member,
+        `/api/labels/${label.id}`,
+        jsonRequest('PATCH', { name: 'P0' }),
+      ),
+    );
+    expect(renamedLabel.name).toBe('P0');
+
+    // Checklists & items: create, rename, toggle, reject foreign checklistId
+    const group = await readJson<ChecklistGroup>(
+      await request(
+        owner,
+        `/api/cards/${card.id}/checklists`,
+        jsonRequest('POST', { title: 'Verification' }),
+      ),
+    );
+    const renamedGroup = await readJson<ChecklistGroup>(
+      await request(
+        member,
+        `/api/checklists/${group.id}`,
+        jsonRequest('PATCH', { title: 'QA Steps' }),
+      ),
+    );
+    expect(renamedGroup.title).toBe('QA Steps');
+
+    const item = await readJson<ChecklistItem>(
+      await request(
+        member,
+        `/api/cards/${card.id}/checklist`,
+        jsonRequest('POST', { title: 'Audit routes', checklistId: group.id }),
+      ),
+    );
+    const toggledItem = await readJson<ChecklistItem>(
+      await request(
+        owner,
+        `/api/checklist/${item.id}`,
+        jsonRequest('PATCH', { completed: true }),
+      ),
+    );
+    expect(toggledItem.completed).toBe(true);
+
+    // Cannot attach checklist item to a checklist group belonging to another card
+    expect(
+      (
+        await request(
+          owner,
+          `/api/cards/${secondCard.id}/checklist`,
+          jsonRequest('POST', { title: 'Cross-card', checklistId: group.id }),
+        )
+      ).status,
+    ).toBe(404);
+
+    // Comments: author can edit/delete; other member gets 403; outsider gets 404
+    const comment = await readJson<Comment>(
+      await request(
+        member,
+        `/api/cards/${card.id}/comments`,
+        jsonRequest('POST', { body: 'Member note' }),
+      ),
+    );
+    await expectError(
+      await request(
+        owner,
+        `/api/comments/${comment.id}`,
+        jsonRequest('PATCH', { body: 'Hijack' }),
+      ),
+      403,
+      'FORBIDDEN',
+      'Only the author can edit this comment.',
+    );
+    await expectError(
+      await request(owner, `/api/comments/${comment.id}`, {
+        method: 'DELETE',
+      }),
+      403,
+      'FORBIDDEN',
+      'Only the author can delete this comment.',
+    );
+    expect(
+      (
+        await request(outsider, `/api/comments/${comment.id}`, {
+          method: 'DELETE',
+        })
+      ).status,
+    ).toBe(404);
+
+    const detail = await readJson<CardDetail>(
+      await request(owner, `/api/cards/${card.id}`),
+    );
+    expect(detail.labels.map((l) => l.name)).toEqual(['P0']);
+    expect(detail.checklists.map((g) => g.title)).toEqual(['QA Steps']);
+    expect(detail.checklist).toHaveLength(1);
+    expect(detail.checklist[0]).toMatchObject({
+      id: item.id,
+      completed: true,
+    });
+    expect(detail.comments).toHaveLength(1);
+    expect(detail.comments[0]).toMatchObject({
+      id: comment.id,
+      body: 'Member note',
+      email: member,
+    });
+
+    // Author deletes own comment; outsider cannot access card detail or mutate
+    expect(
+      (
+        await request(member, `/api/comments/${comment.id}`, {
+          method: 'DELETE',
+        })
+      ).status,
+    ).toBe(204);
+    expect(
+      (
+        await request(
+          outsider,
+          `/api/cards/${card.id}`,
+          jsonRequest('PATCH', { title: 'Nope' }),
+        )
+      ).status,
+    ).toBe(404);
+
+    // Archived card cannot be opened or edited via card detail routes
+    expect(
+      (
+        await request(
+          owner,
+          `/api/cards/${card.id}`,
+          jsonRequest('PATCH', { archived: true }),
+        )
+      ).status,
+    ).toBe(204);
+    expect((await request(owner, `/api/cards/${card.id}`)).status).toBe(404);
+    expect(
+      (
+        await request(
+          owner,
+          `/api/cards/${card.id}`,
+          jsonRequest('PATCH', { title: 'After archive' }),
+        )
+      ).status,
+    ).toBe(404);
+  });
+
+  it('uploads, downloads, previews, validates covers, and cleans up attachments with authorization checks', async () => {
+    const owner = 'owner@example.invalid';
+    const member = 'member@example.invalid';
+    const outsider = 'outsider@example.invalid';
+
+    const board = await createBoard(owner, 'Files Board');
+    await addMember(owner, board.id, member);
+    const list = await createList(owner, board.id, 'Assets');
+    const card = await createCard(owner, list.id, 'Design spec');
+    const otherCard = await createCard(owner, list.id, 'Other card');
+
+    // Upload image with parameterized/uppercase MIME type -> normalized to image/png
+    const pngBytes = new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10]);
+    const pngRes = await uploadAttachment(
+      owner,
+      card.id,
+      '../../hero.png',
+      pngBytes,
+      'IMAGE/PNG; charset=binary',
+    );
+    expect(pngRes.status).toBe(201);
+    const png = await readJson<Attachment>(pngRes);
+    expect(png).toMatchObject({
+      cardId: card.id,
+      filename: 'hero.png',
+      contentType: 'image/png',
+      size: pngBytes.byteLength,
+    });
+    expect('objectKey' in png).toBe(false);
+
+    // Upload text and SVG attachments
+    const txtRes = await uploadAttachment(
+      member,
+      card.id,
+      'notes.txt',
+      'hello world',
+      'text/plain',
+    );
+    expect(txtRes.status).toBe(201);
+    const txt = await readJson<Attachment>(txtRes);
+
+    const svgRes = await uploadAttachment(
+      owner,
+      card.id,
+      'vector.svg',
+      '<svg></svg>',
+      'image/svg+xml',
+    );
+    expect(svgRes.status).toBe(201);
+    const svg = await readJson<Attachment>(svgRes);
+
+    // Download returns safe security headers and exact bytes
+    const dlRes = await request(member, `/api/attachments/${txt.id}/download`);
+    expect(dlRes.status).toBe(200);
+    expect(dlRes.headers.get('content-type')).toBe('application/octet-stream');
+    expect(dlRes.headers.get('content-disposition')).toContain(
+      'filename="notes.txt"',
+    );
+    expect(dlRes.headers.get('x-content-type-options')).toBe('nosniff');
+    expect(dlRes.headers.get('content-security-policy')).toBe(
+      "default-src 'none'; sandbox",
+    );
+    expect(dlRes.headers.get('cache-control')).toBe('private, no-store');
+    expect(await dlRes.text()).toBe('hello world');
+
+    // Preview allows safe images and rejects non-images and SVG
+    const previewRes = await request(
+      member,
+      `/api/attachments/${png.id}/preview`,
+    );
+    expect(previewRes.status).toBe(200);
+    expect(previewRes.headers.get('content-type')).toBe('image/png');
+    expect(previewRes.headers.get('x-content-type-options')).toBe('nosniff');
+    expect(new Uint8Array(await previewRes.arrayBuffer())).toEqual(pngBytes);
+
+    expect(
+      (await request(owner, `/api/attachments/${txt.id}/preview`)).status,
+    ).toBe(404);
+    expect(
+      (await request(owner, `/api/attachments/${svg.id}/preview`)).status,
+    ).toBe(404);
+
+    // Cover validation: reject non-image, SVG, and cross-card attachments; accept safe image
+    await expectError(
+      await request(
+        owner,
+        `/api/cards/${card.id}`,
+        jsonRequest('PATCH', { coverAttachmentId: txt.id }),
+      ),
+      400,
+      'VALIDATION_ERROR',
+      'Cover attachments must be images.',
+    );
+    await expectError(
+      await request(
+        owner,
+        `/api/cards/${card.id}`,
+        jsonRequest('PATCH', { coverAttachmentId: svg.id }),
+      ),
+      400,
+      'VALIDATION_ERROR',
+      'Cover attachments must be images.',
+    );
+    await expectError(
+      await request(
+        owner,
+        `/api/cards/${otherCard.id}`,
+        jsonRequest('PATCH', { coverAttachmentId: png.id }),
+      ),
+      400,
+      'VALIDATION_ERROR',
+      'Choose an attachment on this card.',
+    );
+
+    const setCoverRes = await request(
+      owner,
+      `/api/cards/${card.id}`,
+      jsonRequest('PATCH', { coverAttachmentId: png.id }),
+    );
+    expect(setCoverRes.status).toBe(200);
+    expect((await readJson<Card>(setCoverRes)).coverAttachmentId).toBe(png.id);
+
+    // Outsider cannot upload, download, preview, or delete attachments
+    expect(
+      (
+        await uploadAttachment(
+          outsider,
+          card.id,
+          'nope.txt',
+          'nope',
+          'text/plain',
+        )
+      ).status,
+    ).toBe(404);
+    expect(
+      (await request(outsider, `/api/attachments/${png.id}/download`)).status,
+    ).toBe(404);
+    expect(
+      (await request(outsider, `/api/attachments/${png.id}/preview`)).status,
+    ).toBe(404);
+    expect(
+      (
+        await request(outsider, `/api/attachments/${png.id}`, {
+          method: 'DELETE',
+        })
+      ).status,
+    ).toBe(404);
+
+    // Deleting the active cover attachment clears cards.coverAttachmentId and cleans up R2
+    expect(
+      (
+        await request(owner, `/api/attachments/${png.id}`, {
+          method: 'DELETE',
+        })
+      ).status,
+    ).toBe(204);
+    const detailAfterDelete = await readJson<CardDetail>(
+      await request(owner, `/api/cards/${card.id}`),
+    );
+    expect(detailAfterDelete.coverAttachmentId).toBeNull();
+    expect(detailAfterDelete.attachments.map((a) => a.id)).not.toContain(
+      png.id,
+    );
+    expect(bucket.objects.has(`cards/${card.id}/${png.id}`)).toBe(false);
+
+    // Storage errors on R2 get return 503 STORAGE_ERROR
+    bucket.failGet = true;
+    await expectError(
+      await request(owner, `/api/attachments/${txt.id}/download`),
+      503,
+      'STORAGE_ERROR',
+      'File storage is unavailable.',
+    );
+    bucket.failGet = false;
+
+    // Upload validation: missing file, multiple files, and >10 MB file
+    const emptyForm = new FormData();
+    await expectError(
+      await request(owner, `/api/cards/${card.id}/attachments`, {
+        method: 'POST',
+        body: emptyForm,
+      }),
+      400,
+      'VALIDATION_ERROR',
+      'Choose one file.',
+    );
+
+    const multiForm = new FormData();
+    multiForm.append('file', new File(['a'], 'a.txt', { type: 'text/plain' }));
+    multiForm.append('file', new File(['b'], 'b.txt', { type: 'text/plain' }));
+    await expectError(
+      await request(owner, `/api/cards/${card.id}/attachments`, {
+        method: 'POST',
+        body: multiForm,
+      }),
+      400,
+      'VALIDATION_ERROR',
+      'Choose one file.',
+    );
+
+    const oversized = new Uint8Array(MAX_ATTACHMENT_BYTES + 1);
+    await expectError(
+      await uploadAttachment(
+        owner,
+        card.id,
+        'huge.bin',
+        oversized,
+        'application/octet-stream',
+      ),
+      413,
+      'FILE_TOO_LARGE',
+      'Files must be 10 MB or smaller.',
+    );
+
+    // Permanently deleting the card removes its remaining R2 objects
+    expect(bucket.objects.size).toBe(2);
+    expect(
+      (await request(outsider, `/api/cards/${card.id}`, { method: 'DELETE' }))
+        .status,
+    ).toBe(404);
+    expect(
+      (await request(owner, `/api/cards/${card.id}`, { method: 'DELETE' }))
+        .status,
+    ).toBe(204);
+    expect(bucket.objects.size).toBe(0);
+  });
+});
