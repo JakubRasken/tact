@@ -8,17 +8,19 @@ export const OverviewSchema = z.object({
       name: z.string(),
       last_heartbeat_at: timestamp,
       stale: z.boolean(),
-      current_task_id: z.string().nullable(),
-      quota_checked_at: timestamp.nullable(),
-      quota: z.array(
-        z.object({
-          provider: z.string(),
-          group: z.string(),
-          window: z.string(),
-          remaining_percent: z.number().min(0).max(100),
-          reset_at: timestamp.nullable(),
-        }),
-      ),
+      current_task_id: z.string().nullable().default(null),
+      quota_checked_at: timestamp.nullable().default(null),
+      quota: z
+        .array(
+          z.object({
+            provider: z.string(),
+            group: z.string(),
+            window: z.string(),
+            remaining_percent: z.number().min(0).max(100),
+            reset_at: timestamp.nullable().default(null),
+          }),
+        )
+        .default([]),
     }),
   ),
   tasks: z.array(
@@ -30,9 +32,9 @@ export const OverviewSchema = z.object({
       profile: z.string().nullish(),
       risk: z.string(),
       status: z.string(),
-      claimed_at: timestamp.nullable(),
+      claimed_at: timestamp.nullable().default(null),
       updated_at: timestamp,
-      pr_url: z.string().nullable(),
+      pr_url: z.string().nullable().default(null),
     }),
   ),
 });

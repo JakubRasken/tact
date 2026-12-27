@@ -72,6 +72,27 @@ To try a second identity locally, run `npm run build` and start this command in 
 npx wrangler dev --local --port 8794 --inspector-port 9294 --var DEV_USER_EMAIL:member@example.invalid
 ```
 
+## Agents overview
+
+`/agents` displays a read-mostly overview of Helicon runners and tasks proxied through `/api/agents/*`:
+
+- **Runners** — Each registered runner's heartbeat status (flagged stale when reported stale or older than 10 minutes), current task or idle state, and provider quota bars.
+- **Quota bars** — Remaining percentage per provider/group/window with color thresholds (green above 50%, amber 20–50%, red below 20%, muted when stale or offline) and reset times in `Europe/Prague` with live countdowns (or `awaiting update` once past due; omitted when `reset_at` is `null`).
+- **Queue** — Tasks grouped into **Queued**, **Approved**, **Running**, **Done**, and **Failed / Blocked** columns with repo, agent/profile, risk level, elapsed duration, and `https://` PR links. The proxy strips all other fields (such as prompts, result summaries, and upstream metadata) before returning data to the browser.
+
+### Configuration and access
+
+Set two Worker environment bindings to enable `/agents` (store the token as a Worker secret, never in a tracked file):
+
+- `HELICON_TOKEN` — Bearer token sent to the Helicon hub.
+- `HELICON_OWNER_EMAIL` — The single authenticated email address allowed to access `/api/agents/*`.
+
+The proxy fails closed:
+
+- If either `HELICON_TOKEN` or `HELICON_OWNER_EMAIL` is missing or blank, `/api/agents/*` returns `503` without contacting Helicon.
+- If the signed-in user's email does not match `HELICON_OWNER_EMAIL` (case-insensitive), `/api/agents/*` returns `403`.
+- Only the owner can approve **Queued** tasks (`POST /api/agents/tasks/:id/approve`), after an in-browser confirmation prompt. Approvals are disabled while a snapshot is offline or stale (>90 s), require an `application/json` content type and a validated task ID, never retry automatically on ambiguous upstream errors, and refresh the queue afterward.
+
 ## Checks and tests
 
 ```bash
