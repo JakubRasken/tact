@@ -21,6 +21,17 @@ const cacheControl = createMiddleware<AppEnv>(async (c, next) => {
 
 const app = new Hono<AppEnv>();
 
+app.use('*', async (c, next) => {
+  await next();
+  c.header('X-Content-Type-Options', 'nosniff');
+  c.header('Referrer-Policy', 'strict-origin-when-cross-origin');
+  c.header('X-Frame-Options', 'DENY');
+  // Attachment responses already carry restrictive content and sandbox policies.
+  if (!c.res.headers.has('Content-Security-Policy')) {
+    c.header('Content-Security-Policy', "frame-ancestors 'none'");
+  }
+});
+
 app.use('/api/*', cacheControl);
 app.use('/api/*', authMiddleware);
 
