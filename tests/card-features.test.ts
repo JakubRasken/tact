@@ -771,6 +771,10 @@ describe('Card search, card details, and attachments', () => {
     }
     expect((await request(owner, filePath, { method: 'DELETE' })).status).toBe(404);
 
+    const deletion = await request(owner, cardPath, { method: 'DELETE' });
+    expect(deletion.status).toBe(404);
+    expect(await deletion.json()).toEqual({ error: { code: 'NOT_FOUND', message: 'Not found.' } });
+
     const restored = await request(owner, listPath + '/restore', { method: 'POST' });
     expect(restored.status).toBe(200);
     const page = await readJson<SearchPage>(await request(owner, '/api/search?q=blueprint'));
@@ -782,6 +786,25 @@ describe('Card search, card details, and attachments', () => {
       expect(response.status).toBe(200);
       expect(new Uint8Array(await response.arrayBuffer())).toEqual(bytes);
     }
+  });
+
+  it('keeps mislabeled images download-only, including legacy previews', async () => {
+    const owner = 'owner@example.invalid';
+    const board = await createBoard(owner, 'Files');
+    const list = await createList(owner, board.id, 'Assets');
+    const card = await createCard(owner, list.id, 'Artwork');
+    const bytes = new TextEncoder().encode('<svg/>');
+    const file = await readJson<Attachment>(
+      await uploadAttachment(owner, card.id, 'art.png', bytes, 'image/png'),
+    );
+    expect(file.contentType).toBe('application/octet-stream');
+    const path = `/api/attachments/${file.id}`;
+    expect((await request(owner, path + '/download')).status).toBe(200);
+    const cover = await request(owner, `/api/cards/${card.id}`,
+      jsonRequest('PATCH', { coverAttachmentId: file.id }));
+    expect(cover.status).toBe(400);
+    sqlite.prepare("UPDATE attachments SET content_type='image/png' WHERE id=?").run(file.id);
+    expect((await request(owner, path + '/preview')).status).toBe(404);
   });
 
   it('uploads, downloads, previews, validates covers, and cleans up attachments with authorization checks', async () => {

@@ -410,26 +410,17 @@ cardRoutes.post('/cards/:id/restore', async (c) => {
 
 cardRoutes.post('/cards/:id/copy', async (c) => {
   const cardId = c.req.param('id');
-  const rawBody = await c.req.text();
-  let parsedData: { title?: string; listId?: string } = {};
-  if (rawBody.trim()) {
-    let json: unknown;
-    try {
-      json = JSON.parse(rawBody);
-    } catch {
-      return c.json(apiError('VALIDATION_ERROR', 'Invalid JSON body.'), 400);
-    }
-    const parsed = CopyCardInputSchema.safeParse(json);
-    if (!parsed.success) return validationError(c, parsed.error);
-    parsedData = parsed.data;
-  }
+  const body = await readJson(c, true);
+  if (!body.ok) return body.response;
+  const parsed = CopyCardInputSchema.safeParse(body.value);
+  if (!parsed.success) return validationError(c, parsed.error);
 
   const db = getDb(c.env);
   const user = await getOrCreateUser(db, c.get('email'));
   const found = await visibleCard(db, cardId, user.id);
   if (!found) return c.json(apiError('NOT_FOUND', 'Card not found.'), 404);
 
-  const targetListId = parsedData.listId ?? found.card.listId;
+  const targetListId = parsed.data.listId ?? found.card.listId;
   const targetList = await visibleList(db, targetListId, user.id);
   if (!targetList)
     return c.json(apiError('NOT_FOUND', 'Target list not found.'), 404);
@@ -461,7 +452,7 @@ cardRoutes.post('/cards/:id/copy', async (c) => {
     .where(and(eq(cards.listId, targetListId), isNull(cards.archivedAt)));
 
   const newCardId = crypto.randomUUID();
-  const title = parsedData.title ?? `${found.card.title} (Copy)`.slice(0, 200);
+  const title = parsed.data.title ?? `${found.card.title} (Copy)`.slice(0, 200);
   const now = new Date().toISOString();
 
   const groupIdMap = new Map<string, string>();

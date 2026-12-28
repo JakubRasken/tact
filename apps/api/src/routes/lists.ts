@@ -300,19 +300,10 @@ listRoutes.post('/lists/:id/restore', async (c) => {
 
 listRoutes.post('/lists/:id/copy', async (c) => {
   const listId = c.req.param('id');
-  const rawBody = await c.req.text();
-  let parsedTitle: string | undefined;
-  if (rawBody.trim()) {
-    let json: unknown;
-    try {
-      json = JSON.parse(rawBody);
-    } catch {
-      return c.json(apiError('VALIDATION_ERROR', 'Invalid JSON body.'), 400);
-    }
-    const parsed = CopyListInputSchema.safeParse(json);
-    if (!parsed.success) return validationError(c, parsed.error);
-    parsedTitle = parsed.data.title;
-  }
+  const body = await readJson(c, true);
+  if (!body.ok) return body.response;
+  const parsed = CopyListInputSchema.safeParse(body.value);
+  if (!parsed.success) return validationError(c, parsed.error);
 
   const db = getDb(c.env);
   const user = await getOrCreateUser(db, c.get('email'));
@@ -380,7 +371,7 @@ listRoutes.post('/lists/:id/copy', async (c) => {
     .where(and(eq(lists.boardId, source.boardId), isNull(lists.archivedAt)));
 
   const newListId = crypto.randomUUID();
-  const title = parsedTitle ?? `${source.title} (Copy)`.slice(0, 200);
+  const title = parsed.data.title ?? `${source.title} (Copy)`.slice(0, 200);
   const now = new Date().toISOString();
 
   type BatchOp = Parameters<typeof db.batch>[0][number];

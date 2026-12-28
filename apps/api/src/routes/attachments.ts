@@ -1,6 +1,6 @@
 import { Hono } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
-import { and, eq, inArray, isNull } from 'drizzle-orm';
+import { and, eq, exists, inArray, isNull } from 'drizzle-orm';
 import { MAX_ATTACHMENT_BYTES } from '@tact/shared';
 import {
   attachments,
@@ -30,6 +30,35 @@ export const SAFE_IMAGE_TYPES = new Set([
   'image/gif',
   'image/avif',
 ]);
+
+// Screen image declarations against container signatures, without decoding files.
+function matchesImage(type: string, bytes: Uint8Array) {
+  const header = String.fromCharCode(...bytes.subarray(0, 16));
+  switch (type) {
+    case 'image/png':
+      return header.startsWith('\x89PNG\r\n\x1a\n');
+    case 'image/jpeg':
+      return header.startsWith('\xff\xd8\xff');
+    case 'image/gif':
+      return header.startsWith('GIF87a') || header.startsWith('GIF89a');
+    case 'image/webp':
+      return header.startsWith('RIFF') && header.slice(8, 12) === 'WEBP';
+    case 'image/avif':
+      return ['ftypavif', 'ftypavis'].includes(header.slice(4, 12));
+    default:
+      return false;
+  }
+}
+
+async function attachmentType(file: File) {
+  const type = file.type.split(';')[0].trim().toLowerCase();
+  if (type.length > 128 || !/^[a-z0-9][a-z0-9!#$&^_.+-]*\/[a-z0-9][a-z0-9!#$&^_.+-]*$/.test(type))
+    return 'application/octet-stream';
+  if (SAFE_IMAGE_TYPES.has(type) &&
+      !matchesImage(type, new Uint8Array(await file.slice(0, 16).arrayBuffer())))
+    return 'application/octet-stream';
+  return type;
+}
 
 export function safeName(name: string) {
   const leaf = name.normalize('NFKC').split(/[\\/]/).pop() ?? '';
@@ -90,14 +119,13 @@ attachmentRoutes.post(
       userId: user.id,
       objectKey,
       filename: safeName(file.name),
-      contentType:
-        file.type.split(';')[0].trim().toLowerCase().slice(0, 128) ||
-        'application/octet-stream',
+      contentType: await attachmentType(file),
       size: file.size,
       createdAt: new Date().toISOString(),
     };
     try {
       await c.env.ATTACHMENTS.put(objectKey, file.stream(), {
+        customMetadata: { verifiedType: row.contentType },
         httpMetadata: { contentType: 'application/octet-stream' },
       });
     } catch {
@@ -171,13 +199,25 @@ attachmentRoutes.get('/attachments/:id/preview', async (c) => {
     return unavailable(c);
   }
   if (!object) return missing(c);
-  return new Response(object.body, {
+  // Older objects predate signature checks. Only new uploads can stream directly.
+  let body: BodyInit = object.body;
+  if (object.customMetadata?.verifiedType !== found.file.contentType) {
+    if (object.size > MAX_ATTACHMENT_BYTES) return missing(c);
+    try {
+      const bytes = await new Response(object.body).arrayBuffer();
+      if (!matchesImage(found.file.contentType, new Uint8Array(bytes))) return missing(c);
+      body = bytes;
+    } catch {
+      return unavailable(c);
+    }
+  }
+  return new Response(body, {
     headers: {
       'Content-Type': found.file.contentType,
       'Content-Length': String(object.size),
       'X-Content-Type-Options': 'nosniff',
       'Content-Security-Policy': "default-src 'none'",
-      'Cache-Control': 'private, max-age=300',
+      'Cache-Control': 'private, no-store',
     },
   });
 });
@@ -205,10 +245,9 @@ attachmentRoutes.delete('/cards/:id', async (c) => {
   const { db, user } = await account(c);
   const id = c.req.param('id');
   // Allow permanent deletion of both active and archived cards on accessible boards.
-  const [accessible] = await db
-    .select({ id: cards.id })
-    .from(cards)
-    .innerJoin(lists, eq(lists.id, cards.listId))
+  const accessibleList = db
+    .select({ id: lists.id })
+    .from(lists)
     .innerJoin(boards, eq(boards.id, lists.boardId))
     .innerJoin(
       boardMembers,
@@ -218,9 +257,11 @@ attachmentRoutes.delete('/cards/:id', async (c) => {
         isNull(boards.archivedAt),
       ),
     )
-    .where(eq(cards.id, id));
-  if (!accessible) return missing(c);
-  await db.delete(cards).where(eq(cards.id, id));
+    .where(and(eq(lists.id, cards.listId), isNull(lists.archivedAt)));
+  const [deleted] = await db.delete(cards)
+    .where(and(eq(cards.id, id), exists(accessibleList)))
+    .returning({ id: cards.id });
+  if (!deleted) return missing(c);
   await cleanup(db, c.env.ATTACHMENTS);
   return c.body(null, 204);
 });

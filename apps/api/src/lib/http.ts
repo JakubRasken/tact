@@ -18,7 +18,11 @@ export const missing = (c: Ctx) =>
 /** Parse a JSON request body, returning a 400 response on malformed input. */
 export async function readJson(
   ctx: Ctx,
+  allowEmpty = false,
 ): Promise<{ ok: true; value: unknown } | { ok: false; response: Response }> {
+  if (allowEmpty && !(await ctx.req.text()).length) {
+    return { ok: true, value: {} };
+  }
   // Keep cross-origin simple form submissions out of JSON write endpoints.
   if (
     ctx.req.header('content-type')?.split(';')[0].trim().toLowerCase() !==
