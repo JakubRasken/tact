@@ -29,3 +29,7 @@ export function calendarCards(board: BoardDetail) {
   }
   return { byDate, unscheduled };
 }
+
+export function opensComments(target: Pick<Element, 'closest'>, stacked: boolean) {
+  return stacked && !!target.closest('[data-comments-shortcut]');
+}

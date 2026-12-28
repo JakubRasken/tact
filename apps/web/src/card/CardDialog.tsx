@@ -32,6 +32,7 @@ interface Props {
   board: BoardDetail;
   card: Card;
   user: User;
+  openComments?: boolean;
   close: () => void;
 }
 type Confirmation = { question: string; action: () => void };
@@ -207,6 +208,7 @@ function Properties() {
 export default function CardDialog({
   board,
   card: summary,
+  openComments,
   user,
   close,
 }: Props) {
@@ -296,6 +298,11 @@ export default function CardDialog({
     el.showModal();
     return () => el.close();
   }, []);
+  const ready = !!card;
+  useEffect(() => {
+    if (openComments && ready)
+      discussion.current?.scrollIntoView({ block: 'start' });
+  }, [openComments, ready]);
   useEffect(() => {
     if (!notice) return;
     const t = setTimeout(() => setNotice(''), 3000);

@@ -901,6 +901,11 @@
     max-width: calc(100% - 34px);
   }
 
+  .file a :global(.truncate) {
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+
   .details section {
     margin-top: 18px;
   }

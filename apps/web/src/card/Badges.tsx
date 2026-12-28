@@ -98,7 +98,7 @@ export function CardBadges({ card }: { card: Card }) {
         </span>
       )}
       {meta.comments > 0 && (
-        <span title="Comments">
+        <span title="Comments" data-comments-shortcut>
           <MessageSquare />
           {meta.comments}
         </span>
