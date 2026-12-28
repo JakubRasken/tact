@@ -7,7 +7,7 @@ import {
   CommentInputSchema,
   LabelInputSchema,
 } from '@tact/shared';
-import { visibleBoard, visibleCard } from '../db/access';
+import { visibleBoard, visibleCard, visibleCardQuery } from '../db/access';
 import {
   cardLabels,
   checklistItems,
@@ -179,14 +179,13 @@ detailRoutes.post('/cards/:id/comments', async (c) => {
   if (!data.ok) return data.response;
   const [comment] = await db
     .insert(comments)
-    .values({
-      id: crypto.randomUUID(),
-      cardId,
-      userId: user.id,
-      ...data.value,
-      createdAt: new Date().toISOString(),
-    })
+    .select(sql`
+      SELECT ${crypto.randomUUID()}, ${cardId}, ${user.id}, ${data.value.body},
+             ${new Date().toISOString()}, NULL
+      WHERE EXISTS ${visibleCardQuery(db, cardId, user.id)}
+    `)
     .returning();
+  if (!comment) return missing(c);
   return c.json({ ...comment, email: user.email }, 201);
 });
 

@@ -96,6 +96,10 @@ cardRoutes.get('/cards/:id', async (c) => {
   return c.json(await cardDetail(db, card, result.boardId), 200);
 });
 
+function nextCardTimestamp(now: string) {
+  return sql`max(${now}, strftime('%Y-%m-%dT%H:%M:%fZ', ${cards.updatedAt}, '+0.001 seconds'))`;
+}
+
 cardRoutes.patch('/cards/:id', async (c) => {
   const cardId = c.req.param('id');
 
@@ -115,11 +119,33 @@ cardRoutes.patch('/cards/:id', async (c) => {
   if (!result) return c.json(apiError('NOT_FOUND', 'Card not found.'), 404);
   const now = new Date().toISOString();
 
+  // Two writes can share a millisecond, including on a frozen Worker clock.
+  const updatedAt = nextCardTimestamp(now);
+  const { expectedUpdatedAt } = parsed.data;
+  const writable = and(
+    eq(cards.id, cardId),
+    isNull(cards.archivedAt),
+    expectedUpdatedAt ? eq(cards.updatedAt, expectedUpdatedAt) : undefined,
+  );
+  async function failedWrite() {
+    const current = await visibleCard(db, cardId, user.id);
+    if (!current) return c.json(apiError('NOT_FOUND', 'Card not found.'), 404);
+    if (expectedUpdatedAt && current.card.updatedAt !== expectedUpdatedAt) {
+      return c.json({
+        ...apiError('CONFLICT', 'Card changed. Review the latest version.'),
+        current: toCard(current.card),
+      }, 409);
+    }
+    return c.json(apiError('VALIDATION_ERROR', 'Choose a member of this board.'), 400);
+  }
+
   if (parsed.data.archived) {
-    await db
+    const [archived] = await db
       .update(cards)
-      .set({ archivedAt: now, updatedAt: now })
-      .where(eq(cards.id, cardId));
+      .set({ archivedAt: now, updatedAt })
+      .where(writable)
+      .returning({ id: cards.id });
+    if (!archived) return failedWrite();
     return c.body(null, 204);
   }
 
@@ -181,59 +207,34 @@ cardRoutes.patch('/cards/:id', async (c) => {
     completed,
     coverColor,
     coverAttachmentId,
-    updatedAt: now,
+    updatedAt,
   };
 
+  const condition = and(writable, member);
+  const update = db.update(cards).set(changes).where(condition).returning();
   let updated: typeof cards.$inferSelect | undefined;
   if (assigneeId === undefined) {
-    [updated] = await db
-      .update(cards)
-      .set(changes)
-      .where(eq(cards.id, cardId))
-      .returning();
-  } else if (assigneeId === null) {
-    const [[row]] = await db.batch([
-      db.update(cards).set(changes).where(eq(cards.id, cardId)).returning(),
-      db.delete(cardMembers).where(eq(cardMembers.cardId, cardId)),
-    ]);
-    updated = row;
+    [updated] = await update;
   } else {
-    const updateQuery = db
-      .update(cards)
-      .set(changes)
-      .where(and(eq(cards.id, cardId), member))
-      .returning({ id: cards.id });
-    const { sql: updateSql, params: updateParams } = updateQuery.toSQL();
-    const [updateRes] = await c.env.DB.batch([
-      c.env.DB.prepare(updateSql).bind(...updateParams),
-      c.env.DB.prepare(
-        `DELETE FROM card_members
-         WHERE card_id = ?
-           AND EXISTS (
-             SELECT 1 FROM board_members
-             WHERE board_id = ? AND user_id = ?
-           )`,
-      ).bind(cardId, result.boardId, assigneeId),
-      c.env.DB.prepare(
-        `INSERT INTO card_members (card_id, user_id)
-         SELECT ?, bm.user_id
-         FROM board_members bm
-         WHERE bm.board_id = ? AND bm.user_id = ?
-         ON CONFLICT(card_id, user_id) DO NOTHING`,
-      ).bind(cardId, result.boardId, assigneeId),
-    ]);
-    if (!updateRes.results.length) {
-      return c.json(
-        apiError('VALIDATION_ERROR', 'Choose a member of this board.'),
-        400,
+    // All statements in the atomic batch must see the same pre-update version.
+    const eligible = db.select({ id: cards.id }).from(cards).where(condition);
+    const clear = db.delete(cardMembers).where(and(
+      eq(cardMembers.cardId, cardId),
+      exists(eligible),
+    ));
+    if (assigneeId === null) {
+      const [, [row]] = await db.batch([clear, update]);
+      updated = row;
+    } else {
+      const assign = db.insert(cardMembers).select(
+        db.select({ cardId: cards.id, userId: sql<string>`${assigneeId}`.as('user_id') })
+          .from(cards).where(condition),
       );
+      const [, , [row]] = await db.batch([clear, assign, update]);
+      updated = row;
     }
-    [updated] = await db.select().from(cards).where(eq(cards.id, cardId));
   }
-
-  if (!updated) {
-    return c.json(apiError('NOT_FOUND', 'Card not found.'), 404);
-  }
+  if (!updated) return failedWrite();
 
   return c.json(toCard(updated), 200);
 });
@@ -371,7 +372,7 @@ cardRoutes.post('/cards/:id/restore', async (c) => {
           ) + ${POSITION_STEP}
           ELSE ${cards.position}
         END`,
-        updatedAt: now,
+        updatedAt: nextCardTimestamp(now),
       })
       .where(and(eq(cards.id, cardId), isNotNull(cards.archivedAt)))
       .returning(),
@@ -624,7 +625,7 @@ cardRoutes.patch('/cards/:id/move', async (c) => {
   const changes = {
     listId: targetList.id,
     position: placement.position,
-    updatedAt: now,
+    updatedAt: nextCardTimestamp(now),
   };
   if (placement.rebalanced.length === 0) {
     // Reject a concurrent drop that claimed the same gap before this UPDATE.
@@ -643,12 +644,13 @@ cardRoutes.patch('/cards/:id/move', async (c) => {
       .update(cards)
       .set(changes)
       .where(and(unchanged, notExists(occupied)))
-      .returning({ id: cards.id });
+      .returning();
     if (!moved)
       return c.json(
         apiError('CONFLICT', 'This board changed. Try moving again.'),
         409,
       );
+    return c.json(toCard(moved), 200);
   } else {
     const moved = await applyRebalance(
       c.env.DB, 'cards', card, card.listId, targetList.id, siblings, placement, now,
@@ -660,5 +662,8 @@ cardRoutes.patch('/cards/:id/move', async (c) => {
       );
   }
 
-  return c.json(toCard({ ...card, ...changes }), 200);
+  // Never attach a fresh version to the pre-move snapshot of editable fields.
+  const current = await visibleCard(db, cardId, user.id);
+  if (!current) return c.json(apiError('NOT_FOUND', 'Card not found.'), 404);
+  return c.json(toCard(current.card), 200);
 });

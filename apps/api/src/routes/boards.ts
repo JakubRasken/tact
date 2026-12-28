@@ -180,20 +180,19 @@ boardRoutes.patch('/boards/:id', async (c) => {
     return c.body(null, 204);
   }
 
-  const title = parsed.data.title ?? board.title;
-  const description = parsed.data.description ?? board.description;
+  const { title, description } = parsed.data;
   const [changed] = await db
     .update(boards)
     .set({ title, description, updatedAt: now })
     .where(writableBoard(db, boardId, user.id))
-    .returning({ id: boards.id });
+    .returning({ title: boards.title, description: boards.description });
   if (!changed) return missing(c);
 
   const updated: Board = {
     id: board.id,
-    title,
+    title: changed.title,
     role: board.role,
-    ...(description ? { description } : {}),
+    ...(changed.description ? { description: changed.description } : {}),
   };
   return c.json(updated, 200);
 });

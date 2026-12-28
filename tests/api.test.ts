@@ -255,6 +255,7 @@ interface ListBody {
 }
 
 interface CardBody {
+  updatedAt: string;
   id: string;
   listId: string;
   title: string;
@@ -976,7 +977,7 @@ describe('Tact API', () => {
     expect(sqlite.prepare('PRAGMA foreign_key_check').all()).toEqual([]);
   });
 
-  it('merges disjoint edits but currently accepts both stale title writes', async () => {
+  it('merges unversioned disjoint edits and rejects stale conditional edits', async () => {
     const owner = 'owner@example.invalid';
     const board = await createBoard(owner, 'Edits');
     const list = await createList(owner, board.id, 'List');
@@ -986,9 +987,130 @@ describe('Tact API', () => {
     const responses = await Promise.all([edit({ title: 'First' }), edit({ description: 'Kept' })]);
     expect(responses.map(r => r.status)).toEqual([200, 200]);
     expect(await (await request(owner, path)).json()).toMatchObject({ title: 'First', description: 'Kept' });
-    // Characterize the unversioned API until a conflict policy is selected.
-    expect((await edit({ title: card.title + ' revised' })).status).toBe(200);
-    expect(await (await request(owner, path)).json()).toMatchObject({ title: 'Original revised', description: 'Kept' });
+    const stale = await edit({ title: 'Lost', expectedUpdatedAt: card.updatedAt });
+    expect(stale.status).toBe(409);
+    const { current } = await readJson<{ current: CardBody }>(stale);
+    expect(current).toMatchObject({ title: 'First', description: 'Kept' });
+    expect(current.updatedAt).not.toBe(card.updatedAt);
+    const fresh = await edit({ title: 'Revised', expectedUpdatedAt: current.updatedAt });
+    expect(fresh.status).toBe(200);
+    expect(await fresh.json()).toMatchObject({ title: 'Revised', description: 'Kept' });
+    expect((await edit({ archived: true, expectedUpdatedAt: current.updatedAt })).status).toBe(409);
+    expect((await request(owner, path)).status).toBe(200);
+  });
+
+  it('invalidates pre-archive versions even when restored within the same millisecond', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    try {
+      const owner = 'owner@example.invalid';
+      const board = await createBoard(owner, 'Restore');
+      const list = await createList(owner, board.id, 'List');
+      const card = await createCard(owner, list.id, 'Original');
+      const path = `/api/cards/${card.id}`;
+      const expectedUpdatedAt = card.updatedAt;
+      const archive = await request(owner, path, jsonRequest('PATCH', { archived: true, expectedUpdatedAt }));
+      expect(archive.status).toBe(204);
+      expect((await request(owner, path + '/restore', { method: 'POST' })).status).toBe(200);
+      const stale = await request(owner, path, jsonRequest('PATCH', { title: 'Late', expectedUpdatedAt }));
+      expect(stale.status).toBe(409);
+      expect(await stale.json()).toMatchObject({ current: { title: 'Original' } });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('checks the version inside the assignment batch and preserves existing members', async () => {
+    const owner = 'owner@example.invalid';
+    const board = await createBoard(owner, 'Race');
+    const member = await addMember(owner, board.id, 'member@example.invalid');
+    const list = await createList(owner, board.id, 'List');
+    const card = await createCard(owner, list.id, 'Original');
+    const path = `/api/cards/${card.id}`;
+    const edit = (body: object) => request(owner, path, jsonRequest('PATCH', body));
+    const assigned = await readJson<CardBody>(await edit({
+      assigneeId: member.id, expectedUpdatedAt: card.updatedAt,
+    }));
+    expect(assigned.assigneeId).toBe(member.id);
+    const batch = database.batch.bind(database);
+    database.batch = (async <T>(statements: D1PreparedStatement[]) => {
+      database.batch = batch;
+      sqlite.prepare("UPDATE cards SET title = 'Winner', updated_at = ? WHERE id = ?")
+        .run('2030-01-01T00:00:00.000Z', card.id);
+      return batch<T>(statements);
+    }) as Env['DB']['batch'];
+    const stale = await edit({ assigneeId: null, expectedUpdatedAt: assigned.updatedAt });
+    expect(stale.status).toBe(409);
+    expect(await (await request(owner, path)).json()).toMatchObject({
+      title: 'Winner', assigneeId: member.id, assigneeIds: [member.id],
+    });
+  });
+
+  it('preserves a concurrent board description when renaming', async () => {
+    const owner = 'owner@example.invalid';
+    const board = await createBoard(owner, 'Original');
+    const prepare = database.prepare.bind(database);
+    database.prepare = (query) => {
+      if (/update "boards"/i.test(query)) {
+        sqlite.prepare("UPDATE boards SET description = 'New' WHERE id = ?").run(board.id);
+      }
+      return prepare(query);
+    };
+    const response = await request(owner, `/api/boards/${board.id}`, jsonRequest('PATCH', { title: 'Renamed' }));
+    expect(await response.json()).toMatchObject({ title: 'Renamed', description: 'New' });
+  });
+
+  it.each(['edit', 'comment', 'move'])('blocks a card %s if archive wins before the write', async (action) => {
+    const owner = 'owner@example.invalid';
+    const board = await createBoard(owner, 'Race');
+    const list = await createList(owner, board.id, 'List');
+    const target = await createList(owner, board.id, 'Target');
+    const card = await createCard(owner, list.id, 'Original');
+    const prepare = database.prepare.bind(database);
+    database.prepare = (query) => {
+      if (/update "cards"|insert into "comments"/i.test(query)) {
+        sqlite.prepare("UPDATE cards SET archived_at = '2026-01-01' WHERE id = ?").run(card.id);
+      }
+      return prepare(query);
+    };
+    const path = `/api/cards/${card.id}`;
+    const response = action === 'comment'
+      ? await request(owner, path + '/comments', jsonRequest('POST', { body: 'Late' }))
+      : action === 'move'
+        ? await request(owner, path + '/move', jsonRequest('PATCH', {
+          listId: target.id, previousCardId: null, nextCardId: null,
+        }))
+        : await request(owner, path, jsonRequest('PATCH', { title: 'Late' }));
+    expect(response.status).toBe(action === 'move' ? 409 : 404);
+    expect(sqlite.prepare('SELECT title, list_id FROM cards').get()).toEqual({
+      title: 'Original', list_id: list.id,
+    });
+    expect(sqlite.prepare('SELECT id FROM comments').all()).toEqual([]);
+  });
+
+  it.each(['sort', 'move-cards'])('keeps a concurrent move intact during %s', async (action) => {
+    const owner = 'owner@example.invalid';
+    const board = await createBoard(owner, 'Ordering');
+    const source = await createList(owner, board.id, 'Source');
+    const target = await createList(owner, board.id, 'Target');
+    const first = await createCard(owner, source.id, 'Z');
+    const second = await createCard(owner, source.id, 'A');
+    const prepare = database.prepare.bind(database);
+    let raced = false;
+    database.prepare = (query) => {
+      if (!raced && /update "?cards/i.test(query)) {
+        raced = true;
+        sqlite.prepare('UPDATE cards SET list_id = ? WHERE id = ?').run(target.id, first.id);
+      }
+      return prepare(query);
+    };
+    const response = await request(owner, `/api/lists/${source.id}/${action}`,
+      jsonRequest('POST', action === 'sort' ? { by: 'title' } : { targetListId: target.id }));
+    expect(raced).toBe(true);
+    expect(response.status).toBe(action === 'sort' ? 409 : 204);
+    expect(sqlite.prepare('SELECT id, list_id, position FROM cards ORDER BY position').all()).toEqual([
+      { id: first.id, list_id: target.id, position: first.position },
+      { id: second.id, list_id: action === 'sort' ? source.id : target.id, position: second.position },
+    ]);
   });
 
   it('supports list copy, sort, move-cards, archive-cards, and card copy', async () => {
