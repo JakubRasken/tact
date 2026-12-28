@@ -1,3 +1,4 @@
+import { chunk } from '../lib/chunk';
 import { Hono } from 'hono';
 import {
   and,
@@ -486,41 +487,37 @@ cardRoutes.post('/cards/:id/copy', async (c) => {
       .returning(),
   ];
 
-  for (const lbl of srcLabels) {
-    writes.push(
-      db.insert(cardLabels).values({ cardId: newCardId, labelId: lbl.labelId }),
-    );
+  // Keep each multi-row insert under D1's 100 bound parameters.
+  for (const batch of chunk(srcLabels, 45)) {
+    writes.push(db.insert(cardLabels).values(
+      batch.map(({ labelId }) => ({ cardId: newCardId, labelId })),
+    ));
   }
-  for (const mem of srcMembers) {
-    writes.push(
-      db.insert(cardMembers).values({ cardId: newCardId, userId: mem.userId }),
-    );
+  for (const batch of chunk(srcMembers, 45)) {
+    writes.push(db.insert(cardMembers).values(
+      batch.map(({ userId }) => ({ cardId: newCardId, userId })),
+    ));
   }
-  for (const grp of srcGroups) {
-    const nextGroupId = crypto.randomUUID();
-    groupIdMap.set(grp.id, nextGroupId);
-    writes.push(
-      db.insert(checklists).values({
-        id: nextGroupId,
-        cardId: newCardId,
-        title: grp.title,
-        position: grp.position,
-      }),
-    );
+  for (const batch of chunk(srcGroups, 24)) {
+    const groups = batch.map(({ id, title, position }) => {
+      const nextId = crypto.randomUUID();
+      groupIdMap.set(id, nextId);
+      return { id: nextId, cardId: newCardId, title, position };
+    });
+    writes.push(db.insert(checklists).values(groups));
   }
-  for (const item of srcItems) {
-    writes.push(
-      db.insert(checklistItems).values({
-        id: crypto.randomUUID(),
-        cardId: newCardId,
-        checklistId: item.checklistId
-          ? (groupIdMap.get(item.checklistId) ?? null)
-          : null,
-        title: item.title,
-        completed: item.completed,
-        position: item.position,
-      }),
-    );
+  for (const batch of chunk(srcItems, 16)) {
+    const items = batch.map((item) => ({
+      id: crypto.randomUUID(),
+      cardId: newCardId,
+      checklistId: item.checklistId
+        ? (groupIdMap.get(item.checklistId) ?? null)
+        : null,
+      title: item.title,
+      completed: item.completed,
+      position: item.position,
+    }));
+    writes.push(db.insert(checklistItems).values(items));
   }
 
   if (srcMembers.length > 0 || found.card.assigneeId) {

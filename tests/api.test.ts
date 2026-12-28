@@ -2,7 +2,7 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { fileURLToPath } from 'node:url';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Env } from '../apps/api/src/env';
 import app from '../apps/api/src/index';
 
@@ -780,6 +780,44 @@ describe('Tact API', () => {
       await request(owner, '/api/boards'),
     );
     expect(restoredBoards.map((b) => b.id)).toContain(b1.id);
+  });
+
+  it('uses a covering index for completed checklist badge counts', () => {
+    const plan = sqlite.prepare(
+      'EXPLAIN QUERY PLAN SELECT count(*) FROM checklist_items ci WHERE ci.card_id = ? AND ci.completed = 1',
+    ).all('card');
+    expect(plan[0].detail).toContain('COVERING INDEX checklist_completed_idx');
+  });
+
+  it('copies large checklists in bounded inserts with remapped groups', async () => {
+    const owner = 'owner@example.invalid';
+    const board = await createBoard(owner, 'Copy');
+    const list = await createList(owner, board.id, 'Todo');
+    const card = await createCard(owner, list.id, 'Source');
+    sqlite.prepare(
+      "INSERT INTO checklists (id, card_id, title, position) VALUES ('g', ?, 'Tasks', 1)",
+    ).run(card.id);
+    const insert = sqlite.prepare(
+      "INSERT INTO checklist_items (id, card_id, checklist_id, title, position, completed) VALUES (?, ?, 'g', ?, ?, ?)",
+    );
+    for (let i = 0; i < 161; i++) {
+      insert.run(String(i), card.id, 'Task ' + i, i, i % 2);
+    }
+
+    const batch = vi.spyOn(database, 'batch');
+    const response = await request(owner, `/api/cards/${card.id}/copy`, jsonRequest('POST', {}));
+    expect(response.status).toBe(201);
+    const copy = await readJson<CardBody>(response);
+    // One card, one group and eleven inserts of up to sixteen items.
+    expect(batch.mock.calls.at(-1)?.[0]).toHaveLength(13);
+    const rows = sqlite.prepare(
+      `SELECT i.title, i.position, i.completed FROM checklist_items i
+       JOIN checklists g ON g.id = i.checklist_id AND g.card_id = i.card_id
+       WHERE i.card_id = ? AND g.title = 'Tasks' ORDER BY i.position`,
+    ).all(copy.id);
+    expect(rows).toEqual(Array.from({ length: 161 }, (_, i) => ({
+      title: 'Task ' + i, position: i, completed: i % 2,
+    })));
   });
 
   it('supports list copy, sort, move-cards, archive-cards, and card copy', async () => {

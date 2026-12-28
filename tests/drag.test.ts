@@ -1,3 +1,4 @@
+import { calendarCards, findBoardCard, tableRows } from '../apps/web/src/board/selectors';
 import { describe, expect, it } from 'vitest';
 import type { BoardDetail, Card } from '@tact/shared';
 import { planInsertion } from '../apps/api/src/lib/order';
@@ -189,4 +190,21 @@ describe('projectMove with active filters', () => {
       'h2',
     ]);
   });
+});
+
+it('resolves hidden cards on the full board and preserves view ordering', () => {
+  const board = makeBoard();
+  const first = board.lists[0].cards[0];
+  const last = board.lists[2].cards[1];
+  first.dueDate = last.dueDate = '2026-12-28';
+  const visible = filterBoard(board, { ...emptyFilter, keyword: 'Match' });
+  expect(findBoardCard(visible, last.id)).toBeUndefined();
+  expect(findBoardCard(board, last.id)).toBe(last);
+  expect(findBoardCard(board, 'missing')).toBeUndefined();
+  expect(tableRows(visible).map(({ card, listTitle }) => [card.id, listTitle])).toEqual([
+    ['v0', 'Todo'], ['v1', 'Todo'], ['b-v0', 'Doing'], ['b-v1', 'Doing'],
+  ]);
+  const { byDate, unscheduled } = calendarCards(board);
+  expect(byDate.get('2026-12-28')).toEqual([first, last]);
+  expect(unscheduled).toBe(10);
 });

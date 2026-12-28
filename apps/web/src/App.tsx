@@ -1,3 +1,4 @@
+import { findBoardCard } from './board/selectors';
 import { lazy, Suspense, useEffect, useMemo, useState } from 'react';
 import {
   BrowserRouter,
@@ -144,9 +145,10 @@ function Workspace() {
     () => (board ? filterBoard(board, filter) : undefined),
     [board, filter],
   );
-  const card = cardId
-    ? board?.lists.flatMap((l) => l.cards).find((c) => c.id === cardId)
-    : undefined;
+  const card = useMemo(
+    () => (board && cardId ? findBoardCard(board, cardId) : undefined),
+    [board, cardId],
+  );
   const modal = edit;
   const failure = me.error ?? boards.error ?? current.error;
 
