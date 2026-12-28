@@ -143,19 +143,24 @@ function Workspace() {
     onError: (err: Error) => setError(err.message),
   });
 
-  const board = current.error ? undefined : current.data;
+  const board = current.error instanceof AccessError ? undefined : current.data;
   const today = useSyncExternalStore(subscribeLocalDay, localDay);
   const visibleBoard = useMemo(
     () => (board ? filterBoard(board, filter, today) : undefined),
     [board, filter, today],
   );
-  // Keep the dialog mounted during an access failure so local drafts survive.
-  const dialogBoard = current.error instanceof AccessError ? current.data : board;
+  // Keep the dialog mounted after any failed refresh so local drafts survive.
+  const dialogBoard = current.data;
   const card = useMemo(
     () => (dialogBoard && cardId ? findBoardCard(dialogBoard, cardId) : undefined),
     [dialogBoard, cardId],
   );
-  const failure = me.error ?? boards.error ?? current.error;
+  // A transient refetch failure must not unmount editors on a cached board.
+  const failure = [me, boards, current].find(
+    query => query.error instanceof AccessError || (query.error && !query.data),
+  )?.error;
+  const refreshError = me.error ?? boards.error ?? current.error ?? members.error;
+  const [dismissedRefresh, dismissRefresh] = useState<Error>();
 
   useEffect(() => {
     setDialog(undefined);
@@ -568,7 +573,7 @@ function Workspace() {
           <CardDialog
             key={card.id}
             board={dialogBoard}
-            accessError={failure instanceof AccessError ? failure : undefined}
+            workspaceError={failure ?? refreshError ?? undefined}
             card={card}
             openComments={location.state?.comments === true}
             user={me.data}
@@ -593,6 +598,15 @@ function Workspace() {
           close={() => navigate('/boards/' + boardId, { replace: true })}
         />
       )}
+      {!error && !failure && !card && dialog !== 'share' && refreshError &&
+        refreshError !== dismissedRefresh && (
+          <Toast
+            message={refreshError === members.error
+              ? 'Couldn’t load board members. ' + refreshError.message
+              : 'Couldn’t refresh. ' + refreshError.message}
+            close={() => dismissRefresh(refreshError)}
+          />
+        )}
       {error && <Toast message={error} close={() => setError('')} />}
     </div>
   );

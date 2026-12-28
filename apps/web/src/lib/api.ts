@@ -20,21 +20,32 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
-// Match ApiErrorSchema without pulling the schema runtime into the browser.
+// Even a well-formed error envelope can contain internal diagnostics.
+const publicMessages = new Set([
+  'Only owners can manage board members.',
+  'Only the owner can modify this board.',
+  'Only the owner can restore this board.',
+  'Agents access is restricted.',
+  'Card changed. Review the latest version.',
+  'This board changed. Try moving again.',
+  'List changed. Try sorting again.',
+  'Task is no longer queued.',
+  'Approval unconfirmed. Check the queue.',
+  'Choose a member of this board.',
+  'Choose an attachment on this card.',
+  'Cover attachments must be images.',
+  'Files must be 10 MB or smaller.',
+  'File storage is unavailable.',
+]);
+
 function apiErrorMessage(data: unknown): string | undefined {
   if (!isRecord(data) || !isRecord(data.error)) return;
-  const { code, message, fields } = data.error;
+  const { code, message } = data.error;
   if (typeof code !== 'string' || typeof message !== 'string') return;
-  if (fields === undefined) return message;
-  if (!isRecord(fields)) return;
-
-  let first: string | undefined;
-  for (const errors of Object.values(fields)) {
-    if (!Array.isArray(errors) || !errors.every((e) => typeof e === 'string'))
-      return;
-    first ??= errors[0];
-  }
-  return first ?? message;
+  if (publicMessages.has(message)) return message;
+  if (code === 'VALIDATION_ERROR') return 'Invalid input. Check your entries.';
+  if (code === 'CONFLICT') return 'Something changed. Review the latest version.';
+  if (code === 'NOT_FOUND') return 'Item not found.';
 }
 
 export class AccessError extends Error {}
@@ -52,6 +63,9 @@ export async function api<T>(
         ? {}
         : { 'Content-Type': 'application/json' },
     body: multipart ? body : JSON.stringify(body),
+  }).catch(() => {
+    // Move rollback distinguishes network failures from server rejections.
+    throw new TypeError('Unable to reach Tact.');
   });
   if (res.status === 204) return undefined as T;
   const data: unknown = await res.json().catch(() => null);

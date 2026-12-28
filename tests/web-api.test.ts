@@ -1,24 +1,16 @@
-import { ApiErrorSchema } from '@tact/shared';
 import { afterEach, expect, it, vi } from 'vitest';
 import { AccessError, api, client } from '../apps/web/src/lib/api';
 
 afterEach(() => vi.unstubAllGlobals());
 
-const base = { code: 'VALIDATION_ERROR', message: 'Invalid input.' };
-
 it.each([
-  { error: base },
-  { error: { ...base, fields: { title: [], body: ['First', 'Second'] } } },
-  { error: { ...base, fields: { title: ['First'], body: [42] } } },
-  { error: { ...base, fields: [] } },
-  { error: { message: 'Missing code' } },
-  { error: null },
-])('matches the shared error contract for %j', async (data) => {
-  vi.stubGlobal('fetch', async () => Response.json(data, { status: 400 }));
-  const parsed = ApiErrorSchema.safeParse(data);
-  const expected = parsed.success
-    ? Object.values(parsed.data.error.fields ?? {}).flat()[0] ?? parsed.data.error.message
-    : 'Unable to reach Tact.';
+  [400, 'VALIDATION_ERROR', 'Invalid input. Check your entries.'],
+  [403, 'FORBIDDEN', 'You do not have permission for this action.'],
+  [500, 'INTERNAL_ERROR', 'Unable to reach Tact.'],
+] as const)('does not expose server diagnostics on HTTP %i', async (status, code, expected) => {
+  const message = 'Bearer private-token at server.ts:42';
+  const error = { code, message, fields: { title: [message] } };
+  vi.stubGlobal('fetch', async () => Response.json({ error }, { status }));
   await expect(api('/boards')).rejects.toThrow(new Error(expected));
 });
 
@@ -42,10 +34,10 @@ it.each([
   await expect(api('/boards')).rejects.toThrow(new Error('Unable to reach Tact.'));
 });
 
-it('propagates a network failure before a response arrives', async () => {
+it('retains the network error type without exposing fetch diagnostics', async () => {
   const failure = new TypeError('Network unavailable');
   vi.stubGlobal('fetch', vi.fn().mockRejectedValue(failure));
-  await expect(api('/boards')).rejects.toBe(failure);
+  await expect(api('/boards')).rejects.toMatchObject({ name: 'TypeError', message: 'Unable to reach Tact.' });
 });
 
 it.each([401, 403])('keeps cached data and stops after each HTTP %i failure', async (status) => {
@@ -94,4 +86,14 @@ it('stops polling and follow-up refreshes after access errors', async () => {
   expect(source('board/move.ts')).toMatch(
     /error instanceof AccessError\s*\? undefined\s*: cache.invalidateQueries/,
   );
+});
+
+it.each([
+  { error: null },
+  { error: { message: 'Missing code' } },
+  { error: { code: 'VALIDATION_ERROR', message: 42 } },
+  { error: { code: 'UNKNOWN', message: 'private-token' } },
+])('uses a safe fallback for unrecognized errors %j', async (data) => {
+  vi.stubGlobal('fetch', async () => Response.json(data, { status: 400 }));
+  await expect(api('/boards')).rejects.toThrow(new Error('Unable to reach Tact.'));
 });

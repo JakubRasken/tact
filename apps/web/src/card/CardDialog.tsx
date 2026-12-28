@@ -1,3 +1,4 @@
+import { useRecoveryDraft } from '../Recovery';
 import { useEffect, useRef, useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import type { Card, BoardDetail, User, CardDetail } from '@tact/shared';
@@ -29,7 +30,7 @@ import {
 import s from './Card.module.css';
 
 interface Props {
-  accessError?: Error;
+  workspaceError?: Error;
   board: BoardDetail;
   card: Card;
   user: User;
@@ -42,6 +43,7 @@ type Popup = Omit<PickerProps, 'remove'>;
 function Title() {
   const { card, patch, pending } = useCard();
   const [draft, setDraft] = useState<string>();
+  useRecoveryDraft('Title', draft);
   async function save() {
     if (!draft?.trim() || draft.trim() === card.title) {
       setDraft(undefined);
@@ -240,7 +242,7 @@ function Properties() {
 
 export default function CardDialog({
   board,
-  accessError,
+  workspaceError,
   card: summary,
   openComments,
   user,
@@ -263,7 +265,7 @@ export default function CardDialog({
   });
   const card = detail.data;
   const [dismissed, setDismissed] = useState<Error>();
-  const refreshError = detail.error ?? accessError;
+  const refreshError = detail.error ?? workspaceError;
   const warning = refreshError !== dismissed ? refreshError?.message : undefined;
   const change = useMutation({
     scope: { id: summary.id },

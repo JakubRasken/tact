@@ -1,3 +1,4 @@
+import { useRecoveryDraft } from '../Recovery';
 import { lazy, Suspense, useRef, useState } from 'react';
 import {
   AlignLeft,
@@ -30,6 +31,7 @@ const IMAGE_MIME = new Set([
 export function Description() {
   const { card, patch, pending } = useCard();
   const [draft, setDraft] = useState<string>();
+  useRecoveryDraft('Description', draft);
   const [preview, setPreview] = useState(false);
   const editing = draft !== undefined;
   const text = draft ?? card.description;
@@ -481,6 +483,7 @@ export function Files() {
 function CommentItem({ comment }: { comment: Comment }) {
   const { user, write, pending, confirm } = useCard();
   const [editing, setEditing] = useState<string>();
+  useRecoveryDraft('Edited comment', editing);
   const isAuthor = comment.userId === user.id;
 
   return (
@@ -571,6 +574,7 @@ export function Comments({ hide }: { hide: () => void }) {
   const { card, write, pending } = useCard();
   const saving = useRef(false);
   const [body, setBody] = useState('');
+  useRecoveryDraft('Comment', body);
   const [focused, setFocused] = useState(false);
   return (
     <aside className={s.discussion} aria-label="Comments">
