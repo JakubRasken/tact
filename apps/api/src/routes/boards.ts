@@ -1,19 +1,19 @@
 import { boardCards, toCard } from '../db/details';
 import { Hono } from 'hono';
-import { and, asc, desc, eq, isNotNull, isNull } from 'drizzle-orm';
+import { and, asc, desc, eq, exists, isNotNull, isNull } from 'drizzle-orm';
 import {
   CreateBoardInputSchema,
   StarBoardSchema,
   UpdateBoardInputSchema,
 } from '@tact/shared';
 import type { ArchivedItems, Board, BoardDetail, Card } from '@tact/shared';
-import { getDb } from '../db/client';
+import { getDb, type Db } from '../db/client';
 import { getOrCreateUser } from '../db/users';
 import { visibleBoard } from '../db/access';
 import { boardMembers, boards, cards, lists } from '../db/schema';
 import type { AppEnv } from '../env';
 import { apiError } from '../errors';
-import { readJson, validationError } from '../lib/http';
+import { missing, readJson, validationError } from '../lib/http';
 
 export const boardRoutes = new Hono<AppEnv>();
 
@@ -128,6 +128,21 @@ boardRoutes.get('/boards/:id', async (c) => {
   return c.json(detail, 200);
 });
 
+// Recheck ownership and archive state in the UPDATE itself.
+function writableBoard(db: Db, boardId: string, userId: string, archived = false) {
+  return and(
+    eq(boards.id, boardId),
+    archived ? isNotNull(boards.archivedAt) : isNull(boards.archivedAt),
+    exists(
+      db.select({ id: boardMembers.userId }).from(boardMembers).where(and(
+        eq(boardMembers.boardId, boardId),
+        eq(boardMembers.userId, userId),
+        eq(boardMembers.role, 'owner'),
+      )),
+    ),
+  );
+}
+
 boardRoutes.patch('/boards/:id', async (c) => {
   const boardId = c.req.param('id');
   const body = await readJson(c);
@@ -156,19 +171,23 @@ boardRoutes.patch('/boards/:id', async (c) => {
   const now = new Date().toISOString();
 
   if (parsed.data.archived) {
-    await db
+    const [archived] = await db
       .update(boards)
       .set({ archivedAt: now, updatedAt: now })
-      .where(eq(boards.id, boardId));
+      .where(writableBoard(db, boardId, user.id))
+      .returning({ id: boards.id });
+    if (!archived) return missing(c);
     return c.body(null, 204);
   }
 
   const title = parsed.data.title ?? board.title;
   const description = parsed.data.description ?? board.description;
-  await db
+  const [changed] = await db
     .update(boards)
     .set({ title, description, updatedAt: now })
-    .where(eq(boards.id, boardId));
+    .where(writableBoard(db, boardId, user.id))
+    .returning({ id: boards.id });
+  if (!changed) return missing(c);
 
   const updated: Board = {
     id: board.id,
@@ -230,10 +249,12 @@ boardRoutes.post('/boards/:id/restore', async (c) => {
   }
 
   const now = new Date().toISOString();
-  await db
+  const [restored] = await db
     .update(boards)
     .set({ archivedAt: null, updatedAt: now })
-    .where(eq(boards.id, boardId));
+    .where(writableBoard(db, boardId, user.id, true))
+    .returning({ id: boards.id });
+  if (!restored) return missing(c);
 
   return c.json({ id: found.id, title: found.title, role: found.role }, 200);
 });

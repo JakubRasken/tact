@@ -412,6 +412,41 @@ describe('Tact API', () => {
     });
   });
 
+  it('rejects a board write if the actor loses ownership after lookup', async () => {
+    const owner = 'owner@example.invalid';
+    const board = await createBoard(owner, 'Original');
+    const actor = await addMember(owner, board.id, 'second@example.invalid', 'owner');
+    const prepare = database.prepare.bind(database);
+    const spy = vi.spyOn(database, 'prepare').mockImplementation((query) => {
+      if (/^update "boards"/i.test(query)) {
+        sqlite.prepare("UPDATE board_members SET role='member' WHERE user_id=?").run(actor.id);
+      }
+      return prepare(query);
+    });
+    try {
+      const response = await request('second@example.invalid', `/api/boards/${board.id}`,
+        jsonRequest('PATCH', { title: 'Changed' }));
+      await expectError(response, 404, 'NOT_FOUND', 'Not found.');
+      expect(sqlite.prepare('SELECT title FROM boards WHERE id=?').get(board.id)?.title).toBe('Original');
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it('applies JSON validation to optional copy bodies', async () => {
+    const owner = 'owner@example.invalid';
+    const board = await createBoard(owner, 'Projects');
+    const list = await createList(owner, board.id, 'Drafts');
+    const card = await createCard(owner, list.id, 'Plan');
+    for (const path of [`/api/cards/${card.id}/copy`, `/api/lists/${list.id}/copy`]) {
+      await expectError(await request(owner, path, { method: 'POST', body: '{}' }),
+        415, 'VALIDATION_ERROR', 'Expected application/json.');
+      await expectError(await request(owner, path, { ...jsonRequest('POST', {}), body: '{' }),
+        400, 'VALIDATION_ERROR', 'Invalid JSON body.');
+      expect((await request(owner, path, { method: 'POST' })).status).toBe(201);
+    }
+  });
+
   it('enforces owner, member, and outsider permissions', async () => {
     const owner = 'owner@example.invalid';
     const member = 'member@example.invalid';
