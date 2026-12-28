@@ -91,7 +91,7 @@ it('stops polling and follow-up refreshes after access errors', async () => {
     readFileSync(new URL('../apps/web/src/' + path, import.meta.url), 'utf8');
   expect(source('Agents.tsx')).toContain('state.error instanceof AccessError ? false');
   expect(source('Agents.tsx')).toContain('if (error instanceof AccessError) return');
-  expect(source('board/BoardCanvas.tsx')).toMatch(
+  expect(source('board/move.ts')).toMatch(
     /error instanceof AccessError\s*\? undefined\s*: cache.invalidateQueries/,
   );
 });

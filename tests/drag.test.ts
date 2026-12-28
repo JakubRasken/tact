@@ -1,5 +1,8 @@
 import { calendarCards, findBoardCard, tableRows } from '../apps/web/src/board/selectors';
-import { describe, expect, it } from 'vitest';
+import { MutationObserver, QueryClient } from '@tanstack/react-query';
+import { boardMove } from '../apps/web/src/board/move';
+import { boardQueryKey } from '../apps/web/src/board/keys';
+import { describe, expect, it, vi } from 'vitest';
 import type { BoardDetail, Card } from '@tact/shared';
 import { planInsertion } from '../apps/api/src/lib/order';
 import { projectMove } from '../apps/web/src/board/drag';
@@ -207,4 +210,57 @@ it('resolves hidden cards on the full board and preserves view ordering', () => 
   const { byDate, unscheduled } = calendarCards(board);
   expect(byDate.get('2026-12-28')).toEqual([first, last]);
   expect(unscheduled).toBe(10);
+});
+
+describe('optimistic board moves', () => {
+  function setup() {
+    const cache = new QueryClient();
+    const board = makeBoard();
+    const key = boardQueryKey(board.id);
+    cache.setQueryData(key, board);
+    const report = vi.fn();
+    const moves = boardMove(cache, board, report);
+    const update = projectMove(board, { kind: 'card', item: board.lists[0].cards[1] },
+      { listId: 'list-b', index: 1 })!;
+    let fail!: (error: Error) => void;
+    const pending = new Promise<void>((_, reject) => { fail = reject; });
+    const mutationFn = vi.fn(() => pending);
+    const observer = new MutationObserver(cache, { ...moves.options, mutationFn });
+    const submit = () => moves.submit(update, observer.mutate);
+    return { cache, board, key, report, update, fail, mutationFn, submit };
+  }
+
+  it('restores the original board and surfaces a network failure', async () => {
+    const { cache, board, key, report, update, fail, mutationFn, submit } = setup();
+    const result = submit();
+    await vi.waitFor(() => expect(mutationFn).toHaveBeenCalledOnce());
+    expect(cache.getQueryData(key)).toEqual(update.next);
+    fail(new TypeError('offline'));
+    await expect(result).rejects.toThrow('offline');
+    expect(cache.getQueryData(key)).toEqual(board);
+    expect(report).toHaveBeenCalledWith('offline');
+  });
+
+  it('blocks a second submission before React can render pending state', async () => {
+    const { submit, fail, mutationFn } = setup();
+    const first = submit();
+    expect(submit()).toBeUndefined();
+    await vi.waitFor(() => expect(mutationFn).toHaveBeenCalledOnce());
+    fail(new TypeError('offline'));
+    await expect(first).rejects.toThrow('offline');
+    expect(mutationFn).toHaveBeenCalledOnce();
+  });
+
+  it('keeps a newer board refresh when an older move fails late', async () => {
+    const { cache, board, key, fail, mutationFn, submit } = setup();
+    const result = submit();
+    await vi.waitFor(() => expect(mutationFn).toHaveBeenCalledOnce());
+    const refreshed = makeBoard();
+    refreshed.lists[0].cards[0].title = 'Newer edit';
+    cache.setQueryData(key, refreshed);
+    fail(new TypeError('offline'));
+    await expect(result).rejects.toThrow('offline');
+    expect(cache.getQueryData(key)).toEqual(refreshed);
+    expect(refreshed).not.toEqual(board);
+  });
 });
