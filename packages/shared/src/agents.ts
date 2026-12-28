@@ -9,6 +9,7 @@ export const OverviewSchema = z.object({
       last_heartbeat_at: timestamp,
       stale: z.boolean(),
       current_task_id: z.string().nullable().default(null),
+      quota_stale: z.boolean().optional(),
       quota_checked_at: timestamp.nullable().default(null),
       quota: z
         .array(

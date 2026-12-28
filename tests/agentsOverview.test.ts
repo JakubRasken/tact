@@ -1,3 +1,8 @@
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { MemoryRouter } from 'react-router-dom';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import Agents from '../apps/web/src/Agents';
 import { expect, it } from 'vitest';
 import { OverviewSchema } from '@tact/shared';
 import {
@@ -259,15 +264,40 @@ it('validates schema percent and reset_at boundaries', () => {
   expect(withBucket({ reset_at: 'not-a-timestamp' }).success).toBe(false);
 });
 
-it('ages heartbeat and quota independently at exactly ten minutes', () => {
+it('ages heartbeat and quota independently only after ten minutes', () => {
   const cutoff = new Date(now - 600_000).toISOString();
-  const recent = new Date(now - 599_999).toISOString();
+  const older = new Date(now - 600_001).toISOString();
   expect(runnerFreshness({
-    ...runner, last_heartbeat_at: cutoff, quota_checked_at: recent,
+    ...runner, last_heartbeat_at: older, quota_checked_at: cutoff,
   }, now, false)).toMatchObject({ staleBeat: true, old: false });
   expect(runnerFreshness({
-    ...runner, last_heartbeat_at: recent, quota_checked_at: cutoff,
+    ...runner, last_heartbeat_at: cutoff, quota_checked_at: older,
   }, now, false)).toMatchObject({ staleBeat: false, old: true });
+});
+
+it.each([
+  [true, 0, true],
+  [false, 700_000, false],
+  [undefined, 700_000, true],
+] as const)('renders quota with hub flag %s and age %i', (flag, age, old) => {
+  const data = OverviewSchema.parse({
+    generated_at: at,
+    tasks: [],
+    runners: [{
+      ...runner,
+      ...(flag === undefined ? {} : { quota_stale: flag }),
+      quota_checked_at: new Date(now - age).toISOString(),
+      quota: [{ ...bucket, remaining_percent: 80 }],
+    }],
+  });
+  const client = new QueryClient();
+  client.setQueryData(['agents'], data);
+  const html = renderToStaticMarkup(
+    createElement(QueryClientProvider, { client },
+      createElement(MemoryRouter, null, createElement(Agents))),
+  );
+  expect(html).toContain(old ? 'Stale quota ·' : 'Quota ·');
+  expect(html).toContain(old ? 'background:var(--text-secondary)' : 'background:var(--success)');
 });
 
 it('honors hub staleness, missing quota checks and offline snapshots', () => {

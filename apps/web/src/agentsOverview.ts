@@ -54,8 +54,8 @@ export function runnerFreshness(r: Runner, now: number, offline: boolean) {
   return {
     age,
     beat,
-    old: offline || !Number.isFinite(age) || age >= 600_000,
-    staleBeat: r.stale || !Number.isFinite(beat) || beat >= 600_000,
+    old: r.quota_stale ?? (offline || !Number.isFinite(age) || age > 600_000),
+    staleBeat: r.stale || !Number.isFinite(beat) || beat > 600_000,
   };
 }
 
