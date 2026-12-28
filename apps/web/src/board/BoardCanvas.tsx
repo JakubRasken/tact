@@ -263,7 +263,7 @@ function ListMenu({
   const trigger = useRef<HTMLButtonElement>(null);
   const [open, setOpen] = useState(false);
   const [expanded, setExpanded] = useState<'sort' | 'move' | null>(null);
-  const otherLists = allLists.filter((l) => l.id !== list.id);
+  const otherLists = open ? allLists.filter((l) => l.id !== list.id) : [];
 
   function close() {
     setOpen(false);
@@ -457,8 +457,9 @@ function Lane({
   const item: DragItem = { kind: 'list', item: list };
   const { setNodeRef } = useDroppable({ id: list.id });
   const drag = useDraggable({ id: list.id, data: item, disabled: locked });
-  const others = list.cards.filter((c) => c.id !== draggedId);
-  const before = insertion !== undefined ? others[insertion]?.id : undefined;
+  const before = insertion === undefined
+    ? undefined
+    : list.cards.filter((c) => c.id !== draggedId)[insertion]?.id;
   return (
     <section
       className={s.lane}
