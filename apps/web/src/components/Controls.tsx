@@ -29,7 +29,7 @@ export function Actions({
         className="icon"
         ref={trigger}
         aria-expanded={open}
-        aria-haspopup="menu"
+        aria-haspopup="dialog"
         aria-label={name + ' actions'}
         onClick={() => setOpen((prev) => !prev)}
       >
@@ -119,7 +119,12 @@ export function Modal({
       }}
     >
       <div className="modal">
-        <button className="icon close" aria-label="Close" onClick={close}>
+        <button
+          type="button"
+          className="icon close"
+          aria-label="Close"
+          onClick={close}
+        >
           <X />
         </button>
         {children}
@@ -131,14 +136,16 @@ export function Modal({
 export function Toast({
   message,
   close,
+  tone = 'error',
 }: {
   message: string;
   close: () => void;
+  tone?: 'error' | 'status';
 }) {
   return (
-    <div role="alert" className="toast">
+    <div role={tone === 'status' ? 'status' : 'alert'} className="toast">
       {message}
-      <button className="icon" aria-label="Dismiss" onClick={close}>
+      <button type="button" className="icon" aria-label="Dismiss" onClick={close}>
         <X />
       </button>
     </div>

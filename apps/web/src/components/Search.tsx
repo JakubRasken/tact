@@ -37,7 +37,7 @@ export function Search({ close }: { close: () => void }) {
       <h2>Search cards</h2>
       <input
         type="search"
-        aria-label="Card title"
+        aria-label="Search cards"
         placeholder="Card title"
         value={text}
         onChange={(e) => setText(e.target.value)}
@@ -56,7 +56,7 @@ export function Search({ close }: { close: () => void }) {
           }
         }}
       />
-      <div ref={results} className={s.results} aria-live="polite">
+      <div ref={results} className={s.results}>
         {matches?.map((card) => (
           <Link
             key={card.id}
@@ -69,12 +69,17 @@ export function Search({ close }: { close: () => void }) {
             </small>
           </Link>
         ))}
-        {matches?.length === 0 && <p>No cards found</p>}
+        {matches?.length === 0 && (
+          <p role="status" aria-live="polite">
+            No cards found
+          </p>
+        )}
         {value && query === value && search.isFetching && (
-          <LoaderCircle className="spinner" aria-label="Searching" />
+          <LoaderCircle className="spinner" role="status" aria-label="Searching" />
         )}
         {matches && search.hasNextPage && !search.isFetching && (
           <button
+            type="button"
             className="subtle"
             onClick={() => void search.fetchNextPage()}
           >

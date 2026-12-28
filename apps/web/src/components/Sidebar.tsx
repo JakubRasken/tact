@@ -57,6 +57,7 @@ export function Sidebar({
   const navHighlight = useGlidingHighlight<HTMLDivElement>();
 
   const isOverview = location.pathname === '/';
+  const isAgents = location.pathname === '/agents';
 
   // Global Cmd/Ctrl + K shortcut for search
   useEffect(() => {
@@ -72,6 +73,7 @@ export function Sidebar({
 
   return (
     <aside
+      id="workspace-nav"
       className={s.shell}
       data-open={drawerOpen}
       aria-label="Workspace navigation"
@@ -92,6 +94,7 @@ export function Sidebar({
             to="/"
             className={s.railBtn}
             data-active={isOverview}
+            aria-current={isOverview ? 'page' : undefined}
             aria-label="Overview"
             title="Overview"
             onClick={onCloseDrawer}
@@ -101,6 +104,8 @@ export function Sidebar({
           <Link
             to="/agents"
             className={s.railBtn}
+            data-active={isAgents}
+            aria-current={isAgents ? 'page' : undefined}
             aria-label="Agents"
             title="Agents"
             onClick={onCloseDrawer}
@@ -226,10 +231,24 @@ export function Sidebar({
               <LayoutGrid />
               <span className="truncate">Overview</span>
             </NavLink>
-            <Link to="/agents" className={s.navRow} onClick={onCloseDrawer}>
+            <NavLink
+              to="/agents"
+              className={({ isActive }) =>
+                `${s.navRow} ${isActive ? s.navRowActive : ''}`
+              }
+              onPointerEnter={(e) => {
+                if (isAgents) navHighlight.clear();
+                else navHighlight.moveTo(e.currentTarget);
+              }}
+              onFocus={(e) => {
+                if (isAgents) navHighlight.clear();
+                else navHighlight.moveTo(e.currentTarget);
+              }}
+              onClick={onCloseDrawer}
+            >
               <Bot />
-              Agents
-            </Link>
+              <span className="truncate">Agents</span>
+            </NavLink>
 
             {boards.length > 0 && (
               <div className={s.sectionLabel}>Boards</div>
@@ -257,6 +276,7 @@ export function Sidebar({
                   {item.starred && (
                     <Star
                       className={s.starIcon}
+                      role="img"
                       aria-label="Starred"
                     />
                   )}

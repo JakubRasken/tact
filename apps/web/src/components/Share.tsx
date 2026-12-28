@@ -90,6 +90,7 @@ export function Share({ board, userId, close, leave }: Props) {
           <p className="archive-title">{confirmation.member.email}</p>
           <div className="actions">
             <button
+              type="button"
               className="subtle"
               disabled={pending}
               onClick={() => setConfirmation(undefined)}
@@ -97,6 +98,7 @@ export function Share({ board, userId, close, leave }: Props) {
               Cancel
             </button>
             <button
+              type="button"
               className={confirmation.role ? 'primary' : 'danger'}
               disabled={pending}
               onClick={() => change.mutate(confirmation)}
@@ -136,7 +138,11 @@ export function Share({ board, userId, close, leave }: Props) {
             </form>
           )}
           {members.isPending && (
-            <LoaderCircle className="spinner" aria-label="Loading members" />
+            <LoaderCircle
+              className="spinner"
+              role="status"
+              aria-label="Loading members"
+            />
           )}
           <div className={s.people}>
             {people.map((member) => {

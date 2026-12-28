@@ -153,6 +153,7 @@ export function FilterMenu({
                     type="button"
                     className={s.filterOpt}
                     data-selected={filter.noLabels}
+                    aria-pressed={filter.noLabels}
                     onClick={() =>
                       onChange({ ...filter, noLabels: !filter.noLabels })
                     }
@@ -168,6 +169,7 @@ export function FilterMenu({
                         key={lbl.id}
                         className={s.filterOpt}
                         data-selected={selected}
+                        aria-pressed={selected}
                         onClick={() => toggleLabel(lbl.id)}
                       >
                         <Chip label={lbl} />
@@ -210,6 +212,7 @@ export function FilterMenu({
                     type="button"
                     className={s.filterOpt}
                     data-selected={filter.unassigned}
+                    aria-pressed={filter.unassigned}
                     onClick={() =>
                       onChange({ ...filter, unassigned: !filter.unassigned })
                     }
@@ -225,6 +228,7 @@ export function FilterMenu({
                         key={m.id}
                         className={s.filterOpt}
                         data-selected={selected}
+                        aria-pressed={selected}
                         onClick={() => toggleMember(m.id)}
                       >
                         <Avatar email={m.email} size="sm" />
@@ -265,6 +269,7 @@ export function FilterMenu({
                         key={opt.id}
                         className={s.filterOpt}
                         data-selected={selected}
+                        aria-pressed={selected}
                         onClick={() =>
                           onChange({
                             ...filter,

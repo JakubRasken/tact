@@ -102,7 +102,7 @@
   border-radius: var(--radius-sm);
   display: grid;
   place-items: center;
-  color: rgba(245, 245, 247, 0.72);
+  color: rgba(245, 245, 247, 0.82);
 }
 
 .railBtn:hover {
@@ -202,7 +202,7 @@
   border-radius: var(--radius-xs);
   display: grid;
   place-items: center;
-  color: rgba(245, 245, 247, 0.72);
+  color: rgba(245, 245, 247, 0.82);
 }
 
 .addBoardBtn:hover {
@@ -228,7 +228,8 @@
   font-size: 11.5px;
   font-weight: 500;
   letter-spacing: -0.005em;
-  color: rgba(245, 245, 247, 0.56);
+  color: rgba(245, 245, 247, 0.78);
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.45);
   padding: 14px 11px 6px;
   user-select: none;
 }
@@ -348,5 +349,10 @@
   .mobileClose.mobileClose {
     display: grid;
     color: rgba(245, 245, 247, 0.84);
+  }
+
+  .addBoardBtn {
+    width: 36px;
+    height: 36px;
   }
 }

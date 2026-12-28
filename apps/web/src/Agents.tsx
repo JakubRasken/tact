@@ -40,7 +40,15 @@ function Quota({
         <span>{label}</span>
         <strong style={{ color }}>{percent}</strong>
       </div>
-      <div className={s.track}>
+      <div
+        className={s.track}
+        role="progressbar"
+        aria-label={label}
+        aria-valuenow={pct}
+        aria-valuemin={0}
+        aria-valuemax={100}
+        aria-valuetext={percent}
+      >
         <div style={{ background: color, width: percent }} />
       </div>
       {reset && (
@@ -101,7 +109,7 @@ export default function Agents() {
             <RefreshCw size={15} /> Refresh
           </button>
         </header>
-        {query.isLoading && <p>Loading Helicon…</p>}
+        {query.isLoading && <p role="status">Loading Helicon…</p>}
         {query.error && <p role="alert">{query.error.message}</p>}
         {data && (
           <>
@@ -110,7 +118,7 @@ export default function Agents() {
               <span>Reset times in Prague</span>
             </div>
             {offline && (
-              <p>
+              <p role="status">
                 Showing last snapshot · {duration(time - query.dataUpdatedAt)}{' '}
                 old
               </p>
@@ -119,7 +127,7 @@ export default function Agents() {
             {data.runners.map((r) => {
               const { age, old, beat, staleBeat } = runnerFreshness(r, now, offline);
               return (
-                <section className={s.runner} key={r.name}>
+                <section className={s.runner} key={r.name} aria-label={r.name}>
                   <div className={s.info} data-old={offline || staleBeat}>
                     <h3>{r.name}</h3>
                     <span>
@@ -170,7 +178,7 @@ export default function Agents() {
                   inColumn(t.status, label),
                 );
                 return (
-                  <section key={label} className={s.column}>
+                  <section key={label} className={s.column} aria-label={label}>
                     <div className={s.row}>
                       <h3>{label}</h3>
                       <span>{tasks.length}</span>
@@ -178,7 +186,7 @@ export default function Agents() {
                     {tasks.map((t) => (
                       <article key={t.id}>
                         <span>{t.repo}</span>
-                        <h3>{t.title}</h3>
+                        <h4>{t.title}</h4>
                         <p>
                           {[t.agent, t.profile].filter(Boolean).join(' / ')}
                         </p>
@@ -194,7 +202,12 @@ export default function Agents() {
                         </span>
                         {t.pr_url && /^https:\/\//i.test(t.pr_url) && (
                           <p>
-                            <a href={t.pr_url} target="_blank" rel="noreferrer">
+                            <a
+                              href={t.pr_url}
+                              target="_blank"
+                              rel="noreferrer"
+                              aria-label={`View PR for ${t.title} (opens in new tab)`}
+                            >
                               View PR ↗
                             </a>
                           </p>
@@ -202,6 +215,7 @@ export default function Agents() {
                         {i === 0 && (
                           <button
                             type="button"
+                            aria-label={`Approve ${t.title}`}
                             disabled={offline || approve.isPending}
                             onClick={() => {
                               if (

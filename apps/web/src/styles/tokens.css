@@ -19,8 +19,8 @@
 
   /* Typography colors */
   --text-primary: #f5f5f7;
-  --text-secondary: #9e9da4;
-  --text-muted: #6e6d74;
+  --text-secondary: #a6a5ad;
+  --text-muted: #8d8c94;
 
   /* Active pills & monochrome toggle tokens (no blue) */
   --pill-active-bg: #f5f5f7;
@@ -156,6 +156,6 @@
 
 :root[data-focus='true'] {
   --refraction-opacity: 0.06;
-  --chrome-muted-opacity: 0.68;
+  --chrome-muted-opacity: 0.78;
   --backdrop-dim: 0.24;
 }

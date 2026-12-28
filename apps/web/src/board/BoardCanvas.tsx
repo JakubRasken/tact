@@ -212,7 +212,11 @@ export default function BoardCanvas({
               close={() => setAdding(undefined)}
             />
           ) : (
-            <button className={s.newList} onClick={() => setAdding('list')}>
+            <button
+              type="button"
+              className={s.newList}
+              onClick={() => setAdding('list')}
+            >
               <Plus />
               Add list
             </button>
@@ -272,7 +276,7 @@ function ListMenu({
         className="icon"
         ref={trigger}
         aria-expanded={open}
-        aria-haspopup="menu"
+        aria-haspopup="dialog"
         aria-label={list.title + ' actions'}
         onClick={() => {
           setOpen((prev) => !prev);
@@ -465,6 +469,7 @@ function Lane({
     >
       <div className={s.heading} ref={drag.setNodeRef}>
         <button
+          type="button"
           className={s.handle}
           ref={drag.setActivatorNodeRef}
           {...drag.attributes}
@@ -478,6 +483,7 @@ function Lane({
           <small className="tabular">{list.cards.length}</small>
         </button>
         <button
+          type="button"
           className="icon"
           aria-label={'Add card to ' + list.title}
           onClick={add}
@@ -605,11 +611,7 @@ function CardFace({
               type="button"
               className={s.quickCheck}
               data-done={card.completed || undefined}
-              aria-label={
-                card.completed
-                  ? `Mark ${card.title} incomplete`
-                  : `Mark ${card.title} complete`
-              }
+              aria-label={`Mark ${card.title} complete`}
               aria-pressed={card.completed}
               onPointerDown={(e) => e.stopPropagation()}
               onClick={(e) => {
