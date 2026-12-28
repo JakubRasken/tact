@@ -92,6 +92,12 @@ export function displayDate(value: string) {
   });
 }
 
+export function cardDateLabel({ startDate, dueDate }: Pick<CardDetail, 'startDate' | 'dueDate'>) {
+  if (startDate && dueDate) return `${displayDate(startDate)} – ${displayDate(dueDate)}`;
+  if (dueDate) return displayDate(dueDate);
+  return startDate ? `Starts ${displayDate(startDate)}` : null;
+}
+
 export function initials(email: string) {
   const parts = email.split('@')[0].split(/[._-]/).filter(Boolean);
   return (

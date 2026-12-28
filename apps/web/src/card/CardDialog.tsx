@@ -20,7 +20,7 @@ import { Picker, tools, type PickerProps } from './Picker';
 import { Avatar, Chip } from './Badges';
 import {
   CardContext,
-  displayDate,
+  cardDateLabel,
   localDay,
   useCard,
   type Store,
@@ -97,14 +97,7 @@ function Properties() {
     card.assigneeIds.includes(m.id),
   );
   const overdue = card.dueDate && card.dueDate < localDay() && !card.completed;
-  const dateText =
-    card.startDate && card.dueDate
-      ? `${displayDate(card.startDate)} – ${displayDate(card.dueDate)}`
-      : card.dueDate
-        ? displayDate(card.dueDate)
-        : card.startDate
-          ? `Starts ${displayDate(card.startDate)}`
-          : null;
+  const dateText = cardDateLabel(card);
 
   return (
     <>

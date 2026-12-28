@@ -15,7 +15,7 @@ import {
   UserRoundPlus,
 } from 'lucide-react';
 import type { Label } from '@tact/shared';
-import { displayDate, useCard, type Panel } from './model';
+import { cardDateLabel, useCard, type Panel } from './model';
 import { Dates } from './Dates';
 import { Avatar, Chip } from './Badges';
 import {
@@ -598,7 +598,7 @@ export function Picker({ panel, anchor, remove }: PickerProps) {
               <SmokedMenuRow
                 icon={<Clock />}
                 label="Dates"
-                value={card.dueDate ? displayDate(card.dueDate) : 'None'}
+                value={cardDateLabel(card) ?? 'None'}
                 chevron
                 expanded={expanded === 'Dates'}
                 onEnter={onRowEnter}

@@ -1,6 +1,7 @@
 import { calendarCards } from '../apps/web/src/board/selectors';
-import { initialDates, localDay, subscribeLocalDay } from '../apps/web/src/card/model';
+import { cardDateLabel, initialDates, localDay, subscribeLocalDay } from '../apps/web/src/card/model';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { UpdateCardInputSchema } from '@tact/shared';
 import type { BoardDetail, Card, Label } from '@tact/shared';
 import {
   activeFilterCount,
@@ -548,7 +549,31 @@ describe('Prague board rollover', () => {
     vi.unstubAllEnvs();
   });
 
+  it('labels start-only cards and ranges using the local year at Prague midnight', () => {
+    vi.stubEnv('TZ', 'Europe/Prague');
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-12-31T23:00:00Z'));
+    const startDate = '2026-12-31';
+    const dueDate = '2027-01-01';
+    expect(cardDateLabel({ startDate, dueDate: null })).toBe('Starts Dec 31, 2026');
+    expect(cardDateLabel({ startDate, dueDate })).toBe('Dec 31, 2026 – Jan 1');
+    expect(cardDateLabel({ dueDate })).toBe('Jan 1');
+    expect(cardDateLabel({ dueDate: null })).toBeNull();
+  });
+
+  it('accepts leap dates and rejects invalid dates and datetime inputs', () => {
+    vi.stubEnv('TZ', 'Europe/Prague');
+    for (const key of ['startDate', 'dueDate']) {
+      const accepts = (value: string) => UpdateCardInputSchema.safeParse({ [key]: value }).success;
+      expect(accepts('2028-02-29')).toBe(true);
+      expect(accepts('2026-02-29')).toBe(false);
+      expect(accepts('2026-03-29T02:30')).toBe(false);
+      expect(accepts('2026-10-25T02:30:00+02:00')).toBe(false);
+    }
+  });
+
   it.each([
+    ['2026-12-30T23:00:00Z', '2026-12-31', '2027-01-01', 24],
     ['2026-03-28T23:00:00Z', '2026-03-29', '2026-03-30', 23],
     ['2026-10-24T22:00:00Z', '2026-10-25', '2026-10-26', 25],
   ] as const)('updates overdue cards after %s at the next local midnight', (utc, dueDate, tomorrow, hours) => {
@@ -557,6 +582,8 @@ describe('Prague board rollover', () => {
     vi.setSystemTime(new Date(utc));
     expect(localDay()).toBe(dueDate);
     const card = makeCard({ dueDate });
+    expect(matchesFilter(card, withFilter({ due: 'overdue' }))).toBe(false);
+    expect(matchesFilter(card, withFilter({ due: 'dueSoon' }))).toBe(true);
     const board = makeBoard([{
       id: 'list-1', boardId: 'board-1', title: 'Todo', position: 1024, cards: [card],
     }]);
