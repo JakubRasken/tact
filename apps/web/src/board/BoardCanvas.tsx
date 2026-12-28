@@ -26,7 +26,7 @@ import {
   X,
 } from 'lucide-react';
 import type { BoardDetail, Card } from '@tact/shared';
-import { AccessError, api, useChange } from '../lib/api';
+import { api, useChange } from '../lib/api';
 import {
   SmokedMenu,
   SmokedMenuRow,
@@ -34,6 +34,7 @@ import {
 } from '../components/SmokedMenu';
 import type { Edit } from '../components/Editor';
 import { stripMarkdown } from './description';
+import { boardMove } from './move';
 import { boardQueryKey } from './keys';
 import { useEdgeScroll } from './useEdgeScroll';
 import {
@@ -86,23 +87,8 @@ export default function BoardCanvas({
       activationConstraint: { delay: 220, tolerance: 6 },
     }),
   );
-  const move = useMutation({
-    mutationFn: ({ path, body }: NonNullable<ReturnType<typeof projectMove>>) =>
-      api(path, 'PATCH', body),
-    onMutate: async ({ next }) => {
-      await cache.cancelQueries({ queryKey });
-      cache.setQueryData(queryKey, next);
-      return board;
-    },
-    onError: (error, _, snapshot) => {
-      if (snapshot) cache.setQueryData(queryKey, snapshot);
-      onError(error.message);
-    },
-    onSettled: (_, error) =>
-      error instanceof TypeError || error instanceof AccessError
-        ? undefined
-        : cache.invalidateQueries({ queryKey }),
-  });
+  const moves = boardMove(cache, board, onError);
+  const move = useMutation(moves.options);
 
   const listOp = useMutation({
     mutationFn: ({ path, body }: { path: string; body?: unknown }) =>
@@ -115,7 +101,7 @@ export default function BoardCanvas({
 
   function commit(drag: DragItem, dest: Target) {
     const update = projectMove(board, drag, dest, visibleBoard);
-    if (update && !move.isPending) move.mutate(update);
+    if (update) moves.submit(update, move.mutate);
   }
   function reset() {
     setActive(undefined);

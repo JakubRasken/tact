@@ -1,4 +1,4 @@
-import { lazy, Suspense, useState } from 'react';
+import { lazy, Suspense, useRef, useState } from 'react';
 import {
   AlignLeft,
   Download,
@@ -12,6 +12,7 @@ import {
   X,
 } from 'lucide-react';
 import type { ChecklistGroup, ChecklistItem, Comment } from '@tact/shared';
+import { saveCommentDraft } from './commentDraft';
 import { useCard } from './model';
 import { Avatar } from './Badges';
 import s from './Card.module.css';
@@ -568,6 +569,7 @@ function CommentItem({ comment }: { comment: Comment }) {
 
 export function Comments({ hide }: { hide: () => void }) {
   const { card, write, pending } = useCard();
+  const saving = useRef(false);
   const [body, setBody] = useState('');
   const [focused, setFocused] = useState(false);
   return (
@@ -587,17 +589,18 @@ export function Comments({ hide }: { hide: () => void }) {
       <form
         onSubmit={async (e) => {
           e.preventDefault();
-          if (
-            body.trim() &&
-            (await write({
+          if (pending) return;
+          const saved = await saveCommentDraft(
+            saving,
+            body,
+            () => write({
               path: '/cards/' + card.id + '/comments',
               method: 'POST',
               body: { body },
-            }))
-          ) {
-            setBody('');
-            setFocused(false);
-          }
+            }),
+            setBody,
+          );
+          if (saved) setFocused(false);
         }}
       >
         <textarea

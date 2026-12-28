@@ -56,5 +56,5 @@ it('keeps the card editor mounted and dismisses refresh warnings without closing
   expect(dialog).toContain('detail.error ?? accessError');
   expect(dialog).toContain('else if (warning) setDismissed(');
   expect(dialog).toContain('if (await patch({ title: draft })) setDraft(undefined)');
-  expect(cardSource('Sections.tsx')).toMatch(/await write\(\{[^}]*comments[^;]*?setBody\(''\)/);
+  expect(cardSource('Sections.tsx')).toMatch(/await saveCommentDraft\([^;]*comments[^;]*setBody,/);
 });
