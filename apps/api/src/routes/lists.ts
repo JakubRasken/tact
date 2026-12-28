@@ -37,7 +37,7 @@ import {
 import type { AppEnv } from '../env';
 import { apiError } from '../errors';
 import { readJson, validationError } from '../lib/http';
-import { computePlacement, planInsertion } from '../lib/order';
+import { applyRebalance, computePlacement, planInsertion } from '../lib/order';
 
 export const listRoutes = new Hono<AppEnv>();
 
@@ -209,22 +209,14 @@ listRoutes.patch('/lists/:id/move', async (c) => {
         409,
       );
   } else {
-    // A single atomic D1 batch, only when there is no representable midpoint.
-    await db.batch([
-      db.update(lists).set(changes).where(unchanged),
-      ...placement.rebalanced.map((row) =>
-        db
-          .update(lists)
-          .set({ position: row.position, updatedAt: now })
-          .where(
-            and(
-              eq(lists.id, row.id),
-              eq(lists.boardId, list.boardId),
-              isNull(lists.archivedAt),
-            ),
-          ),
-      ),
-    ]);
+    const moved = await applyRebalance(
+      c.env.DB, 'lists', list, list.boardId, list.boardId, siblings, placement, now,
+    );
+    if (!moved)
+      return c.json(
+        apiError('CONFLICT', 'This board changed. Try moving again.'),
+        409,
+      );
   }
 
   const updated: List = {

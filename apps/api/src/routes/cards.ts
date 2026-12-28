@@ -36,7 +36,7 @@ import {
 import type { AppEnv } from '../env';
 import { apiError } from '../errors';
 import { readJson, validationError } from '../lib/http';
-import { computePlacement, planInsertion } from '../lib/order';
+import { applyRebalance, computePlacement, planInsertion } from '../lib/order';
 import { SAFE_IMAGE_TYPES } from './attachments';
 
 export const cardRoutes = new Hono<AppEnv>();
@@ -653,22 +653,14 @@ cardRoutes.patch('/cards/:id/move', async (c) => {
         409,
       );
   } else {
-    // A single atomic D1 batch, only when there is no representable midpoint.
-    await db.batch([
-      db.update(cards).set(changes).where(unchanged),
-      ...placement.rebalanced.map((row) =>
-        db
-          .update(cards)
-          .set({ position: row.position, updatedAt: now })
-          .where(
-            and(
-              eq(cards.id, row.id),
-              eq(cards.listId, targetList.id),
-              isNull(cards.archivedAt),
-            ),
-          ),
-      ),
-    ]);
+    const moved = await applyRebalance(
+      c.env.DB, 'cards', card, card.listId, targetList.id, siblings, placement, now,
+    );
+    if (!moved)
+      return c.json(
+        apiError('CONFLICT', 'This board changed. Try moving again.'),
+        409,
+      );
   }
 
   return c.json(toCard({ ...card, ...changes }), 200);
