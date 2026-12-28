@@ -3,7 +3,7 @@ import { OverviewSchema } from '@tact/shared';
 import {
   columns,
   duration,
-  inColumn,
+  taskColumn,
   quotaBar,
   quotaReset,
   runnerFreshness,
@@ -92,14 +92,22 @@ it('honors hub staleness, missing quota checks and offline snapshots', () => {
   expect(runnerFreshness(runner, now, true).old).toBe(true);
 });
 
-it('assigns each known status once across the five queue columns', () => {
-  const statuses = ['queued', 'approved', 'running', 'done', 'failed', 'blocked'];
-  expect(columns.map(label => [label, statuses.filter(s => inColumn(s, label))]))
-    .toEqual([
-      ['Queued', ['queued']],
-      ['Approved', ['approved']],
-      ['Running', ['running']],
-      ['Done', ['done']],
-      ['Failed / Blocked', ['failed', 'blocked']],
+it('reserves approval for queued tasks and keeps exceptions visible', () => {
+  expect(columns).toEqual(['Todo', 'Working', 'Ready-Approve', 'Shipped']);
+  expect(['approved', 'failed', 'blocked', 'unknown', 'running', 'queued', 'done']
+    .map(taskColumn)).toEqual([
+      'Todo', 'Todo', 'Todo', 'Todo', 'Working', 'Ready-Approve', 'Shipped',
     ]);
+});
+
+it('keeps reported diff counts including zero without inventing missing stats', () => {
+  const task = { id: '1', repo: 'repo', title: 'Task', agent: 'agent',
+    status: 'done', risk: 'green', updated_at: at };
+  const { tasks } = OverviewSchema.parse({
+    generated_at: at, runners: [],
+    tasks: [task, { ...task, additions: 0, deletions: 7 }, { ...task, additions: -1 }],
+  });
+  expect(tasks[0].additions).toBeUndefined();
+  expect(tasks[1]).toMatchObject({ additions: 0, deletions: 7 });
+  expect(tasks[2].additions).toBeUndefined();
 });

@@ -6,7 +6,7 @@ import { api } from './lib/api';
 import {
   columns,
   duration,
-  inColumn,
+  taskColumn,
   quotaBar,
   quotaReset,
   runnerFreshness,
@@ -113,19 +113,92 @@ export default function Agents() {
         {query.error && <p role="alert">{query.error.message}</p>}
         {data && (
           <>
-            <div className={s.row}>
-              <h2>Runners</h2>
-              <span>Reset times in Prague</span>
-            </div>
             {offline && (
               <p role="status">
                 Showing last snapshot · {duration(time - query.dataUpdatedAt)}{' '}
                 old
               </p>
             )}
+            <h2>Task board</h2>
+            {approve.error && <p role="alert">{approve.error.message}</p>}
+            <div className={s.board}>
+              {columns.map((label) => {
+                const tasks = data.tasks.filter((t) =>
+                  taskColumn(t.status) === label,
+                );
+                return (
+                  <section key={label} className={s.column} aria-label={label}>
+                    <div className={s.row}>
+                      <h3>{label}</h3>
+                      <span>{tasks.length}</span>
+                    </div>
+                    {!tasks.length && <p className={s.empty}>No tasks</p>}
+                    {tasks.map((t) => (
+                      <article key={t.id}>
+                        <span>{t.repo}</span>
+                        <h4>{t.title}</h4>
+                        <p>
+                          {[t.agent, t.profile].filter(Boolean).join(' / ')}
+                        </p>
+                        <span>
+                          <strong className={s.status} data-status={t.status}>{t.status}</strong>
+                          {' · '}{t.risk} risk ·{' '}
+                          {t.claimed_at
+                            ? duration(
+                                (t.status === 'running' ? now : Date.parse(t.updated_at)) -
+                                  Date.parse(t.claimed_at),
+                              )
+                            : 'Not started'}
+                        </span>
+                        {(t.additions != null || t.deletions != null) && (
+                          <p className={s.diff}>
+                            {t.additions != null && <span>+{t.additions}</span>}
+                            {t.deletions != null && <span className={s.deletions}>−{t.deletions}</span>}
+                          </p>
+                        )}
+                        {t.pr_url && /^https:\/\//i.test(t.pr_url) && (
+                          <p>
+                            <a
+                              href={t.pr_url}
+                              target="_blank"
+                              rel="noreferrer"
+                              aria-label={`View PR for ${t.title} (opens in new tab)`}
+                            >
+                              View PR ↗
+                            </a>
+                          </p>
+                        )}
+                        {t.status === 'queued' && (
+                          <button
+                            type="button"
+                            aria-label={`Approve ${t.title}`}
+                            disabled={offline || approve.isPending}
+                            onClick={() => {
+                              if (
+                                confirm(
+                                  'Approve “' + t.title + '” for execution?',
+                                )
+                              )
+                                approve.mutate(t.id);
+                            }}
+                          >
+                            Approve
+                          </button>
+                        )}
+                      </article>
+                    ))}
+                  </section>
+                );
+              })}
+            </div>
+            <div className={s.row}>
+              <h2>Crew</h2>
+              <span>Reset times in Prague</span>
+            </div>
             {!data.runners.length && <p>No runners registered</p>}
             {data.runners.map((r) => {
               const { age, old, beat, staleBeat } = runnerFreshness(r, now, offline);
+              const current = data.tasks.find((t) => t.id === r.current_task_id);
               return (
                 <section className={s.runner} key={r.name} aria-label={r.name}>
                   <div className={s.info} data-old={offline || staleBeat}>
@@ -138,8 +211,9 @@ export default function Agents() {
                     </span>
                     <p>
                       {r.current_task_id
-                        ? (data.tasks.find((t) => t.id === r.current_task_id)
-                            ?.title ?? r.current_task_id)
+                        ? current
+                          ? current.agent + ' · ' + current.title
+                          : r.current_task_id
                         : 'Idle'}
                     </p>
                   </div>
@@ -170,71 +244,6 @@ export default function Agents() {
                 </section>
               );
             })}
-            <h2>Queue</h2>
-            {approve.error && <p role="alert">{approve.error.message}</p>}
-            <div className={s.board}>
-              {columns.map((label, i) => {
-                const tasks = data.tasks.filter((t) =>
-                  inColumn(t.status, label),
-                );
-                return (
-                  <section key={label} className={s.column} aria-label={label}>
-                    <div className={s.row}>
-                      <h3>{label}</h3>
-                      <span>{tasks.length}</span>
-                    </div>
-                    {tasks.map((t) => (
-                      <article key={t.id}>
-                        <span>{t.repo}</span>
-                        <h4>{t.title}</h4>
-                        <p>
-                          {[t.agent, t.profile].filter(Boolean).join(' / ')}
-                        </p>
-                        <span>
-                          {t.risk} risk ·{' '}
-                          {t.claimed_at
-                            ? duration(
-                                (i === 2 ? now : Date.parse(t.updated_at)) -
-                                  Date.parse(t.claimed_at),
-                              )
-                            : 'Not started'}
-                          {i === 4 ? ' · ' + t.status : ''}
-                        </span>
-                        {t.pr_url && /^https:\/\//i.test(t.pr_url) && (
-                          <p>
-                            <a
-                              href={t.pr_url}
-                              target="_blank"
-                              rel="noreferrer"
-                              aria-label={`View PR for ${t.title} (opens in new tab)`}
-                            >
-                              View PR ↗
-                            </a>
-                          </p>
-                        )}
-                        {i === 0 && (
-                          <button
-                            type="button"
-                            aria-label={`Approve ${t.title}`}
-                            disabled={offline || approve.isPending}
-                            onClick={() => {
-                              if (
-                                confirm(
-                                  'Approve “' + t.title + '” for execution?',
-                                )
-                              )
-                                approve.mutate(t.id);
-                            }}
-                          >
-                            Approve
-                          </button>
-                        )}
-                      </article>
-                    ))}
-                  </section>
-                );
-              })}
-            </div>
           </>
         )}
       </div>

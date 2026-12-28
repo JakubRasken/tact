@@ -34,6 +34,8 @@ export const OverviewSchema = z.object({
       status: z.string(),
       claimed_at: timestamp.nullable().default(null),
       updated_at: timestamp,
+      additions: z.number().int().nonnegative().nullish().catch(undefined),
+      deletions: z.number().int().nonnegative().nullish().catch(undefined),
       pr_url: z.string().nullable().default(null),
     }),
   ),
