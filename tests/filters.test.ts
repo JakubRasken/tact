@@ -1,4 +1,5 @@
-import { localDay, subscribeLocalDay } from '../apps/web/src/card/model';
+import { calendarCards } from '../apps/web/src/board/selectors';
+import { initialDates, localDay, subscribeLocalDay } from '../apps/web/src/card/model';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { BoardDetail, Card, Label } from '@tact/shared';
 import {
@@ -521,5 +522,55 @@ describe('filterBoard', () => {
     );
     expect(filtered.lists).toHaveLength(1);
     expect(filtered.lists[0].cards).toEqual([]);
+  });
+});
+
+describe('date picker defaults', () => {
+  it('keeps start-only cards undated on the due side and opens the start month', () => {
+    const startDate = '2026-03-29';
+    const draft = initialDates({ startDate, dueDate: null }, '2026-04-04');
+    expect(draft.startDate).toBe(startDate);
+    expect(draft.dueDate).toBe('');
+    expect(localDay(draft.month)).toBe(startDate);
+  });
+
+  it('defaults undated cards to today and prefers an existing due date', () => {
+    const today = '2026-10-25';
+    expect(initialDates({ dueDate: null }, today).dueDate).toBe(today);
+    const draft = initialDates({ startDate: today, dueDate: '2026-11-02' }, today);
+    expect(localDay(draft.month)).toBe('2026-11-02');
+  });
+});
+
+describe('Prague board rollover', () => {
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.unstubAllEnvs();
+  });
+
+  it.each([
+    ['2026-03-28T23:00:00Z', '2026-03-29', '2026-03-30', 23],
+    ['2026-10-24T22:00:00Z', '2026-10-25', '2026-10-26', 25],
+  ] as const)('updates overdue cards after %s at the next local midnight', (utc, dueDate, tomorrow, hours) => {
+    vi.stubEnv('TZ', 'Europe/Prague');
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date(utc));
+    expect(localDay()).toBe(dueDate);
+    const card = makeCard({ dueDate });
+    const board = makeBoard([{
+      id: 'list-1', boardId: 'board-1', title: 'Todo', position: 1024, cards: [card],
+    }]);
+    const filter = withFilter({ due: 'overdue' });
+    const refresh = vi.fn(() => filterBoard(board, filter, localDay()));
+    const unsubscribe = subscribeLocalDay(refresh);
+    vi.advanceTimersByTime(hours * 3600000 - 1);
+    expect(refresh).not.toHaveBeenCalled();
+    expect(filterBoard(board, filter).lists[0].cards).toEqual([]);
+    vi.advanceTimersByTime(1);
+    expect(localDay()).toBe(tomorrow);
+    expect(refresh).toHaveBeenCalledTimes(1);
+    expect(calendarCards(refresh.mock.results[0].value).byDate.get(dueDate)).toEqual([card]);
+    unsubscribe();
+    expect(vi.getTimerCount()).toBe(0);
   });
 });

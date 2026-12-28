@@ -62,6 +62,12 @@ export function localDay(date = new Date()) {
   ].join('-');
 }
 
+export function initialDates(card: Pick<CardDetail, 'startDate' | 'dueDate'>, today: string) {
+  const startDate = card.startDate ?? '';
+  const dueDate = card.dueDate ?? (startDate ? '' : today);
+  return { startDate, dueDate, month: new Date((dueDate || startDate) + 'T12:00:00') };
+}
+
 export function subscribeLocalDay(onChange: () => void) {
   function schedule() {
     const now = new Date();
