@@ -35,39 +35,39 @@ export const tools = {
 };
 
 const palette = [
-  '#baf3db',
-  '#f8e6a0',
-  '#fedec8',
-  '#ffd5d2',
-  '#dfd8fd',
-  '#94c748',
-  '#e2b203',
-  '#faa53d',
-  '#f87462',
-  '#9f8fef',
-  '#4bce97',
-  '#579dff',
-  '#60c6d2',
-  '#e774bb',
-  '#9fadbc',
-  '#216e4e',
-  '#0055cc',
-  '#206a83',
-  '#943d73',
-  '#465469',
+  { hex: '#baf3db', name: 'Mint' },
+  { hex: '#f8e6a0', name: 'Butter yellow' },
+  { hex: '#fedec8', name: 'Peach' },
+  { hex: '#ffd5d2', name: 'Blush' },
+  { hex: '#dfd8fd', name: 'Lavender' },
+  { hex: '#94c748', name: 'Lime green' },
+  { hex: '#e2b203', name: 'Gold' },
+  { hex: '#faa53d', name: 'Amber' },
+  { hex: '#f87462', name: 'Coral' },
+  { hex: '#9f8fef', name: 'Periwinkle' },
+  { hex: '#4bce97', name: 'Emerald' },
+  { hex: '#579dff', name: 'Sky blue' },
+  { hex: '#60c6d2', name: 'Teal' },
+  { hex: '#e774bb', name: 'Pink' },
+  { hex: '#9fadbc', name: 'Silver' },
+  { hex: '#216e4e', name: 'Forest green' },
+  { hex: '#0055cc', name: 'Cobalt blue' },
+  { hex: '#206a83', name: 'Deep teal' },
+  { hex: '#943d73', name: 'Berry' },
+  { hex: '#465469', name: 'Slate' },
 ];
 
 const coverSwatches = [
-  '#355e4b',
-  '#6e5a2f',
-  '#7a4b32',
-  '#6e3438',
-  '#3e4f63',
-  '#2f575c',
-  '#4c5742',
-  '#4a4752',
-  '#5c4a38',
-  '#2f333b',
+  { hex: '#355e4b', name: 'Forest green' },
+  { hex: '#6e5a2f', name: 'Olive gold' },
+  { hex: '#7a4b32', name: 'Rust' },
+  { hex: '#6e3438', name: 'Burgundy' },
+  { hex: '#3e4f63', name: 'Steel blue' },
+  { hex: '#2f575c', name: 'Deep teal' },
+  { hex: '#4c5742', name: 'Moss' },
+  { hex: '#4a4752', name: 'Plum slate' },
+  { hex: '#5c4a38', name: 'Umber' },
+  { hex: '#2f333b', name: 'Charcoal' },
 ];
 
 const IMAGE_MIME = new Set([
@@ -82,11 +82,11 @@ function Labels() {
   const { card, write, confirm, pending, boardId } = useCard();
   const [editing, setEditing] = useState<Label | null>();
   const [name, setName] = useState('');
-  const [color, setColor] = useState(palette[0]);
+  const [color, setColor] = useState(palette[0].hex);
 
   function edit(label: Label | null) {
     setName(label?.name ?? '');
-    setColor(label?.color ?? palette[0]);
+    setColor(label?.color ?? palette[0].hex);
     setEditing(label);
   }
 
@@ -117,16 +117,16 @@ function Labels() {
           />
         </label>
         <div className={s.palette}>
-          {palette.map((hex) => (
+          {palette.map((swatch) => (
             <button
               type="button"
-              aria-label={'Color ' + hex}
-              key={hex}
-              style={{ background: hex }}
-              aria-pressed={hex === color}
-              onClick={() => setColor(hex)}
+              aria-label={'Color ' + swatch.name}
+              key={swatch.hex}
+              style={{ background: swatch.hex }}
+              aria-pressed={swatch.hex === color}
+              onClick={() => setColor(swatch.hex)}
             >
-              {hex === color && <Check />}
+              {swatch.hex === color && <Check />}
             </button>
           ))}
         </div>
@@ -281,18 +281,19 @@ function CoverPicker() {
   return (
     <div className={s.submenuStack}>
       <div className={s.palette}>
-        {coverSwatches.map((hex) => {
-          const active = card.coverColor === hex && !card.coverAttachmentId;
+        {coverSwatches.map((swatch) => {
+          const active =
+            card.coverColor === swatch.hex && !card.coverAttachmentId;
           return (
             <button
               type="button"
-              key={hex}
-              aria-label={'Cover ' + hex}
+              key={swatch.hex}
+              aria-label={'Cover ' + swatch.name}
               aria-pressed={active}
-              style={{ background: hex }}
+              style={{ background: swatch.hex }}
               disabled={pending}
               onClick={() =>
-                void patch({ coverColor: hex, coverAttachmentId: null })
+                void patch({ coverColor: swatch.hex, coverAttachmentId: null })
               }
             >
               {active && <Check />}
@@ -310,6 +311,7 @@ function CoverPicker() {
                 type="button"
                 key={img.id}
                 className={s.coverThumb}
+                aria-label={`Use ${img.filename} as cover`}
                 aria-pressed={active}
                 disabled={pending}
                 onClick={() =>

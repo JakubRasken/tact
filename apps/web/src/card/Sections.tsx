@@ -42,12 +42,16 @@ export function Description() {
         <AlignLeft />
         <h3>Description</h3>
         {editing ? (
-          <button className={s.mini} onClick={() => setPreview(!preview)}>
+          <button
+            type="button"
+            className={s.mini}
+            onClick={() => setPreview(!preview)}
+          >
             {preview ? 'Edit' : 'Preview'}
           </button>
         ) : (
           card.description && (
-            <button className={s.mini} onClick={edit}>
+            <button type="button" className={s.mini} onClick={edit}>
               Edit
             </button>
           )
@@ -86,13 +90,14 @@ export function Description() {
             </Suspense>
           </div>
         ) : (
-          <button className={s.emptyDescription} onClick={edit}>
+          <button type="button" className={s.emptyDescription} onClick={edit}>
             Add a more detailed description…
           </button>
         )}
         {editing && (
           <div className={s.row}>
             <button
+              type="button"
               className="primary"
               disabled={pending}
               onClick={async () => {
@@ -101,7 +106,11 @@ export function Description() {
             >
               Save
             </button>
-            <button className="subtle" onClick={() => setDraft(undefined)}>
+            <button
+              type="button"
+              className="subtle"
+              onClick={() => setDraft(undefined)}
+            >
               Cancel
             </button>
           </div>
@@ -157,6 +166,7 @@ function Item({ item }: { item: ChecklistItem }) {
         </form>
       ) : (
         <button
+          type="button"
           className={s.itemText}
           data-done={item.completed}
           onClick={() => setDraft(item.title)}
@@ -165,6 +175,7 @@ function Item({ item }: { item: ChecklistItem }) {
         </button>
       )}
       <button
+        type="button"
         className="icon"
         aria-label={'Delete ' + item.title}
         onClick={() =>
@@ -256,6 +267,7 @@ function ChecklistBlock({
           <button
             type="button"
             className={s.mini}
+            aria-pressed={hideChecked}
             onClick={() => setHideChecked((v) => !v)}
           >
             {hideChecked ? `Show checked (${done})` : 'Hide checked'}
@@ -265,6 +277,7 @@ function ChecklistBlock({
           <button
             type="button"
             className={s.mini}
+            aria-label={`Delete ${group.title} checklist`}
             onClick={() =>
               confirm(
                 `Delete "${group.title}" checklist?`,
@@ -284,7 +297,7 @@ function ChecklistBlock({
       <div className={`${s.progress} tabular`}>
         <span>{percent}%</span>
         <progress
-          aria-label="Checklist progress"
+          aria-label={group ? `${group.title} progress` : 'Checklist progress'}
           value={done}
           max={total || 1}
           data-done={total > 0 && total === done}
@@ -384,7 +397,9 @@ export function Files() {
         <Paperclip />
         <h3>Attachments</h3>
         <button
+          type="button"
           className={s.mini}
+          aria-haspopup="dialog"
           onClick={(e) => open('Attachment', e.currentTarget)}
         >
           <Plus />
@@ -424,7 +439,7 @@ export function Files() {
                   type="button"
                   className="icon"
                   title={isCover ? 'Remove cover' : 'Make cover'}
-                  aria-label={isCover ? 'Remove cover' : 'Make cover'}
+                  aria-label={`Use ${file.filename} as cover`}
                   aria-pressed={isCover}
                   disabled={pending}
                   onClick={() =>
@@ -438,6 +453,7 @@ export function Files() {
                 </button>
               )}
               <button
+                type="button"
                 className="icon"
                 aria-label={'Delete ' + file.filename}
                 onClick={() =>
@@ -555,11 +571,16 @@ export function Comments({ hide }: { hide: () => void }) {
   const [body, setBody] = useState('');
   const [focused, setFocused] = useState(false);
   return (
-    <aside className={s.discussion}>
+    <aside className={s.discussion} aria-label="Comments">
       <div className={s.sectionHead}>
         <MessageSquare />
         <h3>Comments</h3>
-        <button className="icon" aria-label="Hide comments" onClick={hide}>
+        <button
+          type="button"
+          className="icon"
+          aria-label="Hide comments"
+          onClick={hide}
+        >
           <X />
         </button>
       </div>

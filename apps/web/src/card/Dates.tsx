@@ -35,7 +35,7 @@ export function Dates() {
         >
           <ChevronLeft />
         </button>
-        <strong>
+        <strong aria-live="polite">
           {month.toLocaleDateString('en-US', {
             month: 'long',
             year: 'numeric',

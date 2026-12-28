@@ -50,6 +50,7 @@ function Title() {
   return (
     <div className={s.title}>
       <button
+        type="button"
         className="icon"
         aria-label="Mark complete"
         aria-pressed={card.completed}
@@ -80,7 +81,9 @@ function Title() {
         />
       ) : (
         <h2>
-          <button onClick={() => setDraft(card.title)}>{card.title}</button>
+          <button type="button" onClick={() => setDraft(card.title)}>
+            {card.title}
+          </button>
         </h2>
       )}
     </div>
@@ -105,32 +108,58 @@ function Properties() {
   return (
     <>
       <div className={s.quick}>
-        <button onClick={(e) => open('Add', e.currentTarget)}>
+        <button
+          type="button"
+          aria-haspopup="dialog"
+          onClick={(e) => open('Add', e.currentTarget)}
+        >
           <Plus />
           Add
         </button>
-        <button onClick={(e) => open('Labels', e.currentTarget)}>
+        <button
+          type="button"
+          aria-haspopup="dialog"
+          onClick={(e) => open('Labels', e.currentTarget)}
+        >
           <tools.Labels />
           Labels
         </button>
-        <button onClick={(e) => open('Dates', e.currentTarget)}>
+        <button
+          type="button"
+          aria-haspopup="dialog"
+          onClick={(e) => open('Dates', e.currentTarget)}
+        >
           <tools.Dates />
           Dates
         </button>
-        <button onClick={(e) => open('Checklist', e.currentTarget)}>
+        <button
+          type="button"
+          aria-haspopup="dialog"
+          onClick={(e) => open('Checklist', e.currentTarget)}
+        >
           <tools.Checklist />
           Checklist
         </button>
-        <button onClick={(e) => open('Members', e.currentTarget)}>
+        <button
+          type="button"
+          aria-haspopup="dialog"
+          onClick={(e) => open('Members', e.currentTarget)}
+        >
           <tools.Members />
           Members
         </button>
-        <button onClick={(e) => open('Cover', e.currentTarget)}>
+        <button
+          type="button"
+          aria-haspopup="dialog"
+          onClick={(e) => open('Cover', e.currentTarget)}
+        >
           <tools.Cover />
           Cover
         </button>
         <button
+          type="button"
           aria-label="Attach file"
+          aria-haspopup="dialog"
           title="Attach file"
           onClick={(e) => open('Attachment', e.currentTarget)}
         >
@@ -145,16 +174,20 @@ function Properties() {
               <div className={s.memberRow}>
                 {assignedMembers.map((member) => (
                   <button
+                    type="button"
                     key={member.id}
                     aria-label={'Assigned to ' + member.email}
+                    aria-haspopup="dialog"
                     onClick={(e) => open('Members', e.currentTarget)}
                   >
                     <Avatar email={member.email} />
                   </button>
                 ))}
                 <button
+                  type="button"
                   className={s.mini}
                   aria-label="Add member"
+                  aria-haspopup="dialog"
                   onClick={(e) => open('Members', e.currentTarget)}
                 >
                   <Plus />
@@ -168,15 +201,19 @@ function Properties() {
               <div className={s.labels}>
                 {card.labels.map((label) => (
                   <button
+                    type="button"
                     key={label.id}
+                    aria-haspopup="dialog"
                     onClick={(e) => open('Labels', e.currentTarget)}
                   >
                     <Chip label={label} />
                   </button>
                 ))}
                 <button
+                  type="button"
                   className={s.mini}
                   aria-label="Add label"
+                  aria-haspopup="dialog"
                   onClick={(e) => open('Labels', e.currentTarget)}
                 >
                   <Plus />
@@ -188,7 +225,9 @@ function Properties() {
             <div>
               <small>Dates</small>
               <button
+                type="button"
                 className={`${s.mini} tabular`}
+                aria-haspopup="dialog"
                 onClick={(e) => open('Dates', e.currentTarget)}
               >
                 {dateText}
@@ -353,6 +392,7 @@ export default function CardDialog({
               <div
                 className={s.sheetCoverBar}
                 style={{ background: card.coverColor }}
+                aria-hidden="true"
               />
             ) : null}
             <header className={s.top}>
@@ -386,9 +426,14 @@ export default function CardDialog({
                 </select>
               </label>
               {pending && (
-                <LoaderCircle className="spinner" aria-label="Saving" />
+                <LoaderCircle
+                  className="spinner"
+                  role="status"
+                  aria-label="Saving"
+                />
               )}
               <button
+                type="button"
                 className="icon"
                 title="Comments"
                 aria-label="Comments"
@@ -409,14 +454,18 @@ export default function CardDialog({
                 <MessageSquare />
               </button>
               <button
+                type="button"
                 className="icon"
                 aria-label="Card actions"
+                aria-haspopup="dialog"
+                aria-expanded={popup?.panel === 'Actions'}
                 disabled={!card}
                 onClick={(e) => open('Actions', e.currentTarget)}
               >
                 <Ellipsis />
               </button>
               <button
+                type="button"
                 className="icon"
                 aria-label="Close card"
                 disabled={pending}
@@ -455,6 +504,7 @@ export default function CardDialog({
             </div>
             {(error || detail.error || notice) && (
               <Toast
+                tone={error || detail.error ? 'error' : 'status'}
                 message={error || detail.error?.message || notice}
                 close={() => {
                   if (error) setError('');
@@ -484,12 +534,14 @@ export default function CardDialog({
               <h2>{confirming.question}</h2>
               <div className="actions">
                 <button
+                  type="button"
                   className="subtle"
                   onClick={() => setConfirming(undefined)}
                 >
                   Cancel
                 </button>
                 <button
+                  type="button"
                   className="danger"
                   disabled={pending}
                   onClick={() => {
@@ -512,6 +564,7 @@ export default function CardDialog({
               <span className="truncate">{currentList?.title}</span>
             </span>
             <button
+              type="button"
               className="icon"
               aria-label="Close card"
               disabled={pending}
@@ -521,11 +574,19 @@ export default function CardDialog({
             </button>
           </header>
           {detail.error ? (
-            <button className="subtle" onClick={() => void detail.refetch()}>
+            <button
+              type="button"
+              className="subtle"
+              onClick={() => void detail.refetch()}
+            >
               Retry
             </button>
           ) : (
-            <LoaderCircle className="spinner" />
+            <LoaderCircle
+              className="spinner"
+              role="status"
+              aria-label="Loading card"
+            />
           )}
           {(error || detail.error) && (
             <Toast

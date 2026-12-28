@@ -237,8 +237,12 @@ function Workspace() {
 
   return (
     <div className={styles.workspace}>
+      <a href="#main-content" className="skip-link">
+        Skip to main content
+      </a>
       {drawer && (
         <button
+          type="button"
           aria-label="Close navigation"
           className={styles.scrim}
           onClick={() => setDrawer(false)}
@@ -257,12 +261,15 @@ function Workspace() {
         preferencesSlot={<Preferences />}
       />
 
-      <main className={styles.main} inert={drawer}>
+      <main id="main-content" tabIndex={-1} className={styles.main} inert={drawer}>
         <div className={styles.refraction} aria-hidden="true" />
         <header className={styles.header}>
           <button
+            type="button"
             className={`icon ${styles.mobile}`}
             aria-label="Open menu"
+            aria-expanded={drawer}
+            aria-controls="workspace-nav"
             onClick={() => setDrawer(true)}
           >
             <Menu />
@@ -279,7 +286,7 @@ function Workspace() {
                 type="button"
                 className={`icon ${styles.starBtn}`}
                 data-starred={board.starred || undefined}
-                aria-label={board.starred ? 'Unstar board' : 'Star board'}
+                aria-label="Star board"
                 aria-pressed={!!board.starred}
                 onClick={() =>
                   starMutation.mutate({
@@ -326,6 +333,7 @@ function Workspace() {
               <button
                 type="button"
                 className={styles.actionPill}
+                aria-label={board.role === 'owner' ? 'Share board' : 'Members'}
                 onClick={() => setDialog('share')}
               >
                 {board.role === 'owner' ? <Globe /> : <Users />}
@@ -338,6 +346,7 @@ function Workspace() {
                 <button
                   type="button"
                   className={styles.actionPill}
+                  aria-label="Archived boards"
                   onClick={() => setDialog('archivedBoards')}
                 >
                   <ArchiveRestore />
@@ -346,6 +355,7 @@ function Workspace() {
                 <button
                   type="button"
                   className={styles.actionPill}
+                  aria-label="New board"
                   onClick={() => setEdit({ kind: 'board' })}
                 >
                   <Plus />
@@ -360,6 +370,7 @@ function Workspace() {
           <div className={styles.failure} role="alert">
             {failure.message}
             <button
+              type="button"
               className="primary"
               onClick={() => void client.refetchQueries({ type: 'active' })}
             >
@@ -367,7 +378,7 @@ function Workspace() {
             </button>
           </div>
         ) : boards.isPending || (boardId && current.isPending) ? (
-          <LoaderCircle className="spinner" aria-label="Loading" />
+          <LoaderCircle className="spinner" role="status" aria-label="Loading" />
         ) : board && visibleBoard ? (
           <div className={styles.boardView}>
             <div className={styles.heroRow}>
@@ -393,6 +404,7 @@ function Workspace() {
                 <button
                   type="button"
                   role="tab"
+                  aria-label="Board"
                   aria-selected={view === 'board'}
                   onClick={() => setView('board')}
                 >
@@ -402,6 +414,7 @@ function Workspace() {
                 <button
                   type="button"
                   role="tab"
+                  aria-label="Table"
                   aria-selected={view === 'table'}
                   onClick={() => setView('table')}
                 >
@@ -411,6 +424,7 @@ function Workspace() {
                 <button
                   type="button"
                   role="tab"
+                  aria-label="Calendar"
                   aria-selected={view === 'calendar'}
                   onClick={() => setView('calendar')}
                 >
@@ -423,7 +437,11 @@ function Workspace() {
             {view === 'board' ? (
               <Suspense
                 fallback={
-                  <LoaderCircle className="spinner" aria-label="Loading" />
+                  <LoaderCircle
+                    className="spinner"
+                    role="status"
+                    aria-label="Loading"
+                  />
                 }
               >
                 <BoardCanvas
@@ -486,11 +504,7 @@ function Workspace() {
                       type="button"
                       className={`icon ${styles.starBtn}`}
                       data-starred={item.starred || undefined}
-                      aria-label={
-                        item.starred
-                          ? 'Unstar ' + item.title
-                          : 'Star ' + item.title
-                      }
+                      aria-label={'Star ' + item.title}
                       aria-pressed={!!item.starred}
                       onClick={() =>
                         starMutation.mutate({
@@ -505,6 +519,7 @@ function Workspace() {
                   </div>
                 ))}
                 <button
+                  type="button"
                   className={styles.newBoard}
                   onClick={() => setEdit({ kind: 'board' })}
                 >

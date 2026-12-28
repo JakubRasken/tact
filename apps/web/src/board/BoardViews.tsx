@@ -28,15 +28,15 @@ export function BoardTableView({
 
   return (
     <div className={s.tableWrap}>
-      <table className={s.table}>
+      <table className={s.table} aria-label={`${board.title} cards`}>
         <thead>
           <tr>
-            <th>Card</th>
-            <th>List</th>
-            <th>Labels</th>
-            <th>Members</th>
-            <th>Due date</th>
-            <th>Checklist</th>
+            <th scope="col">Card</th>
+            <th scope="col">List</th>
+            <th scope="col">Labels</th>
+            <th scope="col">Members</th>
+            <th scope="col">Due date</th>
+            <th scope="col">Checklist</th>
           </tr>
         </thead>
         <tbody>
@@ -59,9 +59,7 @@ export function BoardTableView({
                         <button
                           type="button"
                           className={s.checkBtn}
-                          aria-label={
-                            card.completed ? 'Mark incomplete' : 'Mark complete'
-                          }
+                          aria-label={`Mark ${card.title} complete`}
                           aria-pressed={card.completed}
                           onClick={(e) => {
                             e.stopPropagation();
@@ -78,12 +76,17 @@ export function BoardTableView({
                           aria-hidden="true"
                         />
                       )}
-                      <span
-                        className="truncate"
+                      <button
+                        type="button"
+                        className={`${s.cardTitleBtn} truncate`}
                         data-completed={card.completed || undefined}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onOpenCard(card.id);
+                        }}
                       >
                         {card.title}
-                      </span>
+                      </button>
                     </div>
                   </td>
                   <td>
@@ -170,7 +173,7 @@ export function BoardCalendarView({ board, onOpenCard }: ViewProps) {
           >
             <ChevronLeft />
           </button>
-          <h2>
+          <h2 aria-live="polite">
             {cursor.toLocaleDateString('en-US', {
               month: 'long',
               year: 'numeric',

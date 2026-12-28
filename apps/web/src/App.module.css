@@ -390,7 +390,7 @@
   }
 
   .actionPill {
-    height: 32px;
+    min-height: 36px;
     padding: 0 11px;
     font-size: 12.5px;
   }
@@ -405,7 +405,10 @@
   }
 
   .viewSwitch button {
+    min-width: 36px;
+    min-height: 36px;
     padding: 0 9px;
+    justify-content: center;
   }
 
   .overviewInner {
@@ -429,7 +432,8 @@
   }
 
   .actionPill {
-    width: 34px;
+    width: 36px;
+    height: 36px;
     padding: 0;
     justify-content: center;
   }

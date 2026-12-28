@@ -88,7 +88,11 @@ export function ArchiveDrawer({
       ) : (
         <>
           <h2>Archived items</h2>
-          <div className={s.tabs} role="tablist">
+          <div
+            className={s.tabs}
+            role="tablist"
+            aria-label="Archived item type"
+          >
             <button
               type="button"
               role="tab"
@@ -112,6 +116,7 @@ export function ArchiveDrawer({
           {archived.isPending ? (
             <LoaderCircle
               className="spinner"
+              role="status"
               aria-label="Loading archived items"
             />
           ) : (
@@ -220,7 +225,11 @@ export function ArchivedBoardsModal({ close }: { close: () => void }) {
     <Modal name="Archived boards" close={close}>
       <h2>Archived boards</h2>
       {archived.isPending ? (
-        <LoaderCircle className="spinner" aria-label="Loading archived boards" />
+        <LoaderCircle
+          className="spinner"
+          role="status"
+          aria-label="Loading archived boards"
+        />
       ) : (
         <div className={s.list}>
           {list.length === 0 ? (
