@@ -745,6 +745,45 @@ describe('Card search, card details, and attachments', () => {
     ).toBe(404);
   });
 
+  it('blocks direct card and file access while a list is archived and restores the searchable card intact', async () => {
+    const owner = 'owner@example.invalid';
+    const board = await createBoard(owner, 'Projects');
+    const list = await createList(owner, board.id, 'Drafts');
+    const card = await createCard(owner, list.id, 'Blueprint');
+    const bytes = new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10]);
+    const upload = await uploadAttachment(
+      owner,
+      card.id,
+      'plan.png',
+      bytes,
+      'image/png',
+    );
+    expect(upload.status).toBe(201);
+    const file = await readJson<Attachment>(upload);
+    const listPath = `/api/lists/${list.id}`;
+    const cardPath = `/api/cards/${card.id}`;
+    const filePath = `/api/attachments/${file.id}`;
+
+    const archived = await request(owner, listPath, jsonRequest('PATCH', { archived: true }));
+    expect(archived.status).toBe(204);
+    for (const path of [cardPath, filePath + '/download', filePath + '/preview']) {
+      expect((await request(owner, path)).status).toBe(404);
+    }
+    expect((await request(owner, filePath, { method: 'DELETE' })).status).toBe(404);
+
+    const restored = await request(owner, listPath + '/restore', { method: 'POST' });
+    expect(restored.status).toBe(200);
+    const page = await readJson<SearchPage>(await request(owner, '/api/search?q=blueprint'));
+    expect(page.results.map((result) => result.id)).toEqual([card.id]);
+    const detail = await readJson<CardDetail>(await request(owner, cardPath));
+    expect(detail.attachments.map((item) => item.id)).toEqual([file.id]);
+    for (const action of ['download', 'preview']) {
+      const response = await request(owner, filePath + '/' + action);
+      expect(response.status).toBe(200);
+      expect(new Uint8Array(await response.arrayBuffer())).toEqual(bytes);
+    }
+  });
+
   it('uploads, downloads, previews, validates covers, and cleans up attachments with authorization checks', async () => {
     const owner = 'owner@example.invalid';
     const member = 'member@example.invalid';
