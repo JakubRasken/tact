@@ -30,7 +30,7 @@ export function activeFilterCount(f: BoardFilter): number {
   return n;
 }
 
-export function matchesFilter(card: Card, filter: BoardFilter): boolean {
+export function matchesFilter(card: Card, filter: BoardFilter, today = localDay()): boolean {
   const kw = filter.keyword.trim().toLowerCase();
   if (kw) {
     const inTitle = card.title.toLowerCase().includes(kw);
@@ -53,7 +53,6 @@ export function matchesFilter(card: Card, filter: BoardFilter): boolean {
   }
 
   if (filter.due) {
-    const today = localDay();
     if (filter.due === 'completed') {
       if (!card.completed) return false;
     } else if (filter.due === 'noDate') {
@@ -62,7 +61,7 @@ export function matchesFilter(card: Card, filter: BoardFilter): boolean {
       if (!card.dueDate || card.completed || card.dueDate >= today) return false;
     } else if (filter.due === 'dueSoon') {
       if (!card.dueDate || card.completed) return false;
-      const limit = new Date();
+      const limit = new Date(today + 'T12:00:00');
       limit.setDate(limit.getDate() + 7);
       const weekOut = localDay(limit);
       if (card.dueDate < today || card.dueDate > weekOut) return false;
@@ -72,13 +71,13 @@ export function matchesFilter(card: Card, filter: BoardFilter): boolean {
   return true;
 }
 
-export function filterBoard(board: BoardDetail, filter: BoardFilter): BoardDetail {
+export function filterBoard(board: BoardDetail, filter: BoardFilter, today = localDay()): BoardDetail {
   if (activeFilterCount(filter) === 0) return board;
   return {
     ...board,
     lists: board.lists.map((list) => ({
       ...list,
-      cards: list.cards.filter((card) => matchesFilter(card, filter)),
+      cards: list.cards.filter((card) => matchesFilter(card, filter, today)),
     })),
   };
 }

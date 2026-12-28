@@ -1,5 +1,6 @@
+import { localDay, subscribeLocalDay } from './card/model';
 import { findBoardCard } from './board/selectors';
-import { lazy, Suspense, useEffect, useMemo, useState } from 'react';
+import { lazy, Suspense, useEffect, useMemo, useState, useSyncExternalStore } from 'react';
 import {
   BrowserRouter,
   Link,
@@ -143,9 +144,10 @@ function Workspace() {
   });
 
   const board = current.error ? undefined : current.data;
+  const today = useSyncExternalStore(subscribeLocalDay, localDay);
   const visibleBoard = useMemo(
-    () => (board ? filterBoard(board, filter) : undefined),
-    [board, filter],
+    () => (board ? filterBoard(board, filter, today) : undefined),
+    [board, filter, today],
   );
   const card = useMemo(
     () => (board && cardId ? findBoardCard(board, cardId) : undefined),
