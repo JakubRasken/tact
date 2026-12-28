@@ -1,6 +1,6 @@
 import { ApiErrorSchema } from '@tact/shared';
 import { afterEach, expect, it, vi } from 'vitest';
-import { api } from '../apps/web/src/lib/api';
+import { AccessError, api, client } from '../apps/web/src/lib/api';
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -46,4 +46,52 @@ it('propagates a network failure before a response arrives', async () => {
   const failure = new TypeError('Network unavailable');
   vi.stubGlobal('fetch', vi.fn().mockRejectedValue(failure));
   await expect(api('/boards')).rejects.toBe(failure);
+});
+
+it.each([401, 403])('keeps cached data and stops after each HTTP %i failure', async (status) => {
+  const fetch = vi.fn(async () => new Response('<html>Denied</html>', { status }));
+  vi.stubGlobal('fetch', fetch);
+  const queryKey = ['board', 'draft-' + status];
+  const board = { id: 'b' };
+  client.setQueryData(queryKey, board);
+  try {
+    for (const count of [1, 2]) {
+      await expect(client.fetchQuery({
+        queryKey,
+        queryFn: () => api('/boards/b'),
+      })).rejects.toThrow(AccessError);
+      expect(fetch).toHaveBeenCalledTimes(count);
+      expect(client.getQueryState(queryKey)?.fetchStatus).toBe('idle');
+      expect(client.getQueryData(queryKey)).toBe(board);
+      expect(client.getQueryState(queryKey)?.error?.message).toContain(
+        status === 401 ? 'Copy any unsaved text' : 'permission',
+      );
+    }
+  } finally {
+    client.removeQueries({ queryKey });
+  }
+});
+
+it('preserves the API permission reason on a rejected write without retrying', async () => {
+  const message = 'Only owners can manage board members.';
+  const fetch = vi.fn(async () =>
+    Response.json({ error: { code: 'FORBIDDEN', message } }, { status: 403 }),
+  );
+  vi.stubGlobal('fetch', fetch);
+  const mutation = client.getMutationCache().build(client, {
+    mutationFn: () => api('/boards/b/members', 'POST', {}),
+  });
+  await expect(mutation.execute(undefined)).rejects.toThrow(message);
+  expect(fetch).toHaveBeenCalledTimes(1);
+});
+
+it('stops polling and follow-up refreshes after access errors', async () => {
+  const { readFileSync } = await import('node:fs');
+  const source = (path: string) =>
+    readFileSync(new URL('../apps/web/src/' + path, import.meta.url), 'utf8');
+  expect(source('Agents.tsx')).toContain('state.error instanceof AccessError ? false');
+  expect(source('Agents.tsx')).toContain('if (error instanceof AccessError) return');
+  expect(source('board/BoardCanvas.tsx')).toMatch(
+    /error instanceof AccessError\s*\? undefined\s*: cache.invalidateQueries/,
+  );
 });
