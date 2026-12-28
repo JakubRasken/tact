@@ -62,6 +62,20 @@ export function localDay(date = new Date()) {
   ].join('-');
 }
 
+export function subscribeLocalDay(onChange: () => void) {
+  function schedule() {
+    const now = new Date();
+    const midnight = new Date(now);
+    midnight.setHours(24, 0, 0, 0);
+    return setTimeout(() => {
+      timer = schedule();
+      onChange();
+    }, midnight.getTime() - now.getTime());
+  }
+  let timer = schedule();
+  return () => clearTimeout(timer);
+}
+
 export function displayDate(value: string) {
   const date = new Date(value + 'T12:00:00');
   return date.toLocaleDateString('en-US', {

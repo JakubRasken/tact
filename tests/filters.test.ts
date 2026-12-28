@@ -1,3 +1,4 @@
+import { localDay, subscribeLocalDay } from '../apps/web/src/card/model';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { BoardDetail, Card, Label } from '@tact/shared';
 import {
@@ -275,6 +276,37 @@ describe('matchesFilter - keyword, labels, and members', () => {
 describe('matchesFilter - due date filters', () => {
   afterEach(() => {
     vi.useRealTimers();
+  });
+
+  it.each([
+    [2, 29, '2026-03-29', '2026-04-05'],
+    [9, 25, '2026-10-25', '2026-11-01'],
+  ] as const)('refreshes at both midnights around month index %i day %i', (month, day, dueDate, weekOut) => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date(2026, month, day - 1, 23, 59, 59, 999));
+    const refresh = vi.fn(() => localDay());
+    const unsubscribe = subscribeLocalDay(refresh);
+    vi.advanceTimersByTime(1);
+    expect(refresh).toHaveLastReturnedWith(dueDate);
+    const card = makeCard({ dueDate });
+    const overdue = withFilter({ due: 'overdue' });
+    expect(matchesFilter(card, overdue)).toBe(false);
+    const soon = withFilter({ due: 'dueSoon' });
+    const limitCard = makeCard({ dueDate: weekOut });
+    expect(matchesFilter(limitCard, soon)).toBe(true);
+    // A pass started yesterday must still use yesterday's seven-day cutoff.
+    const yesterday = localDay(new Date(2026, month, day - 1));
+    expect(matchesFilter(limitCard, soon, yesterday)).toBe(false);
+
+    const next = new Date(2026, month, day + 1);
+    vi.advanceTimersByTime(next.getTime() - Date.now() - 1);
+    expect(refresh).toHaveBeenCalledTimes(1);
+    expect(matchesFilter(card, overdue)).toBe(false);
+    vi.advanceTimersByTime(1);
+    expect(refresh).toHaveLastReturnedWith(localDay(next));
+    expect(matchesFilter(card, overdue)).toBe(true);
+    unsubscribe();
+    expect(vi.getTimerCount()).toBe(0);
   });
 
   it('matches completed cards regardless of dueDate', () => {
