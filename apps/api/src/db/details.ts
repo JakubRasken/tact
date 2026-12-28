@@ -34,6 +34,7 @@ export function publicAttachment({
 }
 
 export function toCard({
+  updatedAt,
   id,
   listId,
   title,
@@ -47,6 +48,7 @@ export function toCard({
   coverAttachmentId,
 }: typeof cards.$inferSelect): Card {
   return {
+    updatedAt,
     id,
     listId,
     title,

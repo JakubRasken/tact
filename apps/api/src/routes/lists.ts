@@ -110,26 +110,20 @@ listRoutes.patch('/lists/:id', async (c) => {
 
   const now = new Date().toISOString();
 
-  if (parsed.data.archived) {
-    await db
-      .update(lists)
-      .set({ archivedAt: now, updatedAt: now })
-      .where(eq(lists.id, listId));
-    return c.body(null, 204);
-  }
-
-  const title = parsed.data.title ?? list.title;
-  await db
+  const [updated] = await db
     .update(lists)
-    .set({ title, updatedAt: now })
-    .where(eq(lists.id, listId));
-
-  const updated: List = {
-    id: list.id,
-    boardId: list.boardId,
-    title,
-    position: list.position,
-  };
+    .set(parsed.data.archived
+      ? { archivedAt: now, updatedAt: now }
+      : { title: parsed.data.title, updatedAt: now })
+    .where(and(eq(lists.id, listId), isNull(lists.archivedAt)))
+    .returning({
+      id: lists.id,
+      boardId: lists.boardId,
+      title: lists.title,
+      position: lists.position,
+    });
+  if (!updated) return c.json(apiError('NOT_FOUND', 'List not found.'), 404);
+  if (parsed.data.archived) return c.body(null, 204);
   return c.json(updated, 200);
 });
 
@@ -590,15 +584,21 @@ listRoutes.post('/lists/:id/sort', async (c) => {
       return a.dueDate.localeCompare(b.dueDate);
     });
 
-    const now = new Date().toISOString();
-    type BatchOp = Parameters<typeof db.batch>[0][number];
-    const writes: BatchOp[] = sorted.map((card, index) =>
-      db
-        .update(cards)
-        .set({ position: (index + 1) * POSITION_STEP, updatedAt: now })
-        .where(eq(cards.id, card.id)),
+    // A sort is a full rebalance. Reject the entire plan if membership or
+    // positions changed while sorting, including a card moved to another list.
+    const [first, ...rest] = sorted;
+    const applied = await applyRebalance(
+      c.env.DB, 'cards', first, listId, listId,
+      rest.map(({ id, position }) => ({ id, position })),
+      {
+        position: POSITION_STEP,
+        rebalanced: rest.map(({ id }, index) => ({
+          id, position: (index + 2) * POSITION_STEP,
+        })),
+      },
+      new Date().toISOString(),
     );
-    await db.batch(writes as [BatchOp, ...BatchOp[]]);
+    if (!applied) return c.json(apiError('CONFLICT', 'List changed. Try sorting again.'), 409);
   }
 
   return c.body(null, 204);
@@ -626,34 +626,20 @@ listRoutes.post('/lists/:id/move-cards', async (c) => {
   }
   if (target.id === source.id) return c.body(null, 204);
 
-  const [sourceCards, tailRow] = await db.batch([
-    db
-      .select({ id: cards.id })
-      .from(cards)
-      .where(and(eq(cards.listId, source.id), isNull(cards.archivedAt)))
-      .orderBy(asc(cards.position), asc(cards.id)),
-    db
-      .select({ value: sql<number>`coalesce(max(${cards.position}), 0)` })
-      .from(cards)
-      .where(and(eq(cards.listId, target.id), isNull(cards.archivedAt))),
-  ]);
-
-  if (sourceCards.length > 0) {
-    const base = tailRow[0]?.value ?? 0;
-    const now = new Date().toISOString();
-    type BatchOp = Parameters<typeof db.batch>[0][number];
-    const writes: BatchOp[] = sourceCards.map((card, index) =>
-      db
-        .update(cards)
-        .set({
-          listId: target.id,
-          position: base + (index + 1) * POSITION_STEP,
-          updatedAt: now,
-        })
-        .where(eq(cards.id, card.id)),
-    );
-    await db.batch(writes as [BatchOp, ...BatchOp[]]);
-  }
+  // Read the source order and destination tail in the same statement as
+  // the move so another request cannot claim a position between them.
+  await c.env.DB.prepare(`
+    UPDATE cards
+    SET list_id = ?, position = plan.new_position, updated_at = ?
+    FROM (
+      SELECT id AS card_id,
+        (SELECT coalesce(max(position), 0) FROM cards
+         WHERE list_id = ? AND archived_at IS NULL)
+        + row_number() OVER (ORDER BY position, id) * ? AS new_position
+      FROM cards WHERE list_id = ? AND archived_at IS NULL
+    ) AS plan
+    WHERE cards.id = plan.card_id
+  `).bind(target.id, new Date().toISOString(), target.id, POSITION_STEP, source.id).run();
 
   return c.body(null, 204);
 });

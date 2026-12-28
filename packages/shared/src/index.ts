@@ -150,6 +150,7 @@ export type Attachment = {
 };
 
 export const CardSchema = z.object({
+  updatedAt: z.string().optional(),
   id: z.string(),
   listId: z.string(),
   title: z.string(),
@@ -268,6 +269,7 @@ export const CreateCardInputSchema = z
 
 export const UpdateCardInputSchema = z
   .object({
+    expectedUpdatedAt: z.iso.datetime().optional(),
     title: TitleSchema.optional(),
     description: DescriptionSchema.optional(),
     completed: z.boolean().optional(),
@@ -279,7 +281,7 @@ export const UpdateCardInputSchema = z
     archived: z.literal(true).optional(),
   })
   .strict()
-  .refine((value) => Object.keys(value).length > 0, {
+  .refine((value) => Object.keys(value).some((key) => key !== 'expectedUpdatedAt'), {
     message: 'No changes supplied.',
   });
 

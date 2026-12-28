@@ -43,7 +43,12 @@ export async function visibleList(db: Db, listId: string, userId: string) {
 }
 
 export async function visibleCard(db: Db, cardId: string, userId: string) {
-  const [result] = await db
+  const [result] = await visibleCardQuery(db, cardId, userId);
+  return result;
+}
+
+export function visibleCardQuery(db: Db, cardId: string, userId: string) {
+  return db
     .select({ card: cards, boardId: lists.boardId })
     .from(cards)
     .innerJoin(lists, eq(lists.id, cards.listId))
@@ -56,5 +61,4 @@ export async function visibleCard(db: Db, cardId: string, userId: string) {
         isNull(lists.archivedAt),
       ),
     );
-  return result;
 }
