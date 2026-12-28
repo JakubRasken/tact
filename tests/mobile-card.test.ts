@@ -39,3 +39,10 @@ it('limits peak slide speed in either direction and eases short moves', () => {
   expect(slideDuration(300)).toBe(500);
   expect(slideDuration(-300)).toBe(500);
 });
+
+it('gives the stacked touch shortcut a larger visible tap target', () => {
+  const touch = cardSource('Badges.module.css').split(
+    '@media (max-width: 850px) and (pointer: coarse)',
+  )[1];
+  expect(touch).toMatch(/\[data-comments-shortcut\]\s*\{[^}]*min-height: 32px/);
+});
