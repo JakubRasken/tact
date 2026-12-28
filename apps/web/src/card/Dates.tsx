@@ -1,14 +1,15 @@
 import { useState } from 'react';
 import { ChevronLeft, ChevronRight } from 'lucide-react';
-import { localDay, useCard } from './model';
+import { initialDates, localDay, useCard } from './model';
 import s from './Card.module.css';
 
 export function Dates() {
   const { card, patch, pending, dismiss } = useCard();
   const today = localDay();
-  const [startDate, setStartDate] = useState(card.startDate ?? '');
-  const [dueDate, setDueDate] = useState(card.dueDate ?? today);
-  const [month, setMonth] = useState(new Date((card.dueDate ?? today) + 'T12:00:00'));
+  const [initial] = useState(() => initialDates(card, today));
+  const [startDate, setStartDate] = useState(initial.startDate);
+  const [dueDate, setDueDate] = useState(initial.dueDate);
+  const [month, setMonth] = useState(initial.month);
   const year = month.getFullYear(),
     m = month.getMonth();
   const first = new Date(year, m, 1).getDay();
