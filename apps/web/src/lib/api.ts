@@ -1,4 +1,3 @@
-import { ApiErrorSchema } from '@tact/shared';
 import {
   QueryClient,
   useQueryClient,
@@ -16,6 +15,28 @@ export const client = new QueryClient({
     mutations: { networkMode: 'always' },
   },
 });
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+// Match ApiErrorSchema without pulling the schema runtime into the browser.
+function apiErrorMessage(data: unknown): string | undefined {
+  if (!isRecord(data) || !isRecord(data.error)) return;
+  const { code, message, fields } = data.error;
+  if (typeof code !== 'string' || typeof message !== 'string') return;
+  if (fields === undefined) return message;
+  if (!isRecord(fields)) return;
+
+  let first: string | undefined;
+  for (const errors of Object.values(fields)) {
+    if (!Array.isArray(errors) || !errors.every((e) => typeof e === 'string'))
+      return;
+    first ??= errors[0];
+  }
+  return first ?? message;
+}
+
 export async function api<T>(
   path: string,
   method = 'GET',
@@ -33,10 +54,7 @@ export async function api<T>(
   if (res.status === 204) return undefined as T;
   const data: unknown = await res.json().catch(() => null);
   if (!res.ok || !data) {
-    const parsed = ApiErrorSchema.safeParse(data);
-    if (!parsed.success) throw new Error('Unable to reach Tact.');
-    const { message, fields } = parsed.data.error;
-    throw new Error(Object.values(fields ?? {}).flat()[0] ?? message);
+    throw new Error(apiErrorMessage(data) ?? 'Unable to reach Tact.');
   }
   return data as T;
 }

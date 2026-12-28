@@ -151,7 +151,6 @@ function Workspace() {
     () => (board && cardId ? findBoardCard(board, cardId) : undefined),
     [board, cardId],
   );
-  const modal = edit;
   const failure = me.error ?? boards.error ?? current.error;
 
   useEffect(() => {
@@ -164,8 +163,11 @@ function Workspace() {
     setError('');
     setView('board');
     setFilter(emptyFilter);
+  }, [boardId]);
+
+  useEffect(() => {
     document.title = (board?.title ?? 'Overview') + ' · Tact';
-  }, [boardId, board?.title]);
+  }, [board?.title]);
 
   useEffect(() => {
     if (!drawer) return;
@@ -569,10 +571,10 @@ function Workspace() {
           />
         </Suspense>
       )}
-      {modal && (
+      {edit && (
         <Editor
-          key={modal.item?.id}
-          edit={modal}
+          key={edit.item?.id}
+          edit={edit}
           boardId={boardId}
           close={() => {
             setEdit(undefined);
@@ -580,7 +582,7 @@ function Workspace() {
           go={navigate}
         />
       )}
-      {cardId && board && !card && !current.isFetching && !modal && (
+      {cardId && board && !card && !current.isFetching && !edit && (
         <Toast
           message="Card unavailable."
           close={() => navigate('/boards/' + boardId, { replace: true })}

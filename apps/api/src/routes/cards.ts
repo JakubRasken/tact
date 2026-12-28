@@ -232,10 +232,7 @@ cardRoutes.patch('/cards/:id', async (c) => {
   }
 
   if (!updated) {
-    return c.json(
-      apiError('VALIDATION_ERROR', 'Choose a member of this board.'),
-      400,
-    );
+    return c.json(apiError('NOT_FOUND', 'Card not found.'), 404);
   }
 
   return c.json(toCard(updated), 200);

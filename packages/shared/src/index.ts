@@ -75,7 +75,7 @@ export const ListSchema = z.object({
 
 export type List = z.infer<typeof ListSchema>;
 
-export const MAX_ATTACHMENT_BYTES = 10 * 1024 * 1024;
+export { MAX_ATTACHMENT_BYTES } from './constants';
 
 export const LabelInputSchema = z
   .object({
@@ -204,8 +204,6 @@ export const CreateBoardInputSchema = z.object({
   description: DescriptionSchema.optional(),
 });
 
-export type CreateBoardInput = z.infer<typeof CreateBoardInputSchema>;
-
 export const UpdateBoardInputSchema = z
   .object({
     title: TitleSchema.optional(),
@@ -222,13 +220,9 @@ export const UpdateBoardInputSchema = z
     },
   );
 
-export type UpdateBoardInput = z.infer<typeof UpdateBoardInputSchema>;
-
 export const CreateListInputSchema = z.object({
   title: TitleSchema,
 });
-
-export type CreateListInput = z.infer<typeof CreateListInputSchema>;
 
 export const UpdateListInputSchema = z
   .object({
@@ -242,14 +236,10 @@ export const UpdateListInputSchema = z
     },
   );
 
-export type UpdateListInput = z.infer<typeof UpdateListInputSchema>;
-
 export const MoveListInputSchema = z.object({
   previousListId: z.string().min(1).nullable(),
   nextListId: z.string().min(1).nullable(),
 });
-
-export type MoveListInput = z.infer<typeof MoveListInputSchema>;
 
 export const CopyListInputSchema = z
   .object({
@@ -276,8 +266,6 @@ export const CreateCardInputSchema = z
   })
   .strict();
 
-export type CreateCardInput = z.infer<typeof CreateCardInputSchema>;
-
 export const UpdateCardInputSchema = z
   .object({
     title: TitleSchema.optional(),
@@ -295,15 +283,11 @@ export const UpdateCardInputSchema = z
     message: 'No changes supplied.',
   });
 
-export type UpdateCardInput = z.infer<typeof UpdateCardInputSchema>;
-
 export const MoveCardInputSchema = z.object({
   listId: z.string().min(1),
   previousCardId: z.string().min(1).nullable(),
   nextCardId: z.string().min(1).nullable(),
 });
-
-export type MoveCardInput = z.infer<typeof MoveCardInputSchema>;
 
 export const CopyCardInputSchema = z
   .object({
