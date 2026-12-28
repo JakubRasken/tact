@@ -3,29 +3,19 @@ import { useMutation, useQuery } from '@tanstack/react-query';
 import { Link } from 'react-router-dom';
 import { ArrowLeft, RefreshCw } from 'lucide-react';
 import { api } from './lib/api';
+import {
+  columns,
+  duration,
+  inColumn,
+  quotaBar,
+  quotaReset,
+  runnerFreshness,
+} from './agentsOverview';
 import s from './Agents.module.css';
 
 import type { Overview } from '@tact/shared';
 type Bucket = Overview['runners'][number]['quota'][number];
-const columns = ['Queued', 'Approved', 'Running', 'Done', 'Failed / Blocked'];
-const clock = new Intl.DateTimeFormat('en-GB', {
-  timeZone: 'Europe/Prague',
-  hour: '2-digit',
-  minute: '2-digit',
-});
-const day = new Intl.DateTimeFormat('en-GB', {
-  timeZone: 'Europe/Prague',
-  day: 'numeric',
-  month: 'short',
-});
-function duration(ms: number) {
-  if (!Number.isFinite(ms)) return 'unknown';
-  const minutes = Math.floor(ms / 60000);
-  if (minutes < 1) return Math.max(0, Math.floor(ms / 1000)) + ' s';
-  return minutes < 60
-    ? minutes + ' min'
-    : Math.floor(minutes / 60) + ' h ' + (minutes % 60) + ' min';
-}
+
 function Quota({
   bucket: b,
   now,
@@ -35,9 +25,8 @@ function Quota({
   now: number;
   old: boolean;
 }) {
-  const reset = Date.parse(b.reset_at ?? '');
-  const pct = Math.min(100, Math.max(0, b.remaining_percent));
-  const label = [b.provider, b.group].filter(Boolean).join(' / ');
+  const reset = quotaReset(b.reset_at, now);
+  const { pct, percent, label } = quotaBar(b);
   const color = old
     ? 'var(--text-secondary)'
     : pct > 50
@@ -48,25 +37,15 @@ function Quota({
   return (
     <div className={s.bucket}>
       <div className={s.row}>
-        <span>
-          {label}
-          {b.window ? ' · ' + b.window : ''}
-        </span>
-        <strong style={{ color }}>{pct}%</strong>
+        <span>{label}</span>
+        <strong style={{ color }}>{percent}</strong>
       </div>
       <div className={s.track}>
-        <div style={{ background: color, width: pct + '%' }} />
+        <div style={{ background: color, width: percent }} />
       </div>
-      {Number.isFinite(reset) && (
+      {reset && (
         <div>
-          <strong>
-            Resets{' '}
-            {day.format(reset) !== day.format(now)
-              ? day.format(reset) + ' '
-              : ''}
-            {clock.format(reset)}
-          </strong>{' '}
-          · {reset > now ? 'in ' + duration(reset - now) : 'awaiting update'}
+          <strong>Resets {reset.time}</strong> · {reset.countdown}
         </div>
       )}
     </div>
@@ -138,11 +117,7 @@ export default function Agents() {
             )}
             {!data.runners.length && <p>No runners registered</p>}
             {data.runners.map((r) => {
-              const age = now - Date.parse(r.quota_checked_at ?? '');
-              const old = offline || !Number.isFinite(age) || age >= 600000;
-              const beat = now - Date.parse(r.last_heartbeat_at);
-              const staleBeat =
-                r.stale || !Number.isFinite(beat) || beat >= 600000;
+              const { age, old, beat, staleBeat } = runnerFreshness(r, now, offline);
               return (
                 <section className={s.runner} key={r.name}>
                   <div className={s.info} data-old={offline || staleBeat}>
@@ -192,9 +167,7 @@ export default function Agents() {
             <div className={s.board}>
               {columns.map((label, i) => {
                 const tasks = data.tasks.filter((t) =>
-                  i === 4
-                    ? ['failed', 'blocked'].includes(t.status)
-                    : t.status === label.toLowerCase(),
+                  inColumn(t.status, label),
                 );
                 return (
                   <section key={label} className={s.column}>
