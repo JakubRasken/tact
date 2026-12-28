@@ -52,21 +52,34 @@ Locally `APP_ENV=development` comes from `wrangler.jsonc` vars, and the Worker f
 
 ## Using Tact
 
-Select **Create board**, add a list, then use **+** in its header to add cards. Click a card to edit its title and Markdown description, apply board labels, choose a due date, assign a board member, add checklist items or leave comments. Mark a card complete to clear its overdue warning.
+Tact organizes work into **boards**, **lists**, and **cards**. From **Overview**, select **Create board** (or **New board**) to add a board with a title and optional description. Starred boards sort to the top of Overview and the sidebar.
 
-Use the paperclip or drop a file on the card details to attach up to 10 MiB per file. Select the filename to download it. Archiving a card hides it and preserves its files. Permanently deleting the card also deletes its files from R2. If R2 is unavailable, the next upload or deletion retries cleanup.
+On a board, switch between **Board**, **Table**, and **Calendar** views, or open the board actions menu to rename/edit the board, view **Archived items**, or **Export JSON**. Add a list, then use **+** in its header to add cards. Each list's menu lets you rename or copy the list, sort its cards (by due date, title, newest, or oldest), move all cards to another list, archive all cards, or archive the list.
+
+Click a card to edit its title and Markdown description, apply board labels, set start and due dates, assign one or more board members, add one or more named checklists (with progress bars and a **Hide checked** toggle), set a color or image cover, or leave comments (authors can edit and delete their own comments). You can mark a card complete from the board, table, or card dialog to clear its overdue warning, and copy a card or its link from the card actions menu.
+
+Use the paperclip or drop a file on the card details to attach up to 10 MiB per file. Select the filename to download it; verified image attachments (PNG, JPEG, WebP, GIF, AVIF) also show inline previews and can be used as card covers.
 
 Drag list headers or cards to reorder them. On touchscreens, press and hold before dragging. With a card or list header focused, use **Alt + arrow keys**. The server verifies the destination and stores a decimal position between the neighbors. A rejected move rolls back and shows an error.
 
 On phones, drag toward either edge to reveal the next list. Move back toward the center before dragging to another edge. Tap the comments icon to jump to the discussion.
 
+### Filters and archive
+
+Use **Filter** in the board header to filter cards across the Board, Table, and Calendar views by keyword (matching titles or descriptions), labels (including **No labels**), members (including **Unassigned**), and due date (**Overdue**, **Due within 7 days**, **No due date**, or **Completed**).
+
+Archiving hides items without deleting their attachments:
+
+- **Cards and lists** — Open **Archived items** from the board actions menu to restore archived cards or lists (restoring a card inside an archived list restores both) or permanently delete an archived card. You can also permanently delete a card from its actions menu, which removes its comments, checklists, and files from R2. If R2 is unavailable, the next upload or deletion retries cleanup.
+- **Boards** — Owners can archive a board from its actions menu. Open **Archived** on the Overview header to view archived boards; owners can restore them.
+
 ### Sharing and search
 
-Open **Share** on a board you own and add a person's sign-in email. They also need permission to sign in through Cloudflare Access. Tact sends no email. Members can work on lists and cards, view board members and leave. Owners can also rename or archive the board and manage membership. Use the role menu to promote another owner before leaving. Removing someone clears their assignments on that board and preserves their comments.
+Open **Share board** on a board you own and add a person's sign-in email. They also need permission to sign in through Cloudflare Access. Tact sends no email. Members can work on lists and cards, view board members (**Members**), and leave. Owners can also edit the board's title and description, archive or restore the board, and manage membership. Use the role menu to promote another owner before leaving. Removing someone clears their assignments on that board and preserves their comments.
 
-**Search** finds card titles across your active boards. Select a result to open the card. Search treats `%` and `_` literally and skips archived items.
+**Search** (in the sidebar or **Cmd/Ctrl + K**) finds matches in card titles and descriptions across your active boards. Select a result to open the card. Search treats `%` and `_` literally, paginates results, and skips archived items.
 
-To try a second identity locally, run `npm run build` and start this command in a second terminal alongside `npm run dev`. Add the same test email in **Share** and open http://localhost:8794 to test member access.
+To try a second identity locally, run `npm run build` and start this command in a second terminal alongside `npm run dev`. Add the same test email in **Share board** and open http://localhost:8794 to test member access.
 
 ```bash
 npx wrangler dev --local --port 8794 --inspector-port 9294 --var DEV_USER_EMAIL:member@example.invalid
@@ -74,15 +87,15 @@ npx wrangler dev --local --port 8794 --inspector-port 9294 --var DEV_USER_EMAIL:
 
 ## Agents overview
 
-`/agents` displays a read-mostly overview of Helicon runners and tasks proxied through `/api/agents/*`:
+`/agents` (also linked as **Agents** in the sidebar) displays a read-mostly overview of Helicon tasks and runners proxied through `/api/agents/*`. It polls `/api/agents/overview` every 30 seconds with a manual **Refresh** button and flags the snapshot offline/stale if a fetch fails or the last update is older than 90 seconds:
 
-- **Runners** — Each registered runner's heartbeat status (flagged stale when reported stale or older than 10 minutes), current task or idle state, and provider quota bars.
-- **Quota bars** — Remaining percentage per provider/group/window with color thresholds (green above 50%, amber 20–50%, red below 20%, muted when stale or offline) and reset times in `Europe/Prague` with live countdowns (or `awaiting update` once past due; omitted when `reset_at` is `null`).
-- **Queue** — Tasks grouped into **Queued**, **Approved**, **Running**, **Done**, and **Failed / Blocked** columns with repo, agent/profile, risk level, elapsed duration, and `https://` PR links. The proxy strips all other fields (such as prompts, result summaries, and upstream metadata) before returning data to the browser.
+- **Task board** — Tasks grouped into **Todo** (`approved`, failed/blocked, and other statuses), **Working** (`running`), **Ready-Approve** (`queued`), and **Shipped** (`done`) columns with repo, agent/profile, status, risk level, elapsed duration, optional diff counts (`+`/`−`), and `https://` PR links. The proxy strips all other fields (such as prompts, result summaries, logs, and upstream metadata) before returning data to the browser.
+- **Crew** — Each registered runner's heartbeat status (flagged stale when reported stale or 10 minutes or older), current task or idle state, and quota freshness (flagged stale when missing, 10 minutes or older, or when the snapshot is offline).
+- **Quota bars** — Remaining percentage per `provider / group · window` with color thresholds (green above 50%, amber 20–50%, red below 20%, muted when stale or offline) and reset times in `Europe/Prague` with live countdowns (or `awaiting update` once past due; omitted when `reset_at` is `null`).
 
 ### Configuration and access
 
-Set two Worker environment bindings to enable `/agents` (store the token as a Worker secret, never in a tracked file):
+Set two Worker environment bindings to enable `/agents` (set them in `.dev.vars` locally; in production store the token as a Worker secret with `npx wrangler secret put HELICON_TOKEN --config wrangler.local.jsonc` and never put secrets in tracked files):
 
 - `HELICON_TOKEN` — Bearer token sent to the Helicon hub.
 - `HELICON_OWNER_EMAIL` — The single authenticated email address allowed to access `/api/agents/*`.
@@ -91,12 +104,12 @@ The proxy fails closed:
 
 - If either `HELICON_TOKEN` or `HELICON_OWNER_EMAIL` is missing or blank, `/api/agents/*` returns `503` without contacting Helicon.
 - If the signed-in user's email does not match `HELICON_OWNER_EMAIL` (case-insensitive), `/api/agents/*` returns `403`.
-- Only the owner can approve **Queued** tasks (`POST /api/agents/tasks/:id/approve`), after an in-browser confirmation prompt. Approvals are disabled while a snapshot is offline or stale (>90 s), require an `application/json` content type and a validated task ID, never retry automatically on ambiguous upstream errors, and refresh the queue afterward.
+- Only the owner can approve `queued` tasks in **Ready-Approve** (`POST /api/agents/tasks/:id/approve`), after an in-browser confirmation prompt. Approvals are disabled while a snapshot is offline or stale (>90 s), require an `application/json` content type and a validated task ID, never retry automatically on ambiguous upstream errors, and refresh the overview afterward.
 
 ## Checks and tests
 
 ```bash
-npm run typecheck        # typecheck every workspace
+npm run typecheck        # typecheck every workspace and tests/
 npm test                 # Vitest suite against in-memory SQLite
 npm run build            # build the SPA to apps/web/dist
 npm run deploy:dry-run   # build + bundle check with the dev config (no deploy)
