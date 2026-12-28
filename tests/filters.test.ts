@@ -100,6 +100,17 @@ describe('matchesFilter - keyword, labels, and members', () => {
     expect(matchesFilter(bareCard, withFilter({ keyword: '   ' }))).toBe(true);
   });
 
+  it('combines literal Czech keyword matching with the selected label', () => {
+    const card = makeCard({
+      title: 'ŘEŠENÍ [.*]+?',
+      badges: makeBadges([makeLabel('bug')]),
+    });
+    const filter = withFilter({ keyword: ' řešení [.*]+? ', labelIds: ['bug'] });
+    expect(matchesFilter(card, filter)).toBe(true);
+    expect(matchesFilter(card, { ...filter, labelIds: ['other'] })).toBe(false);
+    expect(matchesFilter(card, { ...filter, keyword: 'reseni' })).toBe(false);
+  });
+
   it('matches trimmed keywords case-insensitively in title or description', () => {
     const titleCard = makeCard({ title: 'Launch Checklist', description: '' });
     const descCard = makeCard({

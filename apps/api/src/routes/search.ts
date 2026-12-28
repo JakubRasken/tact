@@ -13,8 +13,22 @@ searchRoutes.get('/search', async (c) => {
   if (!parsed.success) return validationError(c, parsed.error);
   const { q, offset } = parsed.data;
   const { db, user } = await account(c);
-  // Use instr(lower(...), lower(...)) instead of LIKE to avoid D1's 50-byte
-  // LIKE pattern limit and treat wildcards literally without escaping.
+  // SQLite lower() only folds ASCII. Fold just the Czech letters present
+  // in the query, keeping accents significant and SQL depth bounded.
+  const letters = new Set(q.toLowerCase().match(/[áčďéěíňóřšťúůýž]/g));
+  let needle = q;
+  for (const letter of letters) {
+    needle = needle.replaceAll(letter.toUpperCase(), letter);
+  }
+  function contains(column: typeof cards.title | typeof cards.description) {
+    let text = sql`lower(${column})`;
+    for (const letter of letters) {
+      text = sql`replace(${text}, ${letter.toUpperCase()}, ${letter})`;
+    }
+    // instr keeps punctuation literal and avoids D1's LIKE pattern limit.
+    return sql`instr(${text}, lower(${needle})) > 0`;
+  }
+
   const rows = await db
     .select({
       id: cards.id,
@@ -33,10 +47,7 @@ searchRoutes.get('/search', async (c) => {
         isNull(boards.archivedAt),
         isNull(lists.archivedAt),
         isNull(cards.archivedAt),
-        or(
-          sql`instr(lower(${cards.title}), lower(${q})) > 0`,
-          sql`instr(lower(${cards.description}), lower(${q})) > 0`,
-        ),
+        or(contains(cards.title), contains(cards.description)),
       ),
     )
     .orderBy(

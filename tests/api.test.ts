@@ -1422,6 +1422,28 @@ describe('Tact API', () => {
     expect(firstCopiedDetail.checklist.map((item) => item.title)).toEqual(['Subtask 1']);
   });
 
+  it('matches Czech case in titles and descriptions while preserving accents and literal punctuation', async () => {
+    const owner = 'owner@example.invalid';
+    const board = await createBoard(owner, 'Search');
+    const list = await createList(owner, board.id, 'Backlog');
+    const card = await createCard(owner, list.id, 'PŘÍLIŠ [.*]+?');
+    await request(
+      owner,
+      `/api/cards/${card.id}`,
+      jsonRequest('PATCH', { description: 'žluťoučký kůň' }),
+    );
+
+    const search = async (q: string) => {
+      const response = await request(owner, `/api/search?${new URLSearchParams({ q })}`);
+      expect(response.status).toBe(200);
+      return (await readJson<SearchBody>(response)).results.map((r) => r.id);
+    };
+    expect(await search('  příliš [.*]+?  ')).toEqual([card.id]);
+    expect(await search('ŽLUŤOUČKÝ KŮŇ')).toEqual([card.id]);
+    expect(await search('prilis')).toEqual([]);
+    expect(await search('PŘÍLIŠ .*')).toEqual([]);
+  });
+
   it('searches long queries, wildcards, and multibyte characters without hitting D1 LIKE limits', async () => {
     const owner = 'owner@example.invalid';
     const board = await createBoard(owner, 'Search Limits');
