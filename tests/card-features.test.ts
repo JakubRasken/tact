@@ -2,7 +2,7 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { fileURLToPath } from 'node:url';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   MAX_ATTACHMENT_BYTES,
   type Attachment,
@@ -380,6 +380,77 @@ describe('Card search, card details, and attachments', () => {
 
   afterEach(() => {
     sqlite.close();
+  });
+
+  describe('card comments', () => {
+    const owner = 'owner@example.invalid';
+    const member = 'member@example.invalid';
+
+    async function discussion() {
+      const board = await createBoard(owner, 'Discussion');
+      const list = await createList(owner, board.id, 'Ideas');
+      const card = await createCard(owner, list.id, 'Draft');
+      const path = `/api/cards/${card.id}`;
+      const post = (body: string, email = owner) =>
+        request(email, path + '/comments', jsonRequest('POST', { body }));
+      return { board, path, post };
+    }
+
+    it('validates both writes and keeps edited comments in creation order', async () => {
+      const { path, post } = await discussion();
+      const createdAt = '2026-01-01T00:00:00.000Z';
+      const updatedAt = '2026-01-03T00:00:00.000Z';
+      vi.useFakeTimers({ toFake: ['Date'] });
+      try {
+        vi.setSystemTime(new Date(createdAt));
+        const first = await readJson<Comment>(await post('  First  '));
+        expect(first).toMatchObject({ body: 'First', createdAt, updatedAt: null });
+        const edit = (body: string) =>
+          request(owner, `/api/comments/${first.id}`, jsonRequest('PATCH', { body }));
+        for (const body of ['', '   ', 'x'.repeat(5001)]) {
+          expect((await post(body)).status).toBe(400);
+          expect((await edit(body)).status).toBe(400);
+        }
+        vi.setSystemTime(new Date('2026-01-02T00:00:00Z'));
+        const second = await post('x'.repeat(5000));
+        expect(second.status).toBe(201);
+        vi.setSystemTime(new Date(updatedAt));
+        const edited = await readJson<Comment>(await edit('  Edited  '));
+        expect(edited).toMatchObject({ id: first.id, body: 'Edited', createdAt, updatedAt });
+        const detail = await readJson<CardDetail>(await request(owner, path));
+        expect(detail.comments).toEqual([await readJson<Comment>(second), edited]);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it.each(['removed member', 'archived card', 'deleted card', 'deleted board'])(
+      'hides the discussion even from its author after a change in access (%s)',
+      async (scenario) => {
+        const { board, path, post } = await discussion();
+        const author = await addMember(owner, board.id, member);
+        const { id } = await readJson<Comment>(await post('Note', member));
+        if (scenario === 'removed member') {
+          const url = `/api/boards/${board.id}/members/${author.id}`;
+          expect((await request(owner, url, { method: 'DELETE' })).status).toBe(204);
+        } else if (scenario === 'archived card') {
+          expect((await request(owner, path, jsonRequest('PATCH', { archived: true }))).status).toBe(204);
+        } else if (scenario === 'deleted card') {
+          expect((await request(owner, path, { method: 'DELETE' })).status).toBe(204);
+        } else {
+          // Boards have no permanent delete route. Exercise the storage cascade.
+          sqlite.prepare('DELETE FROM boards WHERE id = ?').run(board.id);
+        }
+
+        expect((await request(member, path)).status).toBe(404);
+        expect((await post('Another', member)).status).toBe(404);
+        const url = `/api/comments/${id}`;
+        expect((await request(member, url, jsonRequest('PATCH', { body: 'Edit' }))).status).toBe(404);
+        expect((await request(member, url, { method: 'DELETE' })).status).toBe(404);
+        const row = sqlite.prepare('SELECT body FROM comments WHERE id = ?').get(id);
+        expect(row).toEqual(scenario.startsWith('deleted') ? undefined : { body: 'Note' });
+      },
+    );
   });
 
   it('preserves independent archive flags, comments and file bytes across nested restores', async () => {
