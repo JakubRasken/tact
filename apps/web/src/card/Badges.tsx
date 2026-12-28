@@ -6,7 +6,7 @@ import {
   CircleCheck,
 } from 'lucide-react';
 import type { Card, Label } from '@tact/shared';
-import { displayDate, localDay, initials, ink } from './model';
+import { cardDateLabel, localDay, initials, ink } from './model';
 import s from './Badges.module.css';
 
 const avatarPalette = [
@@ -78,14 +78,7 @@ export function CardBadges({ card }: { card: Card }) {
   )
     return null;
   const overdue = card.dueDate && card.dueDate < localDay() && !card.completed;
-  const dateLabel =
-    card.startDate && card.dueDate
-      ? `${displayDate(card.startDate)} – ${displayDate(card.dueDate)}`
-      : card.dueDate
-        ? displayDate(card.dueDate)
-        : card.startDate
-          ? `Starts ${displayDate(card.startDate)}`
-          : null;
+  const dateLabel = cardDateLabel(card);
   return (
     <span className={`${s.badges} tabular`}>
       {(card.completed || dateLabel) && (
