@@ -19,6 +19,7 @@ const day = new Intl.DateTimeFormat('en-GB', {
   month: 'short',
 });
 function duration(ms: number) {
+  if (!Number.isFinite(ms)) return 'unknown';
   const minutes = Math.floor(ms / 60000);
   if (minutes < 1) return Math.max(0, Math.floor(ms / 1000)) + ' s';
   return minutes < 60
@@ -35,7 +36,8 @@ function Quota({
   old: boolean;
 }) {
   const reset = Date.parse(b.reset_at ?? '');
-  const pct = b.remaining_percent;
+  const pct = Math.min(100, Math.max(0, b.remaining_percent));
+  const label = [b.provider, b.group].filter(Boolean).join(' / ');
   const color = old
     ? 'var(--text-secondary)'
     : pct > 50
@@ -47,7 +49,8 @@ function Quota({
     <div className={s.bucket}>
       <div className={s.row}>
         <span>
-          {b.provider} / {b.group} · {b.window}
+          {label}
+          {b.window ? ' · ' + b.window : ''}
         </span>
         <strong style={{ color }}>{pct}%</strong>
       </div>
@@ -72,6 +75,9 @@ function Quota({
 export default function Agents() {
   const [time, setTime] = useState(Date.now);
   useEffect(() => {
+    document.title = 'Agents · Tact';
+  }, []);
+  useEffect(() => {
     const timer = setInterval(() => setTime(Date.now()), 1000);
     return () => clearInterval(timer);
   }, []);
@@ -92,8 +98,9 @@ export default function Agents() {
     },
   });
   const data = query.data;
-  const now = data
-    ? Date.parse(data.generated_at) + Math.max(0, time - query.dataUpdatedAt)
+  const generatedAt = data ? Date.parse(data.generated_at) : NaN;
+  const now = Number.isFinite(generatedAt)
+    ? generatedAt + Math.max(0, time - query.dataUpdatedAt)
     : time;
   const offline = query.isError || time - query.dataUpdatedAt > 90000;
   return (
@@ -104,7 +111,14 @@ export default function Agents() {
         </Link>
         <header className={s.row}>
           <h1>Agents</h1>
-          <button disabled={query.isFetching} onClick={() => query.refetch()}>
+          <button
+            type="button"
+            disabled={query.isFetching}
+            onClick={() => {
+              approve.reset();
+              void query.refetch();
+            }}
+          >
             <RefreshCw size={15} /> Refresh
           </button>
         </header>
@@ -127,18 +141,14 @@ export default function Agents() {
               const age = now - Date.parse(r.quota_checked_at ?? '');
               const old = offline || !Number.isFinite(age) || age >= 600000;
               const beat = now - Date.parse(r.last_heartbeat_at);
+              const staleBeat =
+                r.stale || !Number.isFinite(beat) || beat >= 600000;
               return (
                 <section className={s.runner} key={r.name}>
-                  <div
-                    className={s.info}
-                    data-old={offline || r.stale || beat >= 600000}
-                  >
+                  <div className={s.info} data-old={offline || staleBeat}>
                     <h3>{r.name}</h3>
                     <span>
-                      {r.stale || beat >= 600000
-                        ? 'Stale heartbeat'
-                        : 'Heartbeat'}{' '}
-                      ·{' '}
+                      {staleBeat ? 'Stale heartbeat' : 'Heartbeat'} ·{' '}
                       {Number.isFinite(beat)
                         ? duration(beat) + ' ago'
                         : 'unknown'}
@@ -159,11 +169,20 @@ export default function Agents() {
                           ' old'
                         : 'Quota unavailable'}
                     </span>
-                    <div className={s.buckets}>
-                      {r.quota.map((b, i) => (
-                        <Quota key={i} bucket={b} old={old} now={now} />
-                      ))}
-                    </div>
+                    {r.quota.length > 0 ? (
+                      <div className={s.buckets}>
+                        {r.quota.map((b, i) => (
+                          <Quota
+                            key={`${b.provider}:${b.group}:${b.window}:${i}`}
+                            bucket={b}
+                            old={old}
+                            now={now}
+                          />
+                        ))}
+                      </div>
+                    ) : (
+                      Number.isFinite(age) && <p>No quota buckets reported</p>
+                    )}
                   </div>
                 </section>
               );
@@ -209,6 +228,7 @@ export default function Agents() {
                         )}
                         {i === 0 && (
                           <button
+                            type="button"
                             disabled={offline || approve.isPending}
                             onClick={() => {
                               if (
