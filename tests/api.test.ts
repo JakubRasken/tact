@@ -366,6 +366,34 @@ describe('Tact API', () => {
     sqlite.close();
   });
 
+  it('returns a JSON error for an unknown API route', async () => {
+    const response = await request('owner@example.com', '/api/unknown');
+    expect(response.status).toBe(404);
+    expect(await response.json()).toEqual({
+      error: { code: 'NOT_FOUND', message: 'Not found.' },
+    });
+  });
+
+  it.each([
+    ['/api/me', 'Unable to load account.'],
+    ['/api/boards', 'Something went wrong.'],
+  ])('keeps database failures private on %s', async (path, message) => {
+    const spy = vi.spyOn(database, 'prepare').mockImplementation(() => {
+      throw new Error('Internal database details');
+    });
+    try {
+      const response = await request('owner@example.com', path);
+      expect(spy).toHaveBeenCalled();
+      expect(response.status).toBe(500);
+      expect(response.headers.get('Cache-Control')).toBe('private, no-store');
+      expect(await response.json()).toEqual({
+        error: { code: 'INTERNAL_ERROR', message },
+      });
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
   it('rejects unauthenticated production requests and spoofed identities', async () => {
     const unauthorized = await app.request(
       'http://localhost/api/me',
