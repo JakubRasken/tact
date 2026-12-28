@@ -176,6 +176,7 @@ export const checklistItems = sqliteTable(
   },
   (t) => [
     index('checklist_order_idx').on(t.cardId, t.position),
+    index('checklist_completed_idx').on(t.cardId, t.completed),
     index('checklist_items_group_idx').on(t.checklistId, t.position),
   ],
 );

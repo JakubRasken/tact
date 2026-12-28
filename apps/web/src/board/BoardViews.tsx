@@ -1,4 +1,5 @@
-import { useState } from 'react';
+import { calendarCards, tableRows } from './selectors';
+import { useMemo, useState } from 'react';
 import type { BoardDetail, Card } from '@tact/shared';
 import {
   CheckCircle2,
@@ -17,16 +18,12 @@ interface ViewProps {
   onToggleComplete?: (card: Card) => void;
 }
 
-type TableRow = { card: Card; listTitle: string };
-
 export function BoardTableView({
   board,
   onOpenCard,
   onToggleComplete,
 }: ViewProps) {
-  const rows: TableRow[] = board.lists.flatMap((list) =>
-    list.cards.map((card) => ({ card, listTitle: list.title })),
-  );
+  const rows = useMemo(() => tableRows(board), [board]);
   const today = localDay();
 
   return (
@@ -151,19 +148,7 @@ export function BoardCalendarView({ board, onOpenCard }: ViewProps) {
   const daysInMonth = new Date(year, month + 1, 0).getDate();
   const today = localDay();
 
-  const byDate = new Map<string, Array<{ card: Card; listTitle: string }>>();
-  let unscheduled = 0;
-  for (const list of board.lists) {
-    for (const card of list.cards) {
-      if (!card.dueDate) {
-        unscheduled++;
-        continue;
-      }
-      const listBucket = byDate.get(card.dueDate) ?? [];
-      listBucket.push({ card, listTitle: list.title });
-      byDate.set(card.dueDate, listBucket);
-    }
-  }
+  const { byDate, unscheduled } = useMemo(() => calendarCards(board), [board]);
 
   const cells: Array<{ date: string; day: number } | null> = [
     ...Array.from({ length: firstWeekday }, () => null),
@@ -232,7 +217,7 @@ export function BoardCalendarView({ board, onOpenCard }: ViewProps) {
             >
               <span className={`${s.calDay} tabular`}>{cell.day}</span>
               <div className={s.calEvents}>
-                {(byDate.get(cell.date) ?? []).map(({ card }) => (
+                {(byDate.get(cell.date) ?? []).map((card) => (
                   <button
                     key={card.id}
                     type="button"

@@ -1,3 +1,4 @@
+import { chunk } from '../lib/chunk';
 import { Hono } from 'hono';
 import {
   and,
@@ -234,14 +235,6 @@ listRoutes.patch('/lists/:id/move', async (c) => {
   };
   return c.json(updated, 200);
 });
-
-function chunk<T>(items: readonly T[], size: number): T[][] {
-  const out: T[][] = [];
-  for (let i = 0; i < items.length; i += size) {
-    out.push(items.slice(i, i + size));
-  }
-  return out;
-}
 
 listRoutes.post('/lists/:id/restore', async (c) => {
   const listId = c.req.param('id');
