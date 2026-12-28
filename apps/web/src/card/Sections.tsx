@@ -209,13 +209,17 @@ function ChecklistBlock({
             className={s.inlineTitleForm}
             onSubmit={async (e) => {
               e.preventDefault();
+              const nextTitle = editingTitle.trim();
+              if (!nextTitle || nextTitle === group.title) {
+                setEditingTitle(undefined);
+                return;
+              }
               if (
-                editingTitle.trim() &&
-                (await write({
+                await write({
                   path: '/checklists/' + group.id,
                   method: 'PATCH',
-                  body: { title: editingTitle.trim() },
-                }))
+                  body: { title: nextTitle },
+                })
               ) {
                 setEditingTitle(undefined);
               }
@@ -227,6 +231,12 @@ function ChecklistBlock({
               maxLength={200}
               value={editingTitle}
               onChange={(e) => setEditingTitle(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Escape') {
+                  e.preventDefault();
+                  setEditingTitle(undefined);
+                }
+              }}
               onBlur={() => setEditingTitle(undefined)}
             />
           </form>

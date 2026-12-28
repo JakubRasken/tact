@@ -23,7 +23,7 @@ const tooLarge = (c: Ctx) =>
 const unavailable = (c: Ctx) =>
   c.json(apiError('STORAGE_ERROR', 'File storage is unavailable.'), 503);
 
-const SAFE_IMAGE_TYPES = new Set([
+export const SAFE_IMAGE_TYPES = new Set([
   'image/png',
   'image/jpeg',
   'image/webp',
@@ -90,7 +90,9 @@ attachmentRoutes.post(
       userId: user.id,
       objectKey,
       filename: safeName(file.name),
-      contentType: file.type.slice(0, 128) || 'application/octet-stream',
+      contentType:
+        file.type.split(';')[0].trim().toLowerCase().slice(0, 128) ||
+        'application/octet-stream',
       size: file.size,
       createdAt: new Date().toISOString(),
     };
@@ -115,7 +117,11 @@ attachmentRoutes.post(
       }
       throw error;
     }
-    c.executionCtx.waitUntil(cleanup(db, c.env.ATTACHMENTS));
+    try {
+      c.executionCtx.waitUntil(cleanup(db, c.env.ATTACHMENTS));
+    } catch {
+      await cleanup(db, c.env.ATTACHMENTS);
+    }
     return c.json(publicAttachment(row), 201);
   },
 );
@@ -134,7 +140,12 @@ attachmentRoutes.get('/attachments/:id/download', async (c) => {
   const found = await authorizedAttachment(c, c.req.param('id'));
   if (!found) return missing(c);
   if (!c.env.ATTACHMENTS) return unavailable(c);
-  const object = await c.env.ATTACHMENTS.get(found.file.objectKey);
+  let object: R2ObjectBody | null;
+  try {
+    object = await c.env.ATTACHMENTS.get(found.file.objectKey);
+  } catch {
+    return unavailable(c);
+  }
   if (!object) return missing(c);
   return new Response(object.body, {
     headers: {
@@ -153,7 +164,12 @@ attachmentRoutes.get('/attachments/:id/preview', async (c) => {
   if (!found || !SAFE_IMAGE_TYPES.has(found.file.contentType))
     return missing(c);
   if (!c.env.ATTACHMENTS) return unavailable(c);
-  const object = await c.env.ATTACHMENTS.get(found.file.objectKey);
+  let object: R2ObjectBody | null;
+  try {
+    object = await c.env.ATTACHMENTS.get(found.file.objectKey);
+  } catch {
+    return unavailable(c);
+  }
   if (!object) return missing(c);
   return new Response(object.body, {
     headers: {
@@ -169,7 +185,18 @@ attachmentRoutes.get('/attachments/:id/preview', async (c) => {
 attachmentRoutes.delete('/attachments/:id', async (c) => {
   const found = await authorizedAttachment(c, c.req.param('id'));
   if (!found) return missing(c);
-  await found.db.delete(attachments).where(eq(attachments.id, found.file.id));
+  await found.db.batch([
+    found.db
+      .update(cards)
+      .set({ coverAttachmentId: null, updatedAt: new Date().toISOString() })
+      .where(
+        and(
+          eq(cards.id, found.file.cardId),
+          eq(cards.coverAttachmentId, found.file.id),
+        ),
+      ),
+    found.db.delete(attachments).where(eq(attachments.id, found.file.id)),
+  ]);
   await cleanup(found.db, c.env.ATTACHMENTS);
   return c.body(null, 204);
 });
