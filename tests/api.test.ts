@@ -1110,6 +1110,27 @@ describe('Tact API', () => {
     expect(detailAfter.assigneeIds).toEqual([ownerUser.id]);
   });
 
+  it('reports a missing card when it disappears during PATCH', async () => {
+    const owner = 'owner@example.invalid';
+    const board = await createBoard(owner, 'Race');
+    const list = await createList(owner, board.id, 'Todo');
+    const card = await createCard(owner, list.id, 'Original');
+    const prepare = database.prepare.bind(database);
+    let deleted = false;
+    database.prepare = (query) => {
+      if (!deleted && /update "?cards"? set/i.test(query)) {
+        sqlite.prepare('DELETE FROM cards WHERE id = ?').run(card.id);
+        deleted = true;
+      }
+      return prepare(query);
+    };
+
+    const response = await request(owner, `/api/cards/${card.id}`,
+      jsonRequest('PATCH', { title: 'Edited' }));
+    expect(deleted).toBe(true);
+    await expectError(response, 404, 'NOT_FOUND', 'Card not found.');
+  });
+
   it('prevents removed board members from being assigned during concurrent updates', async () => {
     const owner = 'owner@example.invalid';
     const member = 'member@example.invalid';

@@ -561,7 +561,13 @@ listRoutes.post('/lists/:id/sort', async (c) => {
   if (!list) return c.json(apiError('NOT_FOUND', 'List not found.'), 404);
 
   const activeCards = await db
-    .select()
+    .select({
+      id: cards.id,
+      title: cards.title,
+      createdAt: cards.createdAt,
+      dueDate: cards.dueDate,
+      position: cards.position,
+    })
     .from(cards)
     .where(and(eq(cards.listId, listId), isNull(cards.archivedAt)))
     .orderBy(asc(cards.position), asc(cards.id));
