@@ -2,7 +2,7 @@ import type { Overview } from '@tact/shared';
 
 type Runner = Overview['runners'][number];
 
-export const columns = ['Queued', 'Approved', 'Running', 'Done', 'Failed / Blocked'];
+export const columns = ['Todo', 'Working', 'Ready-Approve', 'Shipped'] as const;
 const clock = new Intl.DateTimeFormat('en-GB', {
   timeZone: 'Europe/Prague',
   hour: '2-digit',
@@ -59,8 +59,12 @@ export function runnerFreshness(r: Runner, now: number, offline: boolean) {
   };
 }
 
-export function inColumn(status: string, label: string) {
-  return label === 'Failed / Blocked'
-    ? status === 'failed' || status === 'blocked'
-    : status === label.toLowerCase();
+export function taskColumn(status: string): typeof columns[number] {
+  switch (status) {
+    case 'queued': return 'Ready-Approve';
+    case 'running': return 'Working';
+    case 'done': return 'Shipped';
+    // Approved tasks await a runner. Keep failures and unknown states visible.
+    default: return 'Todo';
+  }
 }
