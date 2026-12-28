@@ -382,6 +382,38 @@ describe('Card search, card details, and attachments', () => {
     sqlite.close();
   });
 
+  it('preserves independent archive flags, comments and file bytes across nested restores', async () => {
+    const owner = 'owner@example.invalid';
+    const board = await createBoard(owner, 'Archive');
+    const list = await createList(owner, board.id, 'Ideas');
+    const card = await createCard(owner, list.id, 'Draft');
+    const path = `/api/cards/${card.id}`;
+    const comment = await request(owner, path + '/comments', jsonRequest('POST', { body: 'Keep me' }));
+    expect(comment.status).toBe(201);
+    const { id } = await readJson<{ id: string }>(comment);
+    const upload = await uploadAttachment(owner, card.id, 'draft.txt', 'original bytes', 'text/plain');
+    expect(upload.status).toBe(201);
+    const file = await readJson<Attachment>(upload);
+    const download = `/api/attachments/${file.id}/download`;
+    const paths = [path, `/api/lists/${list.id}`, `/api/boards/${board.id}`];
+    const active = await createCard(owner, list.id, 'Active');
+    const activePath = `/api/cards/${active.id}`;
+    for (const resource of paths) {
+      expect((await request(owner, resource, jsonRequest('PATCH', { archived: true }))).status).toBe(204);
+    }
+    expect((await request(owner, `/api/boards/${board.id}`)).status).toBe(404);
+    for (const resource of paths.reverse()) {
+      expect((await request(owner, activePath)).status).toBe(resource === path ? 200 : 404);
+      expect((await request(owner, path)).status).toBe(404);
+      expect((await request(owner, download)).status).toBe(404);
+      expect((await request(owner, resource + '/restore', { method: 'POST' })).status).toBe(200);
+    }
+    const detail = await readJson<CardDetail>(await request(owner, path));
+    expect(detail.comments).toMatchObject([{ id, body: 'Keep me' }]);
+    expect(detail.attachments.map(item => item.id)).toEqual([file.id]);
+    expect(await (await request(owner, download)).text()).toBe('original bytes');
+  });
+
   it('searches across accessible boards, paginates results, and validates queries', async () => {
     const owner = 'owner@example.invalid';
     const member = 'member@example.invalid';

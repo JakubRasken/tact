@@ -855,6 +855,114 @@ describe('Tact API', () => {
     })));
   });
 
+  it.each(['cards', 'lists'] as const)('keeps strict %s order through midpoint exhaustion', async (kind) => {
+    const owner = 'owner@example.invalid';
+    const board = await createBoard(owner, 'Ordering');
+    const parent = kind === 'cards' ? await createList(owner, board.id, 'Target') : board;
+    const create = kind === 'cards' ? createCard : createList;
+    const a = await create(owner, parent.id, 'A');
+    let middle = await create(owner, parent.id, 'B');
+    let tail = await create(owner, parent.id, 'C');
+    const move = (item: ListBody | CardBody, next: string) =>
+      request(owner, `/api/${kind}/${item.id}/move`, jsonRequest('PATCH', kind === 'cards'
+        ? { listId: parent.id, previousCardId: a.id, nextCardId: next }
+        : { previousListId: a.id, nextListId: next }));
+    const state = () => request(owner, `/api/boards/${board.id}`).then(
+      readJson<{ lists: Array<ListBody & { cards: CardBody[] }> }>,
+    );
+    // Repeatedly halve the same gap past the 52-bit mantissa.
+    for (let i = 0; i < 55; i++) {
+      expect((await move(tail, middle.id)).status).toBe(200);
+      [middle, tail] = [tail, middle];
+      const { lists } = await state();
+      const rows = kind === 'cards' ? lists[0].cards : lists;
+      expect(rows.map(row => row.id)).toEqual([a.id, middle.id, tail.id]);
+      expect(rows[0].position).toBeLessThan(rows[1].position);
+      expect(rows[1].position).toBeLessThan(rows[2].position);
+    }
+    if (kind === 'cards') {
+      const source = await createList(owner, board.id, 'Source');
+      const incoming = await createCard(owner, source.id, 'D');
+      expect((await move(incoming, middle.id)).status).toBe(200);
+      expect((await move(tail, middle.id)).status).toBe(409);
+      const copy = await request(owner, `/api/lists/${parent.id}/copy`, { method: 'POST' });
+      expect(copy.status).toBe(201);
+      const { lists } = await state();
+      expect(lists[1].cards).toEqual([]);
+      for (const list of [lists[0], lists[2]]) {
+        expect(list.cards.map(row => row.title)).toEqual(['A', 'D', 'C', 'B']);
+      }
+    }
+  });
+
+  it.each([
+    ['cards', 'source'], ['cards', 'sibling'],
+    ['lists', 'source'], ['lists', 'sibling'],
+  ] as const)('rejects a stale %s rebalance when the %s changed', async (kind, changed) => {
+    const owner = 'owner@example.invalid';
+    const board = await createBoard(owner, 'Race');
+    const parent = kind === 'cards' ? await createList(owner, board.id, 'Target') : board;
+    const create = kind === 'cards' ? createCard : createList;
+    const a = await create(owner, parent.id, 'A');
+    const b = await create(owner, parent.id, 'B');
+    const c = await create(owner, parent.id, 'C');
+    const position = sqlite.prepare(`UPDATE ${kind} SET position = ? WHERE id = ?`);
+    position.run(1, a.id);
+    position.run(1 + Number.EPSILON, b.id);
+    const prepare = database.prepare.bind(database);
+    let raced = false;
+    database.prepare = (query) => {
+      if (!raced && new RegExp('update [" ]*' + kind, 'i').test(query)) {
+        raced = true;
+        position.run(5000, changed === 'source' ? c.id : b.id);
+      }
+      return prepare(query);
+    };
+    const response = await request(owner, `/api/${kind}/${c.id}/move`, jsonRequest('PATCH',
+      kind === 'cards' ? { listId: parent.id, previousCardId: a.id, nextCardId: b.id }
+        : { previousListId: a.id, nextListId: b.id }));
+    expect(raced).toBe(true);
+    expect(response.status).toBe(409);
+    expect(sqlite.prepare(`SELECT position FROM ${kind} ORDER BY position`).all()
+      .map(row => row.position)).toEqual([1, changed === 'source' ? 1 + Number.EPSILON : c.position, 5000]);
+  });
+
+  it('rejects missing parents and cross-board writes even for a common owner', async () => {
+    const owner = 'owner@example.invalid';
+    const first = await createBoard(owner, 'First');
+    const second = await createBoard(owner, 'Second');
+    const source = await createList(owner, first.id, 'Source');
+    const target = await createList(owner, second.id, 'Target');
+    const card = await createCard(owner, source.id, 'Stay here');
+    for (const [path, method, body, status] of [
+      ['boards/missing/lists', 'POST', { title: 'Lost' }, 404],
+      ['lists/missing/cards', 'POST', { title: 'Lost' }, 404],
+      [`cards/${card.id}/move`, 'PATCH', { listId: 'missing', previousCardId: null, nextCardId: null }, 404],
+      [`cards/${card.id}/move`, 'PATCH', { listId: target.id, previousCardId: null, nextCardId: null }, 409],
+      [`cards/${card.id}/copy`, 'POST', { listId: target.id }, 409],
+      [`lists/${source.id}/move-cards`, 'POST', { targetListId: target.id }, 409],
+    ] as const) {
+      expect((await request(owner, '/api/' + path, jsonRequest(method, body))).status, path).toBe(status);
+    }
+    expect(sqlite.prepare('SELECT id, list_id FROM cards').all()).toEqual([{ id: card.id, list_id: source.id }]);
+    expect(sqlite.prepare('PRAGMA foreign_key_check').all()).toEqual([]);
+  });
+
+  it('merges disjoint edits but currently accepts both stale title writes', async () => {
+    const owner = 'owner@example.invalid';
+    const board = await createBoard(owner, 'Edits');
+    const list = await createList(owner, board.id, 'List');
+    const card = await createCard(owner, list.id, 'Original');
+    const path = `/api/cards/${card.id}`;
+    const edit = (body: object) => request(owner, path, jsonRequest('PATCH', body));
+    const responses = await Promise.all([edit({ title: 'First' }), edit({ description: 'Kept' })]);
+    expect(responses.map(r => r.status)).toEqual([200, 200]);
+    expect(await (await request(owner, path)).json()).toMatchObject({ title: 'First', description: 'Kept' });
+    // Characterize the unversioned API until a conflict policy is selected.
+    expect((await edit({ title: card.title + ' revised' })).status).toBe(200);
+    expect(await (await request(owner, path)).json()).toMatchObject({ title: 'Original revised', description: 'Kept' });
+  });
+
   it('supports list copy, sort, move-cards, archive-cards, and card copy', async () => {
     const owner = 'owner@example.invalid';
     const board = await createBoard(owner, 'Power Ops');

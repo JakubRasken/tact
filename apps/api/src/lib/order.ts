@@ -58,3 +58,46 @@ export function computePlacement(siblings: readonly Sibling[], index: number) {
   }
   throw new RangeError('Position outside supported range');
 }
+
+// A batch of independent UPDATEs can shift siblings even when the moving row
+// no longer matches. UPDATE FROM selects the entire write set before writing.
+// Bind the snapshots as JSON to stay below D1's parameter limit.
+export async function applyRebalance(
+  db: D1Database,
+  table: 'cards' | 'lists',
+  source: Sibling,
+  sourceParent: string,
+  targetParent: string,
+  siblings: readonly Sibling[],
+  placement: ReturnType<typeof computePlacement>,
+  now: string,
+) {
+  const parent = table === 'cards' ? 'list_id' : 'board_id';
+  const writes = [{ id: source.id, position: placement.position }, ...placement.rebalanced];
+  const result = await db.prepare(`
+    UPDATE ${table}
+    SET ${parent} = ?, position = json_extract(plan.value, '$.position'), updated_at = ?
+    FROM json_each(?) AS plan
+    WHERE ${table}.id = json_extract(plan.value, '$.id')
+      AND EXISTS (
+        SELECT 1 FROM ${table} AS moving
+        WHERE moving.id = ? AND moving.${parent} = ?
+          AND moving.position = ? AND moving.archived_at IS NULL
+      )
+      AND (SELECT count(*) FROM ${table} AS current
+           WHERE current.${parent} = ? AND current.archived_at IS NULL AND current.id <> ?) = ?
+      AND NOT EXISTS (
+        SELECT 1 FROM json_each(?) AS expected
+        LEFT JOIN ${table} AS actual ON actual.id = json_extract(expected.value, '$.id')
+          AND actual.position = json_extract(expected.value, '$.position')
+          AND actual.${parent} = ? AND actual.archived_at IS NULL
+        WHERE actual.id IS NULL
+      )
+  `).bind(
+    targetParent, now, JSON.stringify(writes),
+    source.id, sourceParent, source.position,
+    targetParent, source.id, siblings.length,
+    JSON.stringify(siblings), targetParent,
+  ).run();
+  return result.meta.changes === writes.length;
+}
