@@ -26,7 +26,7 @@ import {
   X,
 } from 'lucide-react';
 import type { BoardDetail, Card } from '@tact/shared';
-import { api, useChange } from '../lib/api';
+import { AccessError, api, useChange } from '../lib/api';
 import {
   SmokedMenu,
   SmokedMenuRow,
@@ -99,7 +99,7 @@ export default function BoardCanvas({
       onError(error.message);
     },
     onSettled: (_, error) =>
-      error instanceof TypeError
+      error instanceof TypeError || error instanceof AccessError
         ? undefined
         : cache.invalidateQueries({ queryKey }),
   });

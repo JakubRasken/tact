@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { useMutation, useQuery } from '@tanstack/react-query';
 import { Link } from 'react-router-dom';
 import { ArrowLeft, RefreshCw } from 'lucide-react';
-import { api } from './lib/api';
+import { AccessError, api } from './lib/api';
 import {
   columns,
   duration,
@@ -71,7 +71,8 @@ export default function Agents() {
   const query = useQuery({
     queryKey: ['agents'],
     queryFn: () => api<Overview>('/agents/overview'),
-    refetchInterval: 30000,
+    refetchInterval: ({ state }) =>
+      state.error instanceof AccessError ? false : 30000,
   });
   const approve = useMutation({
     mutationFn: (id: string) =>
@@ -80,7 +81,8 @@ export default function Agents() {
         'POST',
         {},
       ),
-    onSettled: async () => {
+    onSettled: async (_, error) => {
+      if (error instanceof AccessError) return;
       await query.refetch();
     },
   });

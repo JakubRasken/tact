@@ -174,7 +174,7 @@ describe('Accessibility roles, labels, and focus styles', () => {
     expect(dialog).toContain('aria-label="Loading card"');
     expect(dialog).toContain('aria-haspopup="dialog"');
     expect(dialog).toContain("aria-expanded={popup?.panel === 'Actions'}");
-    expect(dialog).toContain("tone={error || detail.error ? 'error' : 'status'}");
+    expect(dialog).toContain("tone={error || warning ? 'error' : 'status'}");
     expect(sections).toContain('aria-label="Comments"');
     expect(sections).toContain('aria-pressed={hideChecked}');
     expect(sections).toContain(

@@ -32,7 +32,7 @@ import {
   Table2,
   Users,
 } from 'lucide-react';
-import { api, client } from './lib/api';
+import { AccessError, api, client } from './lib/api';
 import { Actions, Toast } from './components/Controls';
 import { Editor, type Edit } from './components/Editor';
 import { Share } from './components/Share';
@@ -149,9 +149,11 @@ function Workspace() {
     () => (board ? filterBoard(board, filter, today) : undefined),
     [board, filter, today],
   );
+  // Keep the dialog mounted during an access failure so local drafts survive.
+  const dialogBoard = current.error instanceof AccessError ? current.data : board;
   const card = useMemo(
-    () => (board && cardId ? findBoardCard(board, cardId) : undefined),
-    [board, cardId],
+    () => (dialogBoard && cardId ? findBoardCard(dialogBoard, cardId) : undefined),
+    [dialogBoard, cardId],
   );
   const failure = me.error ?? boards.error ?? current.error;
 
@@ -561,15 +563,16 @@ function Workspace() {
           }}
         />
       )}
-      {card && board && me.data && (
+      {card && dialogBoard && me.data && (
         <Suspense fallback={null}>
           <CardDialog
             key={card.id}
-            board={board}
+            board={dialogBoard}
+            accessError={failure instanceof AccessError ? failure : undefined}
             card={card}
             openComments={location.state?.comments === true}
             user={me.data}
-            close={() => navigate('/boards/' + board.id, { replace: true })}
+            close={() => navigate('/boards/' + dialogBoard.id, { replace: true })}
           />
         </Suspense>
       )}

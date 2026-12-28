@@ -29,6 +29,7 @@ import {
 import s from './Card.module.css';
 
 interface Props {
+  accessError?: Error;
   board: BoardDetail;
   card: Card;
   user: User;
@@ -239,6 +240,7 @@ function Properties() {
 
 export default function CardDialog({
   board,
+  accessError,
   card: summary,
   openComments,
   user,
@@ -260,6 +262,9 @@ export default function CardDialog({
     gcTime: 0,
   });
   const card = detail.data;
+  const [dismissed, setDismissed] = useState<Error>();
+  const refreshError = detail.error ?? accessError;
+  const warning = refreshError !== dismissed ? refreshError?.message : undefined;
   const change = useMutation({
     scope: { id: summary.id },
     mutationFn: async ({ path: target, method = 'PATCH', body }: Write) => {
@@ -502,14 +507,14 @@ export default function CardDialog({
                 <Comments hide={() => setShowComments(false)} />
               </div>
             </div>
-            {(error || detail.error || notice) && (
+            {(error || warning || notice) && (
               <Toast
-                tone={error || detail.error ? 'error' : 'status'}
-                message={error || detail.error?.message || notice}
+                tone={error || warning ? 'error' : 'status'}
+                message={error || warning || notice}
                 close={() => {
                   if (error) setError('');
-                  else if (notice) setNotice('');
-                  else close();
+                  else if (warning) setDismissed(refreshError ?? undefined);
+                  else setNotice('');
                 }}
               />
             )}

@@ -37,6 +37,8 @@ function apiErrorMessage(data: unknown): string | undefined {
   return first ?? message;
 }
 
+export class AccessError extends Error {}
+
 export async function api<T>(
   path: string,
   method = 'GET',
@@ -53,6 +55,12 @@ export async function api<T>(
   });
   if (res.status === 204) return undefined as T;
   const data: unknown = await res.json().catch(() => null);
+  if (res.status === 401)
+    throw new AccessError('Sign in again. Copy any unsaved text before reloading.');
+  if (res.status === 403)
+    throw new AccessError(
+      apiErrorMessage(data) || 'You do not have permission for this action.',
+    );
   if (!res.ok || !data) {
     throw new Error(apiErrorMessage(data) ?? 'Unable to reach Tact.');
   }
