@@ -820,6 +820,25 @@ describe('Card search, card details, and attachments', () => {
     }
   });
 
+  it('accepts exactly 10 MiB without using the filename for storage or preview eligibility', async () => {
+    const owner = 'owner@example.invalid';
+    const board = await createBoard(owner, 'Files');
+    const list = await createList(owner, board.id, 'Assets');
+    const card = await createCard(owner, list.id, 'Upload');
+    const response = await uploadAttachment(
+      owner,
+      card.id,
+      '../../photo.png',
+      new Uint8Array(MAX_ATTACHMENT_BYTES),
+      'application/octet-stream',
+    );
+    expect(response.status).toBe(201);
+    const file = await readJson<Attachment>(response);
+    expect(file.size).toBe(MAX_ATTACHMENT_BYTES);
+    expect([...bucket.objects.keys()]).toEqual([`cards/${card.id}/${file.id}`]);
+    expect((await request(owner, `/api/attachments/${file.id}/preview`)).status).toBe(404);
+  });
+
   it('keeps mislabeled images download-only, including legacy previews', async () => {
     const owner = 'owner@example.invalid';
     const board = await createBoard(owner, 'Files');
