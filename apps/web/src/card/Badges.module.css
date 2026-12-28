@@ -100,3 +100,12 @@
   background: var(--success-soft);
   color: var(--success);
 }
+
+@media (max-width: 850px) and (pointer: coarse) {
+  .badges [data-comments-shortcut] {
+    min-height: 32px;
+    padding: 0 8px;
+    color: var(--text-primary);
+    background: color-mix(in srgb, currentColor 9%, transparent);
+  }
+}
