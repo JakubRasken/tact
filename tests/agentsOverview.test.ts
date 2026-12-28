@@ -28,13 +28,92 @@ it.each([
   expect(quotaReset(end, Date.parse(start))).toEqual({ time, countdown });
 });
 
-it('omits a missing reset instead of counting from the epoch', () => {
+it.each([
+  ['2026-06-15T10:00:00.001Z', '2026-06-15T10:01:00.000Z', '12:01', 'in 59 s'],
+  ['2026-06-15T10:00:59Z', '2026-06-15T10:01:00Z', '12:01', 'in 1 s'],
+  ['2026-06-15T10:00:59.500Z', '2026-06-15T10:01:00.000Z', '12:01', 'in 0 s'],
+  ['2026-06-15T10:00:00Z', '2026-06-15T10:01:00Z', '12:01', 'in 1 min'],
+  ['2026-06-15T10:00:00Z', '2026-06-15T12:00:00+02:00', '12:00', 'awaiting update'],
+  ['2026-06-15T10:00:00.001Z', '2026-06-15T10:00:00.000Z', '12:00', 'awaiting update'],
+  ['2026-06-15T22:05:00Z', '2026-06-15T21:55:00Z', '15 Jun 23:55', 'awaiting update'],
+  ['2026-12-31T23:05:00Z', '2026-12-31T22:55:00Z', '31 Dec 2026 23:55', 'awaiting update'],
+])('handles sub-minute, exact-now and expired resets from %s to %s', (start, end, time, countdown) => {
+  expect(quotaReset(end, Date.parse(start))).toEqual({ time, countdown });
+});
+
+it.each([
+  ['2026-06-15T10:00:00.001Z', '2026-06-15T11:00:00.000Z', '13:00', 'in 59 min'],
+  ['2026-06-15T10:30:00Z', '2026-06-15T11:30:00Z', '13:30', 'in 1 h 0 min'],
+  ['2026-06-15T10:30:00Z', '2026-06-15T11:31:00Z', '13:31', 'in 1 h 1 min'],
+  ['2026-06-15T21:59:30Z', '2026-06-15T22:00:00Z', '16 Jun 00:00', 'in 30 s'],
+  ['2026-01-15T22:59:30Z', '2026-01-15T23:00:00Z', '16 Jan 00:00', 'in 30 s'],
+  ['2026-01-15T23:10:00Z', '2026-01-16T00:10:00Z', '01:10', 'in 1 h 0 min'],
+  ['2026-06-15T19:30:00Z', '2026-06-16T00:30:00Z', '16 Jun 02:30', 'in 5 h 0 min'],
+  ['2026-06-15T10:00:00.001Z', '2026-06-16T10:00:00.000Z', '16 Jun 12:00', 'in 23 h 59 min'],
+  ['2026-06-15T10:00:00Z', '2026-06-16T10:00:00Z', '16 Jun 12:00', 'in 24 h 0 min'],
+  ['2026-06-15T10:00:00Z', '2026-06-22T10:00:00Z', '22 Jun 12:00', 'in 168 h 0 min'],
+  ['2028-02-28T22:00:00Z', '2028-02-29T03:00:00Z', '29 Feb 04:00', 'in 5 h 0 min'],
+  ['2026-12-31T22:30:00Z', '2026-12-31T23:30:00Z', '1 Jan 2027 00:30', 'in 1 h 0 min'],
+  ['2026-12-28T10:00:00Z', '2027-01-04T10:00:00Z', '4 Jan 2027 11:00', 'in 168 h 0 min'],
+])('handles hour, day, month, year and weekly boundaries from %s to %s', (start, end, time, countdown) => {
+  expect(quotaReset(end, Date.parse(start))).toEqual({ time, countdown });
+});
+
+it.each([
+  ['2026-03-29T00:59:30Z', '2026-03-29T01:00:00Z', '03:00', 'in 30 s'],
+  ['2026-03-28T22:30:00Z', '2026-03-29T03:30:00Z', '29 Mar 05:30', 'in 5 h 0 min'],
+  ['2026-03-22T11:00:00Z', '2026-03-29T10:00:00Z', '29 Mar 12:00', 'in 167 h 0 min'],
+  ['2026-10-25T00:59:30Z', '2026-10-25T01:00:00Z', '02:00', 'in 30 s'],
+  ['2026-10-24T22:00:00Z', '2026-10-25T03:00:00Z', '04:00', 'in 5 h 0 min'],
+  ['2026-10-18T10:00:00Z', '2026-10-25T11:00:00Z', '25 Oct 12:00', 'in 169 h 0 min'],
+  ['2026-01-15T12:30:00Z', '2026-01-15T08:00:00-05:00', '14:00', 'in 30 min'],
+  ['2026-07-15T10:00:00Z', '2026-07-15T20:30:00+09:00', '13:30', 'in 1 h 30 min'],
+])('renders Europe/Prague DST transitions and offsets from %s to %s', (start, end, time, countdown) => {
+  expect(quotaReset(end, Date.parse(start))).toEqual({ time, countdown });
+});
+
+it('omits missing, blank and invalid resets instead of counting from the epoch', () => {
   expect(quotaReset(null, now)).toBeNull();
+  expect(quotaReset('', now)).toBeNull();
+  expect(quotaReset('not-a-timestamp', now)).toBeNull();
 });
 
 it('floors elapsed units and keeps multi-day durations in hours', () => {
-  expect([NaN, -1, 59_999, 60_000, 3_599_999, 90_060_000].map(duration))
-    .toEqual(['unknown', '0 s', '59 s', '1 min', '59 min', '25 h 1 min']);
+  expect([
+    NaN,
+    Infinity,
+    -Infinity,
+    -1,
+    0,
+    999,
+    1_000,
+    59_999,
+    60_000,
+    3_599_999,
+    3_600_000,
+    3_660_000,
+    86_399_999,
+    86_400_000,
+    90_060_000,
+    604_800_000,
+  ].map(duration)).toEqual([
+    'unknown',
+    'unknown',
+    'unknown',
+    '0 s',
+    '0 s',
+    '0 s',
+    '1 s',
+    '59 s',
+    '1 min',
+    '59 min',
+    '1 h 0 min',
+    '1 h 1 min',
+    '23 h 59 min',
+    '24 h 0 min',
+    '25 h 1 min',
+    '168 h 0 min',
+  ]);
 });
 
 const runner = {
@@ -67,10 +146,117 @@ it('preserves only reported providers and windows, including Command Code', () =
   expect(runners[1].quota[1].reset_at).toBeNull();
 });
 
+it('formats agy profiles, codex and commandcode across 5h and weekly windows', () => {
+  const { runners } = OverviewSchema.parse({
+    generated_at: at,
+    tasks: [],
+    runners: [
+      {
+        ...runner,
+        quota: [
+          {
+            provider: 'agy',
+            group: 'work',
+            window: '5h',
+            remaining_percent: 0,
+            reset_at: '2026-03-29T00:30:45Z',
+          },
+          {
+            provider: 'agy',
+            group: 'work',
+            window: 'weekly',
+            remaining_percent: 100,
+            reset_at: '2026-04-05T00:30:00Z',
+          },
+          {
+            provider: 'agy',
+            group: 'personal',
+            window: '5h',
+            remaining_percent: 50,
+            reset_at: null,
+          },
+          {
+            provider: 'codex',
+            group: 'gpt',
+            window: '5h',
+            remaining_percent: 0,
+            reset_at: '2026-03-29T05:30:00Z',
+          },
+          {
+            provider: 'codex',
+            group: 'gpt',
+            window: 'weekly',
+            remaining_percent: 100,
+          },
+          {
+            provider: 'commandcode',
+            group: '',
+            window: '5h',
+            remaining_percent: 20,
+            reset_at: '2026-03-29T00:30:00Z',
+          },
+          {
+            provider: 'commandcode',
+            group: '',
+            window: 'weekly',
+            remaining_percent: 100,
+            reset_at: null,
+          },
+        ],
+      },
+    ],
+  });
+
+  const quota = runners[0].quota;
+  expect(quota.map(quotaBar)).toEqual([
+    { label: 'agy / work · 5h', pct: 0, percent: '0%' },
+    { label: 'agy / work · weekly', pct: 100, percent: '100%' },
+    { label: 'agy / personal · 5h', pct: 50, percent: '50%' },
+    { label: 'codex / gpt · 5h', pct: 0, percent: '0%' },
+    { label: 'codex / gpt · weekly', pct: 100, percent: '100%' },
+    { label: 'commandcode · 5h', pct: 20, percent: '20%' },
+    { label: 'commandcode · weekly', pct: 100, percent: '100%' },
+  ]);
+  expect(quota.map(b => quotaReset(b.reset_at, now))).toEqual([
+    { time: '01:30', countdown: 'in 45 s' },
+    { time: '5 Apr 02:30', countdown: 'in 168 h 0 min' },
+    null,
+    { time: '07:30', countdown: 'in 5 h 0 min' },
+    null,
+    { time: '01:30', countdown: 'awaiting update' },
+    null,
+  ]);
+});
+
 it('clamps bar widths and labels together without rounding fractional quota', () => {
-  expect([-1, 42.5, 101].map(remaining_percent =>
-    quotaBar({ ...bucket, remaining_percent }).percent,
-  )).toEqual(['0%', '42.5%', '100%']);
+  expect([-1, 0, 19.9, 20, 42.5, 50, 100, 101].map(remaining_percent => {
+    const { pct, percent } = quotaBar({ ...bucket, remaining_percent });
+    return { pct, percent };
+  })).toEqual([
+    { pct: 0, percent: '0%' },
+    { pct: 0, percent: '0%' },
+    { pct: 19.9, percent: '19.9%' },
+    { pct: 20, percent: '20%' },
+    { pct: 42.5, percent: '42.5%' },
+    { pct: 50, percent: '50%' },
+    { pct: 100, percent: '100%' },
+    { pct: 100, percent: '100%' },
+  ]);
+});
+
+it('validates schema percent and reset_at boundaries', () => {
+  const withBucket = (overrides: Record<string, unknown>) =>
+    OverviewSchema.safeParse({
+      generated_at: at,
+      tasks: [],
+      runners: [{ ...runner, quota: [{ ...bucket, remaining_percent: 50, ...overrides }] }],
+    });
+
+  expect(withBucket({ remaining_percent: 0, reset_at: null }).success).toBe(true);
+  expect(withBucket({ remaining_percent: 100, reset_at: '2026-03-29T03:30:00+02:00' }).success).toBe(true);
+  expect(withBucket({ remaining_percent: -0.1 }).success).toBe(false);
+  expect(withBucket({ remaining_percent: 100.1 }).success).toBe(false);
+  expect(withBucket({ reset_at: 'not-a-timestamp' }).success).toBe(false);
 });
 
 it('ages heartbeat and quota independently at exactly ten minutes', () => {
