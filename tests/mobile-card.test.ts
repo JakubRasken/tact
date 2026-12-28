@@ -49,11 +49,11 @@ it('gives the stacked touch shortcut a larger visible tap target', () => {
 
 it('keeps the card editor mounted and dismisses refresh warnings without closing it', () => {
   const app = cardSource('../App.tsx');
-  expect(app).toContain('current.error instanceof AccessError ? current.data : board');
+  expect(app).toContain('const dialogBoard = current.data');
   expect(app).toContain('card && dialogBoard && me.data');
   expect(app).toContain('board={dialogBoard}');
   const dialog = cardSource('CardDialog.tsx');
-  expect(dialog).toContain('detail.error ?? accessError');
+  expect(dialog).toContain('detail.error ?? workspaceError');
   expect(dialog).toContain('else if (warning) setDismissed(');
   expect(dialog).toContain('if (await patch({ title: draft })) setDraft(undefined)');
   expect(cardSource('Sections.tsx')).toMatch(/await saveCommentDraft\([^;]*comments[^;]*setBody,/);
