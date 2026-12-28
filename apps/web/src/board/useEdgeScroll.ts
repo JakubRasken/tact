@@ -4,6 +4,19 @@ import { detectColumn } from './drag';
 
 const mobile = () => window.matchMedia('(max-width: 760px)').matches;
 
+// A held edge advances once. Rearm only after 12px of travel past the zone.
+export function edgeDirection(x: number, width: number, previous: number) {
+  const zone = Math.min(48, width * 0.12);
+  if (x < zone) return -1;
+  if (x > width - zone) return 1;
+  return x > zone + 12 && x < width - zone - 12 ? 0 : previous;
+}
+
+export function slideDuration(distance: number) {
+  // Smoothstep peaks at 1.5 times the average speed (900px/s here).
+  return Math.max(180, Math.abs(distance) / 0.6);
+}
+
 // Move one column per edge entry. The 4px inset keeps the pointer within
 // the column's 7px drop tolerance even when held at the edge of the screen.
 export function useEdgeScroll(draggingCard: boolean) {
@@ -17,7 +30,7 @@ export function useEdgeScroll(draggingCard: boolean) {
     cancelAnimationFrame(animation.current);
     const start = performance.now();
     const left = board.scrollLeft;
-    const duration = Math.min(380, 160 + Math.abs(distance) * 0.7);
+    const duration = slideDuration(distance);
     destination.current = lane;
     const tick = (now: number) => {
       const t = Math.max(0, Math.min(1, (now - start) / duration));
@@ -33,7 +46,6 @@ export function useEdgeScroll(draggingCard: boolean) {
     const board = canvas.current;
     if (!board || !draggingCard || !mobile()) return;
     let edge = 0;
-    let startX: number | undefined;
     function move(event: MouseEvent | TouchEvent) {
       if (!board) return;
       const point = 'touches' in event ? event.touches[0] : event;
@@ -44,20 +56,14 @@ export function useEdgeScroll(draggingCard: boolean) {
         edge = 0;
         return;
       }
-      const zone = Math.min(48, box.width * 0.12);
-      const x = point.clientX - box.left;
-      startX ??= x;
-      // Require some travel back into the board to ignore finger jitter.
-      if (x > zone + 12 && x < box.width - zone - 12) {
-        edge = 0;
-        edgeLane.current = undefined;
-        startX = x;
-      }
-      const direction = x < zone ? -1 : x > box.width - zone ? 1 : 0;
-      if (!direction || direction === edge || (x - startX) * direction < 10)
-        return;
+      const left = Math.max(0, box.left);
+      const right = Math.min(window.innerWidth, box.right);
+      if (right <= left) return;
+      const direction = edgeDirection(point.clientX - left, right - left, edge);
+      if (direction === edge) return;
       edge = direction;
       edgeLane.current = undefined;
+      if (!direction) return;
       const lanes = Array.from(
         board.querySelectorAll<HTMLElement>('[data-lane]'),
       );
@@ -65,7 +71,7 @@ export function useEdgeScroll(draggingCard: boolean) {
       for (const lane of lanes) {
         const rect = lane.getBoundingClientRect();
         const distance =
-          direction > 0 ? rect.right - box.right + 4 : rect.left - box.left - 4;
+          direction > 0 ? rect.right - right + 4 : rect.left - left - 4;
         if (distance * direction > 5) {
           edgeLane.current = lane.dataset.lane;
           slide(board, lane, distance);

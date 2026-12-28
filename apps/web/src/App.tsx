@@ -5,6 +5,7 @@ import {
   Link,
   useParams,
   useNavigate,
+  useLocation,
   Route,
   Routes,
 } from 'react-router-dom';
@@ -83,6 +84,7 @@ function downloadBoardJson(board: BoardDetail) {
 function Workspace() {
   const { boardId, cardId } = useParams();
   const navigate = useNavigate();
+  const location = useLocation();
   const cache = useQueryClient();
   const [drawer, setDrawer] = useState(false);
   const [dialog, setDialog] = useState<
@@ -452,8 +454,10 @@ function Workspace() {
                   onEdit={setEdit}
                   onError={setError}
                   onToggleComplete={(c) => quickComplete.mutate(c)}
-                  onOpenCard={(id) =>
-                    navigate('/boards/' + board.id + '/cards/' + id)
+                  onOpenCard={(id, comments) =>
+                    navigate('/boards/' + board.id + '/cards/' + id, {
+                      state: comments ? { comments: true } : null,
+                    })
                   }
                 />
               </Suspense>
@@ -559,6 +563,7 @@ function Workspace() {
             key={card.id}
             board={board}
             card={card}
+            openComments={location.state?.comments === true}
             user={me.data}
             close={() => navigate('/boards/' + board.id, { replace: true })}
           />

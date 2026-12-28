@@ -43,13 +43,14 @@ import {
   type DragItem,
   type Target,
 } from './drag';
+import { opensComments } from './selectors';
 import s from './BoardCanvas.module.css';
 
 interface Props {
   board: BoardDetail;
   visibleBoard?: BoardDetail;
   openCardId?: string;
-  onOpenCard: (id: string) => void;
+  onOpenCard: (id: string, comments?: boolean) => void;
   onError: (message: string) => void;
   onEdit: (edit: Edit) => void;
   onToggleComplete?: (card: Card) => void;
@@ -507,7 +508,7 @@ function Lane({
             card={card}
             locked={locked}
             before={before === card.id}
-            onOpen={() => onOpenCard(card.id)}
+            onOpen={(comments) => onOpenCard(card.id, comments)}
             onToggleComplete={
               onToggleComplete ? () => onToggleComplete(card) : undefined
             }
@@ -532,7 +533,7 @@ function Task({
   card: Card;
   locked: boolean;
   before: boolean;
-  onOpen: () => void;
+  onOpen: (comments?: boolean) => void;
   onToggleComplete?: () => void;
   onKey: (e: KeyboardEvent) => void;
 }) {
@@ -554,7 +555,14 @@ function Task({
       data-card={card.id}
       data-before={before}
       data-dragging={drag.isDragging}
-      onClick={onOpen}
+      onClick={(event) =>
+        onOpen(
+          opensComments(
+            event.target as Element,
+            window.matchMedia('(max-width: 850px)').matches,
+          ),
+        )
+      }
       onKeyDown={(e) => {
         if (e.key === 'Enter' || e.key === ' ') {
           if (e.target === e.currentTarget) {
