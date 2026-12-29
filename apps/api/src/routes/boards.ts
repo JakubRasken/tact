@@ -1,3 +1,5 @@
+import { chunk } from '../lib/chunk';
+import { readPage } from '../lib/page';
 import { boardCards, toCard } from '../db/details';
 import { Hono } from 'hono';
 import { and, asc, desc, eq, exists, isNotNull, isNull } from 'drizzle-orm';
@@ -18,6 +20,8 @@ import { missing, readJson, validationError } from '../lib/http';
 export const boardRoutes = new Hono<AppEnv>();
 
 boardRoutes.get('/boards', async (c) => {
+  const page = readPage(c);
+  if (!page) return c.json(apiError('VALIDATION_ERROR', 'Invalid offset.'), 400);
   const db = getDb(c.env);
   const user = await getOrCreateUser(db, c.get('email'));
   const wantArchived = c.req.query('archived') === 'true';
@@ -38,9 +42,10 @@ boardRoutes.get('/boards', async (c) => {
         wantArchived ? isNotNull(boards.archivedAt) : isNull(boards.archivedAt),
       ),
     )
-    .orderBy(desc(boardMembers.starred), asc(boards.createdAt));
+    .orderBy(desc(boardMembers.starred), asc(boards.createdAt), asc(boards.id))
+    .limit(page.limit).offset(page.offset);
 
-  const result: Board[] = rows;
+  const result: Board[] = page.take(rows);
   return c.json(result, 200);
 });
 
@@ -87,6 +92,8 @@ boardRoutes.post('/boards', async (c) => {
 });
 
 boardRoutes.get('/boards/:id', async (c) => {
+  const page = readPage(c, 250);
+  if (!page) return c.json(apiError('VALIDATION_ERROR', 'Invalid offset.'), 400);
   const boardId = c.req.param('id');
   const db = getDb(c.env);
   const user = await getOrCreateUser(db, c.get('email'));
@@ -96,13 +103,22 @@ boardRoutes.get('/boards/:id', async (c) => {
     return c.json(apiError('NOT_FOUND', 'Board not found.'), 404);
   }
 
-  const listRows = await db
-    .select()
+  // One slot per active card, or one for an empty list. A list can span pages.
+  const slots = await db
+    .select({ list: lists, cardId: cards.id })
     .from(lists)
+    .leftJoin(cards, and(eq(cards.listId, lists.id), isNull(cards.archivedAt)))
     .where(and(eq(lists.boardId, boardId), isNull(lists.archivedAt)))
-    .orderBy(asc(lists.position), asc(lists.id));
-
-  const cardRows = await boardCards(db, boardId);
+    .orderBy(asc(lists.position), asc(lists.id), asc(cards.position), asc(cards.id))
+    .limit(page.limit).offset(page.offset);
+  const visible = page.take(slots);
+  const listRows = [...new Map(visible.map(({ list }) => [list.id, list])).values()];
+  const cardIds = visible.flatMap(({ cardId }) => cardId === null ? [] : [cardId]);
+  // Reserve bindings for the board filters under D1's 100-parameter limit.
+  const cardRows: Card[] = [];
+  for (const ids of chunk(cardIds, 90)) {
+    cardRows.push(...await boardCards(db, boardId, ids));
+  }
   const cardsByList = new Map<string, Card[]>();
   for (const card of cardRows) {
     const bucket = cardsByList.get(card.listId) ?? [];
@@ -259,6 +275,8 @@ boardRoutes.post('/boards/:id/restore', async (c) => {
 });
 
 boardRoutes.get('/boards/:id/archived', async (c) => {
+  const page = readPage(c);
+  if (!page) return c.json(apiError('VALIDATION_ERROR', 'Invalid offset.'), 400);
   const boardId = c.req.param('id');
   const db = getDb(c.env);
   const user = await getOrCreateUser(db, c.get('email'));
@@ -271,23 +289,25 @@ boardRoutes.get('/boards/:id/archived', async (c) => {
       .select()
       .from(lists)
       .where(and(eq(lists.boardId, boardId), isNotNull(lists.archivedAt)))
-      .orderBy(desc(lists.archivedAt)),
+      .orderBy(desc(lists.archivedAt), desc(lists.id))
+      .limit(page.limit).offset(page.offset),
     db
       .select({ card: cards, listTitle: lists.title })
       .from(cards)
       .innerJoin(lists, eq(lists.id, cards.listId))
       .where(and(eq(lists.boardId, boardId), isNotNull(cards.archivedAt)))
-      .orderBy(desc(cards.archivedAt)),
+      .orderBy(desc(cards.archivedAt), desc(cards.id))
+      .limit(page.limit).offset(page.offset),
   ]);
 
   const result: ArchivedItems = {
-    lists: archivedLists.map((l) => ({
+    lists: page.take(archivedLists).map((l) => ({
       id: l.id,
       boardId: l.boardId,
       title: l.title,
       position: l.position,
     })),
-    cards: archivedCards.map(({ card, listTitle }) => ({
+    cards: page.take(archivedCards).map(({ card, listTitle }) => ({
       ...toCard(card),
       listTitle,
     })),

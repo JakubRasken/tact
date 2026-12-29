@@ -1,3 +1,4 @@
+import { readPage } from '../lib/page';
 import { Hono } from 'hono';
 import { and, asc, eq, sql } from 'drizzle-orm';
 import { AddMemberSchema, ChangeRoleSchema } from '@tact/shared';
@@ -19,16 +20,18 @@ function isOwner(boardId: string, userId: string) {
 }
 
 memberRoutes.get('/boards/:boardId/members', async (c) => {
+  const page = readPage(c);
+  if (!page) return c.json(apiError('VALIDATION_ERROR', 'Invalid offset.'), 400);
   const { db, user } = await account(c);
   const boardId = c.req.param('boardId');
   if (!(await visibleBoard(db, boardId, user.id))) return missing(c);
   return c.json(
-    await db
+    page.take(await db
       .select({ id: users.id, email: users.email, role: boardMembers.role })
       .from(boardMembers)
       .innerJoin(users, eq(users.id, boardMembers.userId))
       .where(eq(boardMembers.boardId, boardId))
-      .orderBy(asc(users.email)),
+      .orderBy(asc(users.email)).limit(page.limit).offset(page.offset)),
   );
 });
 

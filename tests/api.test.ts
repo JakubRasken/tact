@@ -1545,3 +1545,132 @@ describe('Tact API', () => {
     expect(new Set(finalListPositions).size).toBe(4);
   });
 });
+
+describe('read page boundaries', () => {
+  const owner = 'owner@example.test';
+  const id = (n: number) => String(n).padStart(3, '0');
+  const ids = (count: number) => Array.from({ length: count }, (_, i) => id(i));
+  const keys = (rows: { id: string }[]) => rows.map(row => row.id);
+  beforeEach(() => {
+    sqlite = createSqlite();
+    database = new TestD1Database(sqlite) as unknown as D1Database;
+  });
+  afterEach(() => sqlite.close());
+
+  it.each([
+    ['lists', "board_id='b' AND archived_at IS NULL", 'position, id', 'lists_board_id_idx'],
+    ['cards', "list_id='l' AND archived_at IS NULL", 'position, id', 'cards_list_id_idx'],
+    ['comments', "card_id='c'", 'created_at DESC, id DESC', 'comments_card_idx'],
+  ])('uses the %s index through the final tie-breaker', (table, filter, order, index) => {
+    const plan = sqlite.prepare(
+      `EXPLAIN QUERY PLAN SELECT * FROM ${table} WHERE ${filter} ORDER BY ${order} LIMIT 101`,
+    ).all().map(row => row.detail).join(' ');
+    expect(plan).toContain(index);
+    expect(plan).not.toContain('TEMP B-TREE');
+  });
+
+  it('only signals another discussion page when a further comment exists', async () => {
+    const user = await me(owner);
+    const board = await createBoard(owner, 'B');
+    const list = await createList(owner, board.id, 'L');
+    const card = await createCard(owner, list.id, 'C');
+    const path = '/api/cards/' + card.id;
+    const insert = sqlite.prepare(
+      "INSERT INTO comments(id,card_id,user_id,body,created_at) VALUES (?,?,?,'body','t')",
+    );
+    for (const key of ids(100)) insert.run(key, card.id, user.id);
+    expect((await request(owner, path)).headers.get('X-Next-Offset')).toBeNull();
+    insert.run('100', card.id, user.id);
+    expect((await request(owner, path)).headers.get('X-Next-Offset')).toBe('100');
+  });
+
+  it.each([0, 100, 101])('pages %i boards with identical timestamps', async count => {
+    const user = await me(owner);
+    for (const key of ids(count).reverse()) {
+      sqlite.prepare("INSERT INTO boards(id,title,created_at,updated_at) VALUES (?, 'B','t','t')").run(key);
+      sqlite.prepare("INSERT INTO board_members(board_id,user_id,role,created_at) VALUES (?,?,'owner','t')").run(key, user.id);
+    }
+    for (const offset of [0, 100]) {
+      const res = await request(owner, '/api/boards?offset=' + offset);
+      expect(res.headers.get('X-Next-Offset')).toBe(count > offset + 100 ? '100' : null);
+      expect(keys(await readJson<BoardBody[]>(res))).toEqual(ids(count).slice(offset, offset + 100));
+    }
+    expect((await request(owner, '/api/boards?offset=-1')).status).toBe(400);
+  });
+
+  it.each([0, 50, 51, 250, 251])('pages %i tied cards and search matches', async count => {
+    const board = await createBoard(owner, 'B');
+    const list = await createList(owner, board.id, 'L');
+    for (const key of ids(count).reverse()) {
+      sqlite.prepare("INSERT INTO cards(id,list_id,title,description,position,created_at,updated_at) VALUES (?,?,'match','',1,'t','t')").run(key, list.id);
+    }
+    for (const offset of [0, 250]) {
+      const res = await request(owner, '/api/boards/' + board.id + '?offset=' + offset);
+      expect(res.headers.get('X-Next-Offset')).toBe(count > offset + 250 ? '250' : null);
+      const data = await readJson<{ lists: { cards: CardBody[] }[] }>(res);
+      expect(keys(data.lists.flatMap(l => l.cards))).toEqual(ids(count).slice(offset, offset + 250));
+      if (!offset) expect(data.lists).toHaveLength(1);
+    }
+    for (const offset of [0, 50]) {
+      const res = await request(owner, '/api/search?q=match&offset=' + offset);
+      const data = await readJson<{ results: CardBody[]; nextOffset: number | null }>(res);
+      expect(keys(data.results)).toEqual(ids(count).slice(offset, offset + 50));
+      expect(data.nextOffset).toBe(count > offset + 50 ? offset + 50 : null);
+    }
+  });
+
+  it.each([0, 100, 101, 250, 251])('orders %i empty lists and archived rows', async count => {
+    const board = await createBoard(owner, 'B');
+    const path = '/api/boards/' + board.id;
+    for (const key of ids(count).reverse()) {
+      sqlite.prepare("INSERT INTO lists(id,board_id,title,position,created_at,updated_at) VALUES (?,?,'L',1,'t','t')").run(key, board.id);
+      sqlite.prepare("INSERT INTO cards(id,list_id,title,description,position,created_at,updated_at,archived_at) VALUES (?,?,'C','',1,'t','t','t')").run(key, key);
+    }
+    const active = await request(owner, path);
+    expect(active.headers.get('X-Next-Offset')).toBe(count > 250 ? '250' : null);
+    expect(keys((await readJson<{ lists: ListBody[] }>(active)).lists)).toEqual(ids(count).slice(0, 250));
+    sqlite.exec("UPDATE lists SET archived_at = 't'");
+    for (const offset of [0, 100]) {
+      const res = await request(owner, path + '/archived?offset=' + offset);
+      expect(res.headers.get('X-Next-Offset')).toBe(count > offset + 100 ? String(offset + 100) : null);
+      const data = await readJson<{ lists: ListBody[]; cards: CardBody[] }>(res);
+      const expected = ids(count).reverse().slice(offset, offset + 100);
+      expect(keys(data.lists)).toEqual(expected);
+      expect(keys(data.cards)).toEqual(expected);
+    }
+  });
+
+  it.each([0, 99, 100, 101])('pages %i tied card detail rows without losing selections', async count => {
+    const user = await me(owner);
+    const board = await createBoard(owner, 'B');
+    const list = await createList(owner, board.id, 'L');
+    const card = await createCard(owner, list.id, 'C');
+    for (const key of ids(count).reverse()) {
+      sqlite.prepare("INSERT INTO comments(id,card_id,user_id,body,created_at) VALUES (?,?,?,'body','t')").run(key, card.id, user.id);
+      sqlite.prepare("INSERT INTO labels(id,board_id,name,color) VALUES (?,?,'same','blue')").run(key, board.id);
+      sqlite.prepare("INSERT INTO card_labels(card_id,label_id) VALUES (?,?)").run(card.id, key);
+      sqlite.prepare("INSERT INTO checklists(id,card_id,title,position) VALUES (?,?,'G',1)").run(key, card.id);
+      sqlite.prepare("INSERT INTO checklist_items(id,card_id,title,position) VALUES (?,?,'I',1)").run(key, card.id);
+      sqlite.prepare("INSERT INTO attachments(id,card_id,user_id,object_key,filename,content_type,size,created_at) VALUES (?,?,?,?,'f','text/plain',1,'t')").run(key, card.id, user.id, key);
+      sqlite.prepare("INSERT INTO users VALUES (?,?,'t')").run(key, key + '@example.test');
+      sqlite.prepare("INSERT INTO board_members(board_id,user_id,role,created_at) VALUES (?,?,'member','t')").run(board.id, key);
+      sqlite.prepare("INSERT INTO card_members VALUES (?,?)").run(card.id, key);
+    }
+    for (const offset of [0, 100]) {
+      const res = await request(owner, '/api/cards/' + card.id + '?offset=' + offset);
+      const members = await request(owner, '/api/boards/' + board.id + '/members?offset=' + offset);
+      const next = count + 1 > offset + 100 ? '100' : null;
+      expect(members.headers.get('X-Next-Offset')).toBe(next);
+      expect(res.headers.get('X-Next-Offset')).toBe(next);
+      const data = await readJson<import('@tact/shared').CardDetail>(res);
+      const expected = ids(count).slice(offset, offset + 100);
+      expect(keys(data.members)).toEqual([...ids(count), user.id].slice(offset, offset + 100));
+      expect(keys(await readJson<UserBody[]>(members))).toEqual(keys(data.members));
+      expect(data.assigneeIds).toEqual(expected);
+      for (const rows of [data.labels, data.availableLabels, data.checklists, data.checklist])
+        expect(keys(rows)).toEqual(expected);
+      for (const rows of [data.comments, data.attachments])
+        expect(keys(rows)).toEqual(ids(count).reverse().slice(offset, offset + 100));
+    }
+  });
+});

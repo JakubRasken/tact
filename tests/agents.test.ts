@@ -322,3 +322,13 @@ it('keeps upstream overview errors and malformed payloads private', async () => 
     });
   }
 });
+
+it('accepts a 2 MiB overview and rejects one byte more without truncating the queue', async () => {
+  const snapshot = { generated_at: new Date().toISOString(), runners: [], tasks: [] };
+  const exact = JSON.stringify(snapshot).padEnd(2 * 1024 * 1024);
+  vi.stubGlobal('fetch', vi.fn()
+    .mockResolvedValueOnce(new Response(exact))
+    .mockResolvedValueOnce(new Response(exact + ' ')));
+  expect(await (await request('overview')).json()).toEqual(snapshot);
+  expect((await request('overview')).status).toBe(502);
+});

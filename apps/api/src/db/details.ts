@@ -1,4 +1,5 @@
-import { and, asc, desc, eq, isNull, sql } from 'drizzle-orm';
+import type { Page } from '../lib/page';
+import { and, asc, desc, eq, inArray, isNull, sql } from 'drizzle-orm';
 import type {
   Attachment,
   Card,
@@ -67,11 +68,11 @@ export async function cardDetail(
   db: Db,
   row: typeof cards.$inferSelect,
   boardId: string,
+  page: Page,
 ): Promise<CardDetail> {
   const [
     members,
-    availableLabels,
-    selected,
+    labelRows,
     assignedRows,
     checklistGroups,
     checklist,
@@ -83,63 +84,70 @@ export async function cardDetail(
       .from(boardMembers)
       .innerJoin(users, eq(users.id, boardMembers.userId))
       .where(eq(boardMembers.boardId, boardId))
-      .orderBy(asc(users.email)),
+      .orderBy(asc(users.email))
+      .limit(page.limit).offset(page.offset),
     db
-      .select()
+      .select({ label: labels, selected: cardLabels.cardId })
       .from(labels)
+      .leftJoin(cardLabels, and(eq(cardLabels.labelId, labels.id), eq(cardLabels.cardId, row.id)))
       .where(eq(labels.boardId, boardId))
-      .orderBy(asc(labels.name)),
-    db
-      .select({ id: cardLabels.labelId })
-      .from(cardLabels)
-      .where(eq(cardLabels.cardId, row.id)),
+      .orderBy(asc(labels.name), asc(labels.id))
+      .limit(page.limit).offset(page.offset),
     db
       .select({ userId: cardMembers.userId })
       .from(cardMembers)
-      .where(eq(cardMembers.cardId, row.id)),
+      .where(eq(cardMembers.cardId, row.id))
+      .orderBy(asc(cardMembers.userId))
+      .limit(page.limit).offset(page.offset),
     db
       .select()
       .from(checklists)
       .where(eq(checklists.cardId, row.id))
-      .orderBy(asc(checklists.position)),
+      .orderBy(asc(checklists.position), asc(checklists.id))
+      .limit(page.limit).offset(page.offset),
     db
       .select()
       .from(checklistItems)
       .where(eq(checklistItems.cardId, row.id))
-      .orderBy(asc(checklistItems.position)),
+      .orderBy(asc(checklistItems.position), asc(checklistItems.id))
+      .limit(page.limit).offset(page.offset),
     db
       .select({ comment: comments, email: users.email })
       .from(comments)
       .innerJoin(users, eq(users.id, comments.userId))
       .where(eq(comments.cardId, row.id))
-      .orderBy(desc(comments.createdAt)),
+      .orderBy(desc(comments.createdAt), desc(comments.id))
+      .limit(page.limit).offset(page.offset),
     db
       .select()
       .from(attachments)
       .where(eq(attachments.cardId, row.id))
-      .orderBy(desc(attachments.createdAt)),
+      .orderBy(desc(attachments.createdAt), desc(attachments.id))
+      .limit(page.limit).offset(page.offset),
   ]);
 
-  const selectedIds = new Set(selected.map((l) => l.id));
-  const assigneeSet = new Set<string>(assignedRows.map((r) => r.userId));
-  if (row.assigneeId) assigneeSet.add(row.assigneeId);
+  const visibleLabels = page.take(labelRows);
+  const assigneeSet = new Set<string>(page.take(assignedRows).map((r) => r.userId));
+  if (!page.offset && row.assigneeId) assigneeSet.add(row.assigneeId);
 
   return {
     ...toCard(row),
-    members,
+    members: page.take(members),
     assigneeIds: Array.from(assigneeSet),
-    availableLabels,
-    labels: availableLabels.filter((l) => selectedIds.has(l.id)),
-    checklists: checklistGroups,
-    checklist,
-    comments: discussion.map(({ comment, email }) => ({ ...comment, email })),
-    attachments: files.map(publicAttachment),
+    availableLabels: visibleLabels.map(({ label }) => label),
+    labels: visibleLabels.filter(({ selected }) => selected !== null).map(({ label }) => label),
+    checklists: page.take(checklistGroups),
+    checklist: page.take(checklist),
+    comments: page.take(discussion).map(({ comment, email }) => ({ ...comment, email })),
+    attachments: page.take(files).map(publicAttachment),
   };
 }
 
 // Indexed counts keep comment text and attachment data out of board loads.
-export async function boardCards(db: Db, boardId: string): Promise<Card[]> {
+export async function boardCards(db: Db, boardId: string, ids: string[]): Promise<Card[]> {
+  if (!ids.length) return [];
   const active = and(
+    inArray(cards.id, ids),
     eq(lists.boardId, boardId),
     isNull(lists.archivedAt),
     isNull(cards.archivedAt),
@@ -166,7 +174,7 @@ export async function boardCards(db: Db, boardId: string): Promise<Card[]> {
       .innerJoin(cards, eq(cards.id, cardLabels.cardId))
       .innerJoin(lists, eq(lists.id, cards.listId))
       .where(and(active, eq(labels.boardId, boardId)))
-      .orderBy(asc(labels.name)),
+      .orderBy(asc(labels.name), asc(labels.id)),
     db
       .select({ cardId: cardMembers.cardId, id: users.id, email: users.email })
       .from(cardMembers)

@@ -50,11 +50,54 @@ function apiErrorMessage(data: unknown): string | undefined {
 
 export class AccessError extends Error {}
 
+// Keep existing callers on complete collections, including lists split across pages.
+function appendPage(first: unknown, next: unknown) {
+  if (Array.isArray(first) && Array.isArray(next)) {
+    first.push(...next);
+    return;
+  }
+  if (!isRecord(first) || !isRecord(next)) throw new Error('Invalid page.');
+  for (const key of [
+    'lists', 'cards', 'comments', 'members', 'labels', 'availableLabels',
+    'assigneeIds', 'checklists', 'checklist', 'attachments',
+  ]) {
+    const rows = first[key];
+    const more = next[key];
+    if (!Array.isArray(rows) || !Array.isArray(more)) continue;
+    const last = rows.at(-1);
+    if (key === 'lists' && last && last.id === more[0]?.id && Array.isArray(last.cards)) {
+      last.cards.push(...more[0].cards);
+      more.shift();
+    }
+    if (key === 'assigneeIds') first[key] = [...new Set([...rows, ...more])];
+    else rows.push(...more);
+  }
+}
+
 export async function api<T>(
   path: string,
   method = 'GET',
   body?: unknown,
 ): Promise<T> {
+  const first = await requestPage(path, method, body);
+  let offset = first.offset;
+  let previous = 0;
+  while (method === 'GET' && offset !== null) {
+    const value = Number(offset);
+    if (!Number.isSafeInteger(value) || value <= previous) throw new Error('Invalid page.');
+    previous = value;
+    const page = await requestPage(path + (path.includes('?') ? '&' : '?') + 'offset=' + value, method);
+    appendPage(first.data, page.data);
+    offset = page.offset;
+  }
+  return first.data as T;
+}
+
+async function requestPage(
+  path: string,
+  method = 'GET',
+  body?: unknown,
+) {
   const multipart = body instanceof FormData;
   const res = await fetch('/api' + path, {
     method,
@@ -67,7 +110,7 @@ export async function api<T>(
     // Move rollback distinguishes network failures from server rejections.
     throw new TypeError('Unable to reach Tact.');
   });
-  if (res.status === 204) return undefined as T;
+  if (res.status === 204) return { data: undefined, offset: null };
   const data: unknown = await res.json().catch(() => null);
   if (res.status === 401)
     throw new AccessError('Sign in again. Copy any unsaved text before reloading.');
@@ -78,7 +121,7 @@ export async function api<T>(
   if (!res.ok || !data) {
     throw new Error(apiErrorMessage(data) ?? 'Unable to reach Tact.');
   }
-  return data as T;
+  return { data, offset: res.headers.get('X-Next-Offset') };
 }
 type Change = { path: string; body: unknown; method: 'POST' | 'PATCH' };
 export function useChange(boardId?: string) {
