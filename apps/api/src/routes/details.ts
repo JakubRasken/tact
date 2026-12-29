@@ -1,5 +1,5 @@
 import { Hono } from 'hono';
-import { and, eq, sql } from 'drizzle-orm';
+import { and, eq, exists, sql } from 'drizzle-orm';
 import {
   ChecklistGroupInputSchema,
   ChecklistInputSchema,
@@ -209,8 +209,15 @@ detailRoutes.on(['PATCH', 'DELETE'], '/comments/:id', async (c) => {
       ),
       403,
     );
+  const writable = and(
+    where,
+    eq(comments.userId, user.id),
+    eq(comments.cardId, comment.cardId),
+    exists(visibleCardQuery(db, comment.cardId, user.id)),
+  );
   if (c.req.method === 'DELETE') {
-    await db.delete(comments).where(where);
+    const [deleted] = await db.delete(comments).where(writable).returning({ id: comments.id });
+    if (!deleted) return missing(c);
     return c.body(null, 204);
   }
   const data = await input(c, CommentInputSchema);
@@ -218,7 +225,8 @@ detailRoutes.on(['PATCH', 'DELETE'], '/comments/:id', async (c) => {
   const [updated] = await db
     .update(comments)
     .set({ body: data.value.body, updatedAt: new Date().toISOString() })
-    .where(where)
+    .where(writable)
     .returning();
+  if (!updated) return missing(c);
   return c.json({ ...updated, email: user.email }, 200);
 });
