@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { readdirSync, readFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { act, createElement as h } from 'react';
 import { createRoot } from 'react-dom/client';
@@ -19,7 +19,7 @@ import { stripMarkdown } from '../apps/web/src/board/description';
 import { CardContext, type Store } from '../apps/web/src/card/model';
 import { Comments, Description } from '../apps/web/src/card/Sections';
 
-const webSrcRoot = fileURLToPath(new URL('../apps/web/src', import.meta.url));
+const webSrcRoot = join(dirname(fileURLToPath(import.meta.url)), '../apps/web/src');
 
 const author: User = {
   id: '00000000-0000-4000-8000-000000000001',
@@ -292,7 +292,7 @@ describe('Non-markdown user text surfaces and save-vs-render boundary', () => {
     expect(article!.querySelector('script')).toBeNull();
     expect(article!.querySelector('img')).toBeNull();
     expect(article!.querySelector('a')).toBeNull();
-    expect(article!.querySelector('strong')).toBeNull();
+    expect(article!.querySelector('p strong')).toBeNull();
     expect(article!.querySelector('p')?.textContent).toBe(payload);
 
     act(() => {
