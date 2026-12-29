@@ -85,6 +85,10 @@ To try a second identity locally, run `npm run build` and start this command in 
 npx wrangler dev --local --port 8794 --inspector-port 9294 --var DEV_USER_EMAIL:member@example.invalid
 ```
 
+### Keyboard shortcuts
+
+See [docs/keyboard-shortcuts.md](docs/keyboard-shortcuts.md) for the complete reference covering global search (`Cmd/Ctrl + K`), board reordering (`Alt`/`Option` + arrow keys), opening cards, search and menu navigation, and card dialog/modal keys.
+
 ## Agents overview
 
 `/agents` (also linked as **Agents** in the sidebar) displays a read-mostly overview of Helicon tasks and runners proxied through `/api/agents/*`. It polls `/api/agents/overview` every 30 seconds with a manual **Refresh** button and flags the snapshot offline/stale if a fetch fails or the last update is older than 90 seconds:
