@@ -1520,6 +1520,31 @@ describe('Tact API', () => {
     expect(await search('PŘÍLIŠ .*')).toEqual([]);
   });
 
+  it('rejects empty, whitespace-only and overlong search queries', async () => {
+    for (const q of ['', ' \t\n ', 'a'.repeat(201), 'ř'.repeat(5000)]) {
+      const response = await request('owner@example.invalid', `/api/search?${new URLSearchParams({ q })}`);
+      expect(response.status).toBe(400);
+    }
+  });
+
+  it('folds Czech case at the trimmed search limit and keeps plain spellings distinct', async () => {
+    const owner = 'owner@example.invalid';
+    const board = await createBoard(owner, 'Search');
+    const list = await createList(owner, board.id, 'Backlog');
+    const keyword = 'ÁčĎéĚíŇóŘšŤúŮýŽ'.padEnd(200, 'a');
+    const accented = await createCard(owner, list.id, keyword.toUpperCase());
+    const plain = await createCard(owner, list.id, 'ACDEEINORSTUUYZ');
+    const search = async (q: string) => {
+      const response = await request(owner, `/api/search?${new URLSearchParams({ q })}`);
+      expect(response.status).toBe(200);
+      return readJson<SearchBody>(response);
+    };
+
+    expect((await search(`  ${keyword}  `)).results.map(r => r.id)).toEqual([accented.id]);
+    expect((await search('acDeEiNorStUuyZ')).results.map(r => r.id)).toEqual([plain.id]);
+    expect(await search('nenalezeno')).toEqual({ results: [], nextOffset: null });
+  });
+
   it('searches long queries, wildcards, and multibyte characters without hitting D1 LIKE limits', async () => {
     const owner = 'owner@example.invalid';
     const board = await createBoard(owner, 'Search Limits');
