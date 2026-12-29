@@ -7,7 +7,7 @@ This reference documents Tact's persisted schema, relations, storage conventions
 ## 1. Storage Architecture & Scope
 
 - **Relational store:** Cloudflare D1 (SQLite), accessed through Drizzle ORM (`apps/api/src/db/client.ts`, `apps/api/src/db/schema.ts`) and raw D1 prepared statements where SQLite features like `UPDATE ... FROM json_each(...)` or multi-statement atomic batches are needed.
-- **Schema migrations:** Ordered SQL files in `apps/api/migrations/` (`0001_users.sql` through `0006_checklist_completed.sql`), configured in `wrangler.jsonc` (`migrations_dir`) and `apps/api/drizzle.config.ts`. Foreign key enforcement (`PRAGMA foreign_keys = ON`) is assumed by cascading deletes and tested in `tests/api.test.ts` and `tests/card-features.test.ts`.
+- **Schema migrations:** Ordered SQL files in `apps/api/migrations/` (`0001_users.sql` through `0007_read_order.sql`), configured in `wrangler.jsonc` (`migrations_dir`) and `apps/api/drizzle.config.ts`. Foreign key enforcement (`PRAGMA foreign_keys = ON`) is assumed by cascading deletes and tested in `tests/api.test.ts` and `tests/card-features.test.ts`. See [docs/deployment.md](deployment.md) for deployment and migration operational details.
 - **Blob store:** Cloudflare R2 (`ATTACHMENTS` binding in `apps/api/src/env.ts` and `wrangler.jsonc`) holds attachment file bytes under key `cards/<card_id>/<attachment_id>`, coordinated with D1 via the `pending_file_deletes` outbox table (`apps/api/src/routes/attachments.ts`).
 - **Project / workspace model:** Tact has **no** `projects`, `workspaces`, or `organizations` table. `boards` is the top-level container, forming a three-level hierarchy (`boards` → `lists` → `cards`) with board-scoped membership (`board_members`) and labels (`labels`), plus card-scoped child records.
 - **Agents / quota tables:** Tact has **no** D1 tables for agents, runners, tasks, or quotas. The `/agents` UI (`apps/web/src/Agents.tsx`) and `/api/agents/*` endpoints (`apps/api/src/routes/agents.ts`) act as a stateless authenticated proxy to an external Helicon hub (`https://helicon.jakubrasken.com`), validated and stripped through `OverviewSchema` (`packages/shared/src/agents.ts`) using `HELICON_TOKEN` and `HELICON_OWNER_EMAIL` Worker bindings.
@@ -49,14 +49,14 @@ All **13 tables** in D1:
 | `users` | `0001` | `id` | Authenticated or invited email accounts |
 | `boards` | `0002`, `0005` | `id` | Top-level Kanban boards (soft-archivable) |
 | `board_members` | `0002`, `0004`, `0005` | `(board_id, user_id)` | Board membership, role (`owner`/`member`), per-user star flag |
-| `lists` | `0002` | `id` | Ordered columns within a board (soft-archivable) |
-| `cards` | `0002`, `0003`, `0005` | `id` | Ordered tasks within a list (soft-archivable) |
+| `lists` | `0002`, `0007` | `id` | Ordered columns within a board (soft-archivable) |
+| `cards` | `0002`, `0003`, `0005`, `0007` | `id` | Ordered tasks within a list (soft-archivable) |
 | `card_members` | `0005` | `(card_id, user_id)` | Multi-member card assignments |
 | `labels` | `0003` | `id` | Board-scoped colored tags |
 | `card_labels` | `0003` | `(card_id, label_id)` | Many-to-many card-to-label links |
 | `checklists` | `0005` | `id` | Named checklist groups on a card |
 | `checklist_items` | `0003`, `0005`, `0006` | `id` | Individual checkable items (grouped or legacy ungrouped) |
-| `comments` | `0003`, `0005` | `id` | Card discussion entries |
+| `comments` | `0003`, `0005`, `0007` | `id` | Card discussion entries |
 | `attachments` | `0003` | `id` | Metadata for card files stored in R2 |
 | `pending_file_deletes` | `0003` | `object_key` | Transactional outbox of R2 keys awaiting deletion |
 
@@ -68,6 +68,7 @@ All **13 tables** in D1:
 4. `apps/api/migrations/0004_sharing.sql` — Drops `board_members_single_owner_idx` (enabling multiple owners per board), adds `board_members_role_idx`, and adds last-owner guard triggers `keep_owner_on_leave` and `keep_owner_on_role_change`.
 5. `apps/api/migrations/0005_trello_parity.sql` — Adds `boards.description`, `board_members.starred`, `cards.start_date`, `cards.cover_color`, `cards.cover_attachment_id`, `comments.updated_at`; creates `card_members` (backfilled from `cards.assignee_id`) and trigger `clear_card_members`; creates `checklists` and adds nullable `checklist_items.checklist_id`.
 6. `apps/api/migrations/0006_checklist_completed.sql` — Adds covering index `checklist_completed_idx(card_id, completed)` on `checklist_items`.
+7. `apps/api/migrations/0007_read_order.sql` — Recreates `lists_board_id_idx(board_id, archived_at, position, id)`, `cards_list_id_idx(list_id, archived_at, position, id)`, and `comments_card_idx(card_id, created_at, id)` with trailing `id` tie-breakers for deterministic paginated reads.
 
 ---
 
@@ -168,7 +169,7 @@ Notation used below:
 | `updated_at` | `TEXT NOT NULL` | `updatedAt` | ISO-8601 UTC; written on mutations, never read |
 | `archived_at` | `TEXT` (nullable) | `archivedAt` | `NULL` = active; ISO-8601 UTC = archived |
 
-- **Indexes:** `lists_board_id_idx` on `(board_id, archived_at, position)` (`0002_board_collab.sql`).
+- **Indexes:** `lists_board_id_idx` on `(board_id, archived_at, position, id)` (`0002_board_collab.sql`, recreated with `id` in `0007_read_order.sql`).
 - **Referenced by:** `cards.list_id` (`CASCADE`).
 - **Readers / Writers:** `apps/api/src/db/access.ts`, `apps/api/src/db/details.ts`, `apps/api/src/routes/boards.ts`, `apps/api/src/routes/lists.ts`, `apps/api/src/routes/cards.ts`, `apps/api/src/routes/attachments.ts`, `apps/api/src/routes/search.ts`, `apps/api/src/lib/order.ts`.
 - **Invariants:**
@@ -199,7 +200,7 @@ Notation used below:
 | `updated_at` | `TEXT NOT NULL` | `updatedAt` | ISO-8601 UTC; exposed as optimistic version token on `Card` |
 | `archived_at` | `TEXT` (nullable) | `archivedAt` | `NULL` = active; ISO-8601 UTC = archived |
 
-- **Indexes:** `cards_list_id_idx` on `(list_id, archived_at, position)` (`0002_board_collab.sql`).
+- **Indexes:** `cards_list_id_idx` on `(list_id, archived_at, position, id)` (`0002_board_collab.sql`, recreated with `id` in `0007_read_order.sql`).
 - **Referenced by:** `card_members.card_id` (`CASCADE`), `card_labels.card_id` (`CASCADE`), `checklists.card_id` (`CASCADE`), `checklist_items.card_id` (`CASCADE`), `comments.card_id` (`CASCADE`), `attachments.card_id` (`CASCADE`).
 - **Readers / Writers:** `apps/api/src/db/access.ts`, `apps/api/src/db/details.ts`, `apps/api/src/routes/boards.ts`, `apps/api/src/routes/lists.ts`, `apps/api/src/routes/cards.ts`, `apps/api/src/routes/attachments.ts`, `apps/api/src/routes/search.ts`, `apps/api/src/lib/order.ts`.
 - **Invariants:**
@@ -333,7 +334,7 @@ Notation used below:
 | `created_at` | `TEXT NOT NULL` | `createdAt` | ISO-8601 UTC; comments sort by `created_at DESC` |
 | `updated_at` | `TEXT` (nullable) | `updatedAt` | `NULL` until edited (`0005_trello_parity.sql`) |
 
-- **Indexes:** `comments_card_idx` on `(card_id, created_at)` (`0003_card_details.sql`).
+- **Indexes:** `comments_card_idx` on `(card_id, created_at, id)` (`0003_card_details.sql`, recreated with `id` in `0007_read_order.sql`).
 - **Readers / Writers:** `apps/api/src/db/details.ts`, `apps/api/src/routes/details.ts`.
 - **Invariants:**
   - **[DB]** Cascades when the parent card is deleted. Removing a member from `board_members` does **not** delete their comments (`user_id` authorship is preserved).
