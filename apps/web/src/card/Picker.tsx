@@ -116,7 +116,7 @@ function Labels() {
             onChange={(e) => setName(e.target.value)}
           />
         </label>
-        <div className={s.palette}>
+        <div className={s.palette} role="group" aria-label="Label color">
           {palette.map((swatch) => (
             <button
               type="button"
@@ -126,7 +126,7 @@ function Labels() {
               aria-pressed={swatch.hex === color}
               onClick={() => setColor(swatch.hex)}
             >
-              {swatch.hex === color && <Check />}
+              {swatch.hex === color && <Check aria-hidden="true" />}
             </button>
           ))}
         </div>
@@ -147,7 +147,7 @@ function Labels() {
                 )
               }
             >
-              <Trash2 />
+              <Trash2 aria-hidden="true" />
             </button>
           )}
           <button
@@ -191,7 +191,7 @@ function Labels() {
               aria-label={'Edit ' + label.name}
               onClick={() => edit(label)}
             >
-              <Pencil />
+              <Pencil aria-hidden="true" />
             </button>
           </div>
         );
@@ -224,9 +224,9 @@ function Members() {
               })
             }
           >
-            <Avatar email={member.email} size="sm" />
+            <Avatar email={member.email} size="sm" decorative />
             <span className="truncate">{member.email}</span>
-            {isAssigned && <Check />}
+            {isAssigned && <Check aria-hidden="true" />}
           </button>
         );
       })}
@@ -280,7 +280,7 @@ function CoverPicker() {
 
   return (
     <div className={s.submenuStack}>
-      <div className={s.palette}>
+      <div className={s.palette} role="group" aria-label="Cover color">
         {coverSwatches.map((swatch) => {
           const active =
             card.coverColor === swatch.hex && !card.coverAttachmentId;
@@ -296,7 +296,7 @@ function CoverPicker() {
                 void patch({ coverColor: swatch.hex, coverAttachmentId: null })
               }
             >
-              {active && <Check />}
+              {active && <Check aria-hidden="true" />}
             </button>
           );
         })}
@@ -320,7 +320,7 @@ function CoverPicker() {
               >
                 <img
                   src={`/api/attachments/${img.id}/preview`}
-                  alt={img.filename}
+                  alt=""
                 />
               </button>
             );
@@ -357,7 +357,7 @@ function UploadFile() {
         }
       }}
     >
-      <Upload />
+      <Upload aria-hidden="true" />
       <span>Choose a file</span>
       <small>10 MB max</small>
       <input

@@ -33,6 +33,8 @@ export function SmokedMenu({
   children,
 }: SmokedMenuProps) {
   const panelRef = useRef<HTMLDivElement>(null);
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
   const { containerRef, indicatorStyle, moveTo, clear } =
     useGlidingHighlight<HTMLDivElement>();
 
@@ -83,6 +85,7 @@ export function SmokedMenu({
     const panel = panelRef.current;
     const first = panel?.querySelector<HTMLElement>('[data-menu-row]');
     (first ?? panel)?.focus({ preventScroll: true });
+    let closedByOutsidePointer = false;
 
     function onPointerDown(e: PointerEvent) {
       if (
@@ -90,15 +93,15 @@ export function SmokedMenu({
         !panelRef.current?.contains(e.target) &&
         !anchor.contains(e.target)
       ) {
-        onClose();
+        closedByOutsidePointer = true;
+        onCloseRef.current();
       }
     }
     function onKeyDown(e: globalThis.KeyboardEvent) {
       if (e.key === 'Escape') {
         e.preventDefault();
         e.stopPropagation();
-        onClose();
-        anchor.focus();
+        onCloseRef.current();
       }
     }
     document.addEventListener('pointerdown', onPointerDown);
@@ -106,10 +109,37 @@ export function SmokedMenu({
     return () => {
       document.removeEventListener('pointerdown', onPointerDown);
       window.removeEventListener('keydown', onKeyDown, true);
+      if (!closedByOutsidePointer && anchor.isConnected) {
+        const active = document.activeElement;
+        if (!active || active === document.body || panel?.contains(active)) {
+          anchor.focus({ preventScroll: true });
+        }
+      }
     };
-  }, [anchor, onClose]);
+  }, [anchor]);
 
   function handleKeyDown(e: KeyboardEvent<HTMLDivElement>) {
+    if (e.key === 'Tab') {
+      const focusables = Array.from(
+        panelRef.current?.querySelectorAll<HTMLElement>(
+          'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])',
+        ) ?? [],
+      ).filter((el) => !el.closest('[aria-hidden="true"]'));
+      if (!focusables.length) return;
+      const firstEl = focusables[0];
+      const lastEl = focusables[focusables.length - 1];
+      const active = document.activeElement;
+      if (e.shiftKey) {
+        if (active === firstEl || !panelRef.current?.contains(active)) {
+          e.preventDefault();
+          lastEl.focus();
+        }
+      } else if (active === lastEl) {
+        e.preventDefault();
+        firstEl.focus();
+      }
+      return;
+    }
     if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(e.key)) return;
     // Allow normal arrow navigation inside inputs/textareas/calendar
     const target = e.target as HTMLElement | null;
@@ -212,6 +242,7 @@ export function SmokedMenuRow({
         <ChevronRight
           className={s.rowChevron}
           data-open={expanded || undefined}
+          aria-hidden="true"
         />
       )}
     </button>

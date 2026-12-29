@@ -1,6 +1,14 @@
 import { localDay, subscribeLocalDay } from './card/model';
 import { findBoardCard } from './board/selectors';
-import { lazy, Suspense, useEffect, useMemo, useState, useSyncExternalStore } from 'react';
+import {
+  lazy,
+  Suspense,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from 'react';
 import {
   BrowserRouter,
   Link,
@@ -59,6 +67,7 @@ const BoardCanvas = lazy(() => import('./board/BoardCanvas'));
 import styles from './App.module.css';
 
 type ViewMode = 'board' | 'table' | 'calendar';
+const viewOrder: readonly ViewMode[] = ['board', 'table', 'calendar'];
 
 function greetingFor(email?: string) {
   const hour = new Date().getHours();
@@ -95,6 +104,13 @@ function Workspace() {
   const [error, setError] = useState('');
   const [view, setView] = useState<ViewMode>('board');
   const [filter, setFilter] = useState<BoardFilter>(emptyFilter);
+  const menuBtnRef = useRef<HTMLButtonElement>(null);
+  const wasDrawerOpenRef = useRef(false);
+  const viewTabRefs = useRef<Record<ViewMode, HTMLButtonElement | null>>({
+    board: null,
+    table: null,
+    calendar: null,
+  });
 
   const me = useQuery({
     queryKey: ['me'],
@@ -194,6 +210,22 @@ function Workspace() {
   }, [drawer]);
 
   useEffect(() => {
+    if (drawer) {
+      wasDrawerOpenRef.current = true;
+      const nav = document.getElementById('workspace-nav');
+      const target = nav?.querySelector<HTMLElement>(
+        'button[aria-label="Close navigation"], a[href], button:not([disabled])',
+      );
+      target?.focus({ preventScroll: true });
+    } else if (wasDrawerOpenRef.current) {
+      wasDrawerOpenRef.current = false;
+      if (!dialog && !edit && !card && menuBtnRef.current?.isConnected) {
+        menuBtnRef.current.focus({ preventScroll: true });
+      }
+    }
+  }, [drawer, dialog, edit, card]);
+
+  useEffect(() => {
     if (!error) return;
     const timeout = setTimeout(() => setError(''), 5000);
     return () => clearTimeout(timeout);
@@ -278,6 +310,7 @@ function Workspace() {
         <div className={styles.refraction} aria-hidden="true" />
         <header className={styles.header}>
           <button
+            ref={menuBtnRef}
             type="button"
             className={`icon ${styles.mobile}`}
             aria-label="Open menu"
@@ -285,10 +318,14 @@ function Workspace() {
             aria-controls="workspace-nav"
             onClick={() => setDrawer(true)}
           >
-            <Menu />
+            <Menu aria-hidden="true" />
           </button>
           <span className={styles.headerCrumb}>
-            {board ? <Columns3 /> : <LayoutGrid />}
+            {board ? (
+              <Columns3 aria-hidden="true" />
+            ) : (
+              <LayoutGrid aria-hidden="true" />
+            )}
             <span className="truncate" title={board?.title}>
               {boardId ? (board?.title ?? '') : 'Overview'}
             </span>
@@ -308,7 +345,7 @@ function Workspace() {
                   })
                 }
               >
-                <Star />
+                <Star aria-hidden="true" />
               </button>
               {boardHeaderActions(board)}
             </>
@@ -332,7 +369,7 @@ function Workspace() {
                 onClick={() => setDialog('share')}
               >
                 {memberList.slice(0, 4).map((m) => (
-                  <Avatar key={m.id} email={m.email} size="sm" />
+                  <Avatar key={m.id} email={m.email} size="sm" decorative />
                 ))}
                 {memberList.length > 4 && (
                   <span className={`${styles.avatarMore} tabular`}>
@@ -349,7 +386,11 @@ function Workspace() {
                 aria-label={board.role === 'owner' ? 'Share board' : 'Members'}
                 onClick={() => setDialog('share')}
               >
-                {board.role === 'owner' ? <Globe /> : <Users />}
+                {board.role === 'owner' ? (
+                  <Globe aria-hidden="true" />
+                ) : (
+                  <Users aria-hidden="true" />
+                )}
                 <span>
                   {board.role === 'owner' ? 'Share board' : 'Members'}
                 </span>
@@ -362,7 +403,7 @@ function Workspace() {
                   aria-label="Archived boards"
                   onClick={() => setDialog('archivedBoards')}
                 >
-                  <ArchiveRestore />
+                  <ArchiveRestore aria-hidden="true" />
                   <span>Archived</span>
                 </button>
                 <button
@@ -371,7 +412,7 @@ function Workspace() {
                   aria-label="New board"
                   onClick={() => setEdit({ kind: 'board' })}
                 >
-                  <Plus />
+                  <Plus aria-hidden="true" />
                   <span>New board</span>
                 </button>
               </>
@@ -413,81 +454,128 @@ function Workspace() {
                 className={styles.viewSwitch}
                 role="tablist"
                 aria-label="Board view"
+                onKeyDown={(e) => {
+                  if (
+                    !['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(e.key)
+                  ) {
+                    return;
+                  }
+                  e.preventDefault();
+                  const idx = viewOrder.indexOf(view);
+                  const next =
+                    e.key === 'Home'
+                      ? viewOrder[0]
+                      : e.key === 'End'
+                        ? viewOrder[viewOrder.length - 1]
+                        : viewOrder[
+                            (idx +
+                              (e.key === 'ArrowRight' ? 1 : -1) +
+                              viewOrder.length) %
+                              viewOrder.length
+                          ];
+                  setView(next);
+                  viewTabRefs.current[next]?.focus();
+                }}
               >
                 <button
+                  ref={(el) => {
+                    viewTabRefs.current.board = el;
+                  }}
+                  id="tab-board"
                   type="button"
                   role="tab"
                   aria-label="Board"
                   aria-selected={view === 'board'}
+                  aria-controls="board-view-panel"
+                  tabIndex={view === 'board' ? 0 : -1}
                   onClick={() => setView('board')}
                 >
-                  <Kanban />
+                  <Kanban aria-hidden="true" />
                   <span>Board</span>
                 </button>
                 <button
+                  ref={(el) => {
+                    viewTabRefs.current.table = el;
+                  }}
+                  id="tab-table"
                   type="button"
                   role="tab"
                   aria-label="Table"
                   aria-selected={view === 'table'}
+                  aria-controls="board-view-panel"
+                  tabIndex={view === 'table' ? 0 : -1}
                   onClick={() => setView('table')}
                 >
-                  <Table2 />
+                  <Table2 aria-hidden="true" />
                   <span>Table</span>
                 </button>
                 <button
+                  ref={(el) => {
+                    viewTabRefs.current.calendar = el;
+                  }}
+                  id="tab-calendar"
                   type="button"
                   role="tab"
                   aria-label="Calendar"
                   aria-selected={view === 'calendar'}
+                  aria-controls="board-view-panel"
+                  tabIndex={view === 'calendar' ? 0 : -1}
                   onClick={() => setView('calendar')}
                 >
-                  <CalendarIcon />
+                  <CalendarIcon aria-hidden="true" />
                   <span>Calendar</span>
                 </button>
               </div>
             </div>
 
-            {view === 'board' ? (
-              <Suspense
-                fallback={
-                  <LoaderCircle
-                    className="spinner"
-                    role="status"
-                    aria-label="Loading"
+            <div
+              id="board-view-panel"
+              role="tabpanel"
+              aria-labelledby={`tab-${view}`}
+              className={styles.viewPanel}
+            >
+              {view === 'board' ? (
+                <Suspense
+                  fallback={
+                    <LoaderCircle
+                      className="spinner"
+                      role="status"
+                      aria-label="Loading"
+                    />
+                  }
+                >
+                  <BoardCanvas
+                    key={board.id}
+                    board={board}
+                    visibleBoard={visibleBoard}
+                    openCardId={card?.id}
+                    onEdit={setEdit}
+                    onError={setError}
+                    onToggleComplete={(c) => quickComplete.mutate(c)}
+                    onOpenCard={(id, comments) =>
+                      navigate('/boards/' + board.id + '/cards/' + id, {
+                        state: comments ? { comments: true } : null,
+                      })
+                    }
                   />
-                }
-              >
-                <BoardCanvas
-                  key={board.id}
-                  board={board}
-                  visibleBoard={visibleBoard}
-                  openCardId={card?.id}
-                  onEdit={setEdit}
-                  onError={setError}
+                </Suspense>
+              ) : view === 'table' ? (
+                <BoardTableView
+                  board={visibleBoard}
                   onToggleComplete={(c) => quickComplete.mutate(c)}
-                  onOpenCard={(id, comments) =>
-                    navigate('/boards/' + board.id + '/cards/' + id, {
-                      state: comments ? { comments: true } : null,
-                    })
+                  onOpenCard={(id) =>
+                    navigate('/boards/' + board.id + '/cards/' + id)
                   }
                 />
-              </Suspense>
-            ) : view === 'table' ? (
-              <BoardTableView
-                board={visibleBoard}
-                onToggleComplete={(c) => quickComplete.mutate(c)}
-                onOpenCard={(id) =>
-                  navigate('/boards/' + board.id + '/cards/' + id)
-                }
-              />
-            ) : (
-              <BoardCalendarView
-                board={visibleBoard}
-                onOpenCard={(id) =>
-                  navigate('/boards/' + board.id + '/cards/' + id)
-                }
-              />
-            )}
+              ) : (
+                <BoardCalendarView
+                  board={visibleBoard}
+                  onOpenCard={(id) =>
+                    navigate('/boards/' + board.id + '/cards/' + id)
+                  }
+                />
+              )}
+            </div>
           </div>
         ) : (
           <div className={styles.overview}>
@@ -528,7 +616,7 @@ function Workspace() {
                         })
                       }
                     >
-                      <Star />
+                      <Star aria-hidden="true" />
                     </button>
                     {overviewActions(item)}
                   </div>
@@ -538,7 +626,7 @@ function Workspace() {
                   className={styles.newBoard}
                   onClick={() => setEdit({ kind: 'board' })}
                 >
-                  <Plus />
+                  <Plus aria-hidden="true" />
                   <span>Create board</span>
                 </button>
               </div>

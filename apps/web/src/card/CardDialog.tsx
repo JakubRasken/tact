@@ -43,13 +43,22 @@ type Popup = Omit<PickerProps, 'remove'>;
 function Title() {
   const { card, patch, pending } = useCard();
   const [draft, setDraft] = useState<string>();
+  const titleBtnRef = useRef<HTMLButtonElement>(null);
+  const restoreFocusRef = useRef(false);
   useRecoveryDraft('Title', draft);
+  useEffect(() => {
+    if (draft === undefined && restoreFocusRef.current) {
+      restoreFocusRef.current = false;
+      titleBtnRef.current?.focus();
+    }
+  }, [draft]);
   async function save() {
     if (!draft?.trim() || draft.trim() === card.title) {
       setDraft(undefined);
       return;
     }
     if (await patch({ title: draft })) setDraft(undefined);
+    else restoreFocusRef.current = false;
   }
   return (
     <div className={s.title}>
@@ -61,7 +70,11 @@ function Title() {
         disabled={pending}
         onClick={() => void patch({ completed: !card.completed })}
       >
-        {card.completed ? <CheckCircle2 /> : <Circle />}
+        {card.completed ? (
+          <CheckCircle2 aria-hidden="true" />
+        ) : (
+          <Circle aria-hidden="true" />
+        )}
       </button>
       {draft !== undefined ? (
         <textarea
@@ -75,17 +88,23 @@ function Title() {
           onKeyDown={(e) => {
             if (e.key === 'Escape') {
               e.preventDefault();
+              restoreFocusRef.current = true;
               setDraft(undefined);
             }
             if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
               e.preventDefault();
+              restoreFocusRef.current = true;
               e.currentTarget.blur();
             }
           }}
         />
       ) : (
         <h2>
-          <button type="button" onClick={() => setDraft(card.title)}>
+          <button
+            ref={titleBtnRef}
+            type="button"
+            onClick={() => setDraft(card.title)}
+          >
             {card.title}
           </button>
         </h2>
@@ -95,7 +114,7 @@ function Title() {
 }
 
 function Properties() {
-  const { card, open } = useCard();
+  const { card, open, activePanel } = useCard();
   const assignedMembers = card.members.filter((m) =>
     card.assigneeIds.includes(m.id),
   );
@@ -108,59 +127,66 @@ function Properties() {
         <button
           type="button"
           aria-haspopup="dialog"
+          aria-expanded={activePanel === 'Add'}
           onClick={(e) => open('Add', e.currentTarget)}
         >
-          <Plus />
+          <Plus aria-hidden="true" />
           Add
         </button>
         <button
           type="button"
           aria-haspopup="dialog"
+          aria-expanded={activePanel === 'Labels'}
           onClick={(e) => open('Labels', e.currentTarget)}
         >
-          <tools.Labels />
+          <tools.Labels aria-hidden="true" />
           Labels
         </button>
         <button
           type="button"
           aria-haspopup="dialog"
+          aria-expanded={activePanel === 'Dates'}
           onClick={(e) => open('Dates', e.currentTarget)}
         >
-          <tools.Dates />
+          <tools.Dates aria-hidden="true" />
           Dates
         </button>
         <button
           type="button"
           aria-haspopup="dialog"
+          aria-expanded={activePanel === 'Checklist'}
           onClick={(e) => open('Checklist', e.currentTarget)}
         >
-          <tools.Checklist />
+          <tools.Checklist aria-hidden="true" />
           Checklist
         </button>
         <button
           type="button"
           aria-haspopup="dialog"
+          aria-expanded={activePanel === 'Members'}
           onClick={(e) => open('Members', e.currentTarget)}
         >
-          <tools.Members />
+          <tools.Members aria-hidden="true" />
           Members
         </button>
         <button
           type="button"
           aria-haspopup="dialog"
+          aria-expanded={activePanel === 'Cover'}
           onClick={(e) => open('Cover', e.currentTarget)}
         >
-          <tools.Cover />
+          <tools.Cover aria-hidden="true" />
           Cover
         </button>
         <button
           type="button"
           aria-label="Attach file"
           aria-haspopup="dialog"
+          aria-expanded={activePanel === 'Attachment'}
           title="Attach file"
           onClick={(e) => open('Attachment', e.currentTarget)}
         >
-          <tools.Attachment />
+          <tools.Attachment aria-hidden="true" />
         </button>
       </div>
       {(assignedMembers.length > 0 || card.labels.length > 0 || dateText) && (
@@ -177,7 +203,7 @@ function Properties() {
                     aria-haspopup="dialog"
                     onClick={(e) => open('Members', e.currentTarget)}
                   >
-                    <Avatar email={member.email} />
+                    <Avatar email={member.email} decorative />
                   </button>
                 ))}
                 <button
@@ -187,7 +213,7 @@ function Properties() {
                   aria-haspopup="dialog"
                   onClick={(e) => open('Members', e.currentTarget)}
                 >
-                  <Plus />
+                  <Plus aria-hidden="true" />
                 </button>
               </div>
             </div>
@@ -213,7 +239,7 @@ function Properties() {
                   aria-haspopup="dialog"
                   onClick={(e) => open('Labels', e.currentTarget)}
                 >
-                  <Plus />
+                  <Plus aria-hidden="true" />
                 </button>
               </div>
             </div>
@@ -230,7 +256,7 @@ function Properties() {
                 {dateText}
                 {overdue && <span className={s.overdue}>Overdue</span>}
                 {card.completed && <span className={s.complete}>Complete</span>}
-                <ChevronDown />
+                <ChevronDown aria-hidden="true" />
               </button>
             </div>
           )}
@@ -334,8 +360,15 @@ export default function CardDialog({
   }
   useEffect(() => {
     const el = ref.current!;
+    const previous =
+      document.activeElement instanceof HTMLElement
+        ? document.activeElement
+        : null;
     el.showModal();
-    return () => el.close();
+    return () => {
+      el.close();
+      if (previous?.isConnected) previous.focus();
+    };
   }, []);
   const ready = !!card;
   useEffect(() => {
@@ -359,6 +392,7 @@ export default function CardDialog({
         write,
         patch: (body) => write({ path, body }),
         open,
+        activePanel: popup?.panel,
         dismiss,
         attach,
         notify: (msg) => setNotice(msg),
@@ -404,8 +438,10 @@ export default function CardDialog({
             ) : null}
             <header className={s.top}>
               <label title="Move to list" className={s.list}>
-                <span className="truncate">{currentList?.title}</span>
-                <ChevronDown />
+                <span className="truncate" aria-hidden="true">
+                  {currentList?.title}
+                </span>
+                <ChevronDown aria-hidden="true" />
                 <select
                   aria-label="Move to list"
                   value={summary.listId}
@@ -458,7 +494,7 @@ export default function CardDialog({
                     );
                 }}
               >
-                <MessageSquare />
+                <MessageSquare aria-hidden="true" />
               </button>
               <button
                 type="button"
@@ -469,7 +505,7 @@ export default function CardDialog({
                 disabled={!card}
                 onClick={(e) => open('Actions', e.currentTarget)}
               >
-                <Ellipsis />
+                <Ellipsis aria-hidden="true" />
               </button>
               <button
                 type="button"
@@ -478,7 +514,7 @@ export default function CardDialog({
                 disabled={pending}
                 onClick={close}
               >
-                <X />
+                <X aria-hidden="true" />
               </button>
             </header>
             <div className={s.layout}>
@@ -543,6 +579,7 @@ export default function CardDialog({
                 <button
                   type="button"
                   className="subtle"
+                  autoFocus
                   onClick={() => setConfirming(undefined)}
                 >
                   Cancel
@@ -577,7 +614,7 @@ export default function CardDialog({
               disabled={pending}
               onClick={close}
             >
-              <X />
+              <X aria-hidden="true" />
             </button>
           </header>
           {detail.error ? (

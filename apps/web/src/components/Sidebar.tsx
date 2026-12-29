@@ -99,7 +99,7 @@ export function Sidebar({
             title="Overview"
             onClick={onCloseDrawer}
           >
-            <Home />
+            <Home aria-hidden="true" />
           </Link>
           <Link
             to="/agents"
@@ -110,7 +110,7 @@ export function Sidebar({
             title="Agents"
             onClick={onCloseDrawer}
           >
-            <Bot />
+            <Bot aria-hidden="true" />
           </Link>
           <button
             type="button"
@@ -122,7 +122,7 @@ export function Sidebar({
               onCreateBoard();
             }}
           >
-            <Plus />
+            <Plus aria-hidden="true" />
           </button>
           <button
             type="button"
@@ -134,7 +134,7 @@ export function Sidebar({
               onOpenSearch();
             }}
           >
-            <SearchIcon />
+            <SearchIcon aria-hidden="true" />
           </button>
           {onOpenShare && (
             <button
@@ -147,7 +147,7 @@ export function Sidebar({
                 onOpenShare();
               }}
             >
-              <Users />
+              <Users aria-hidden="true" />
             </button>
           )}
         </div>
@@ -165,7 +165,7 @@ export function Sidebar({
             }}
             aria-label="Search cards"
           >
-            <SearchIcon />
+            <SearchIcon aria-hidden="true" />
             <span>Search</span>
             <kbd>⌘K</kbd>
           </button>
@@ -175,7 +175,7 @@ export function Sidebar({
             onClick={onCloseDrawer}
             aria-label="Close navigation"
           >
-            <X />
+            <X aria-hidden="true" />
           </button>
         </div>
 
@@ -191,7 +191,7 @@ export function Sidebar({
               onCreateBoard();
             }}
           >
-            <Plus />
+            <Plus aria-hidden="true" />
           </button>
         </div>
 
@@ -228,7 +228,7 @@ export function Sidebar({
               }}
               onClick={onCloseDrawer}
             >
-              <LayoutGrid />
+              <LayoutGrid aria-hidden="true" />
               <span className="truncate">Overview</span>
             </NavLink>
             <NavLink
@@ -246,7 +246,7 @@ export function Sidebar({
               }}
               onClick={onCloseDrawer}
             >
-              <Bot />
+              <Bot aria-hidden="true" />
               <span className="truncate">Agents</span>
             </NavLink>
 
@@ -271,7 +271,7 @@ export function Sidebar({
                   }}
                   onClick={onCloseDrawer}
                 >
-                  <Columns3 />
+                  <Columns3 aria-hidden="true" />
                   <span className="truncate">{item.title}</span>
                   {item.starred && (
                     <Star
@@ -290,7 +290,7 @@ export function Sidebar({
 
         {email && (
           <div className={s.account}>
-            <Avatar email={email} size="sm" />
+            <Avatar email={email} size="sm" decorative />
             <span title={email} className="truncate">
               {email}
             </span>

@@ -1,5 +1,5 @@
 import { useRecoveryDraft } from '../Recovery';
-import { lazy, Suspense, useRef, useState } from 'react';
+import { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import {
   AlignLeft,
   Download,
@@ -31,10 +31,19 @@ const IMAGE_MIME = new Set([
 export function Description() {
   const { card, patch, pending } = useCard();
   const [draft, setDraft] = useState<string>();
+  const editBtnRef = useRef<HTMLButtonElement>(null);
+  const emptyBtnRef = useRef<HTMLButtonElement>(null);
+  const restoreFocusRef = useRef(false);
   useRecoveryDraft('Description', draft);
   const [preview, setPreview] = useState(false);
   const editing = draft !== undefined;
   const text = draft ?? card.description;
+  useEffect(() => {
+    if (!editing && restoreFocusRef.current) {
+      restoreFocusRef.current = false;
+      (editBtnRef.current ?? emptyBtnRef.current)?.focus();
+    }
+  }, [editing]);
   function edit() {
     setDraft(card.description);
     setPreview(false);
@@ -42,7 +51,7 @@ export function Description() {
   return (
     <section>
       <div className={s.sectionHead}>
-        <AlignLeft />
+        <AlignLeft aria-hidden="true" />
         <h3>Description</h3>
         {editing ? (
           <button
@@ -54,7 +63,12 @@ export function Description() {
           </button>
         ) : (
           card.description && (
-            <button type="button" className={s.mini} onClick={edit}>
+            <button
+              ref={editBtnRef}
+              type="button"
+              className={s.mini}
+              onClick={edit}
+            >
               Edit
             </button>
           )
@@ -93,7 +107,12 @@ export function Description() {
             </Suspense>
           </div>
         ) : (
-          <button type="button" className={s.emptyDescription} onClick={edit}>
+          <button
+            ref={emptyBtnRef}
+            type="button"
+            className={s.emptyDescription}
+            onClick={edit}
+          >
             Add a more detailed description…
           </button>
         )}
@@ -104,7 +123,10 @@ export function Description() {
               className="primary"
               disabled={pending}
               onClick={async () => {
-                if (await patch({ description: draft })) setDraft(undefined);
+                if (await patch({ description: draft })) {
+                  restoreFocusRef.current = true;
+                  setDraft(undefined);
+                }
               }}
             >
               Save
@@ -112,7 +134,10 @@ export function Description() {
             <button
               type="button"
               className="subtle"
-              onClick={() => setDraft(undefined)}
+              onClick={() => {
+                restoreFocusRef.current = true;
+                setDraft(undefined);
+              }}
             >
               Cancel
             </button>
@@ -126,7 +151,15 @@ export function Description() {
 function Item({ item }: { item: ChecklistItem }) {
   const { write, pending, confirm } = useCard();
   const [draft, setDraft] = useState<string>();
+  const itemBtnRef = useRef<HTMLButtonElement>(null);
+  const restoreFocusRef = useRef(false);
   const path = '/checklist/' + item.id;
+  useEffect(() => {
+    if (draft === undefined && restoreFocusRef.current) {
+      restoreFocusRef.current = false;
+      itemBtnRef.current?.focus();
+    }
+  }, [draft]);
   return (
     <div className={s.item}>
       <input
@@ -142,8 +175,10 @@ function Item({ item }: { item: ChecklistItem }) {
         <form
           onSubmit={async (e) => {
             e.preventDefault();
-            if (draft.trim() && (await write({ path, body: { title: draft } })))
+            if (draft.trim() && (await write({ path, body: { title: draft } }))) {
+              restoreFocusRef.current = true;
               setDraft(undefined);
+            }
           }}
         >
           <input
@@ -161,7 +196,10 @@ function Item({ item }: { item: ChecklistItem }) {
             <button
               type="button"
               className="subtle"
-              onClick={() => setDraft(undefined)}
+              onClick={() => {
+                restoreFocusRef.current = true;
+                setDraft(undefined);
+              }}
             >
               Cancel
             </button>
@@ -169,6 +207,7 @@ function Item({ item }: { item: ChecklistItem }) {
         </form>
       ) : (
         <button
+          ref={itemBtnRef}
           type="button"
           className={s.itemText}
           data-done={item.completed}
@@ -188,7 +227,7 @@ function Item({ item }: { item: ChecklistItem }) {
           )
         }
       >
-        <Trash2 />
+        <Trash2 aria-hidden="true" />
       </button>
     </div>
   );
@@ -206,6 +245,24 @@ function ChecklistBlock({
   const [title, setTitle] = useState('');
   const [hideChecked, setHideChecked] = useState(false);
   const [editingTitle, setEditingTitle] = useState<string>();
+  const titleBtnRef = useRef<HTMLButtonElement>(null);
+  const restoreTitleFocusRef = useRef(false);
+  const addItemBtnRef = useRef<HTMLButtonElement>(null);
+  const restoreAddFocusRef = useRef(false);
+
+  useEffect(() => {
+    if (editingTitle === undefined && restoreTitleFocusRef.current) {
+      restoreTitleFocusRef.current = false;
+      titleBtnRef.current?.focus();
+    }
+  }, [editingTitle]);
+
+  useEffect(() => {
+    if (!adding && restoreAddFocusRef.current) {
+      restoreAddFocusRef.current = false;
+      addItemBtnRef.current?.focus();
+    }
+  }, [adding]);
 
   const total = items.length;
   const done = items.filter((item) => item.completed).length;
@@ -217,7 +274,7 @@ function ChecklistBlock({
   return (
     <section>
       <div className={s.sectionHead}>
-        <SquareCheckBig />
+        <SquareCheckBig aria-hidden="true" />
         {group && editingTitle !== undefined ? (
           <form
             className={s.inlineTitleForm}
@@ -225,6 +282,7 @@ function ChecklistBlock({
               e.preventDefault();
               const nextTitle = editingTitle.trim();
               if (!nextTitle || nextTitle === group.title) {
+                restoreTitleFocusRef.current = true;
                 setEditingTitle(undefined);
                 return;
               }
@@ -235,6 +293,7 @@ function ChecklistBlock({
                   body: { title: nextTitle },
                 })
               ) {
+                restoreTitleFocusRef.current = true;
                 setEditingTitle(undefined);
               }
             }}
@@ -248,6 +307,7 @@ function ChecklistBlock({
               onKeyDown={(e) => {
                 if (e.key === 'Escape') {
                   e.preventDefault();
+                  restoreTitleFocusRef.current = true;
                   setEditingTitle(undefined);
                 }
               }}
@@ -257,6 +317,7 @@ function ChecklistBlock({
         ) : group ? (
           <h3>
             <button
+              ref={titleBtnRef}
               type="button"
               onClick={() => setEditingTitle(group.title)}
             >
@@ -349,6 +410,7 @@ function ChecklistBlock({
                 type="button"
                 className="subtle"
                 onClick={() => {
+                  restoreAddFocusRef.current = true;
                   setAdding(false);
                   setTitle('');
                 }}
@@ -359,6 +421,7 @@ function ChecklistBlock({
           </form>
         ) : (
           <button
+            ref={addItemBtnRef}
             type="button"
             className={s.mini}
             onClick={() => setAdding(true)}
@@ -397,7 +460,7 @@ export function Files() {
   return (
     <section>
       <div className={s.sectionHead}>
-        <Paperclip />
+        <Paperclip aria-hidden="true" />
         <h3>Attachments</h3>
         <button
           type="button"
@@ -405,7 +468,7 @@ export function Files() {
           aria-haspopup="dialog"
           onClick={(e) => open('Attachment', e.currentTarget)}
         >
-          <Plus />
+          <Plus aria-hidden="true" />
           Add
         </button>
       </div>
@@ -427,7 +490,7 @@ export function Files() {
                     alt=""
                   />
                 ) : (
-                  <FileText />
+                  <FileText aria-hidden="true" />
                 )}
                 <span className="truncate">{file.filename}</span>
                 <small className="tabular">
@@ -435,7 +498,7 @@ export function Files() {
                     ? (file.size / 1048576).toFixed(1) + ' MB'
                     : Math.ceil(file.size / 1024) + ' KB'}
                 </small>
-                <Download />
+                <Download aria-hidden="true" />
               </a>
               {isImage && (
                 <button
@@ -452,7 +515,7 @@ export function Files() {
                     })
                   }
                 >
-                  <ImageIcon />
+                  <ImageIcon aria-hidden="true" />
                 </button>
               )}
               <button
@@ -470,7 +533,7 @@ export function Files() {
                   )
                 }
               >
-                <Trash2 />
+                <Trash2 aria-hidden="true" />
               </button>
             </div>
           );
@@ -488,7 +551,7 @@ function CommentItem({ comment }: { comment: Comment }) {
 
   return (
     <article className={s.comment}>
-      <Avatar email={comment.email} />
+      <Avatar email={comment.email} decorative />
       <div>
         <strong>{comment.email}</strong>
         <time dateTime={comment.createdAt}>
@@ -579,7 +642,7 @@ export function Comments({ hide }: { hide: () => void }) {
   return (
     <aside className={s.discussion} aria-label="Comments">
       <div className={s.sectionHead}>
-        <MessageSquare />
+        <MessageSquare aria-hidden="true" />
         <h3>Comments</h3>
         <button
           type="button"
@@ -587,7 +650,7 @@ export function Comments({ hide }: { hide: () => void }) {
           aria-label="Hide comments"
           onClick={hide}
         >
-          <X />
+          <X aria-hidden="true" />
         </button>
       </div>
       <form

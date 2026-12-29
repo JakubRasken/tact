@@ -134,7 +134,7 @@
 }
 
 .task:focus-visible {
-  outline-offset: 2px;
+  outline-offset: -2px;
 }
 
 /* Flat dark card, 1px hairline border, large radius */

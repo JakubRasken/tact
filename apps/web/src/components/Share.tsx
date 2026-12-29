@@ -92,6 +92,7 @@ export function Share({ board, userId, close, leave }: Props) {
             <button
               type="button"
               className="subtle"
+              autoFocus
               disabled={pending}
               onClick={() => setConfirmation(undefined)}
             >
@@ -150,7 +151,7 @@ export function Share({ board, userId, close, leave }: Props) {
               const locked = member.role === 'owner' && onlyOwner;
               return (
                 <div className={s.person} key={member.id}>
-                  <Avatar email={member.email} />
+                  <Avatar email={member.email} decorative />
                   <span>{member.email}</span>
                   {!locked && (owner || self) ? (
                     <select

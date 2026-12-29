@@ -66,7 +66,11 @@ export function BoardTableView({
                             onToggleComplete(card);
                           }}
                         >
-                          {card.completed ? <CheckCircle2 /> : <Circle />}
+                          {card.completed ? (
+                            <CheckCircle2 aria-hidden="true" />
+                          ) : (
+                            <Circle aria-hidden="true" />
+                          )}
                         </button>
                       )}
                       {card.coverColor && (
@@ -122,7 +126,7 @@ export function BoardTableView({
                   <td className="tabular">
                     {card.badges && card.badges.total > 0 ? (
                       <span className={s.checkCell}>
-                        <SquareCheckBig />
+                        <SquareCheckBig aria-hidden="true" />
                         {card.badges.done}/{card.badges.total}
                       </span>
                     ) : (
@@ -171,7 +175,7 @@ export function BoardCalendarView({ board, onOpenCard }: ViewProps) {
             aria-label="Previous month"
             onClick={() => setCursor(new Date(year, month - 1, 1))}
           >
-            <ChevronLeft />
+            <ChevronLeft aria-hidden="true" />
           </button>
           <h2 aria-live="polite">
             {cursor.toLocaleDateString('en-US', {
@@ -185,7 +189,7 @@ export function BoardCalendarView({ board, onOpenCard }: ViewProps) {
             aria-label="Next month"
             onClick={() => setCursor(new Date(year, month + 1, 1))}
           >
-            <ChevronRight />
+            <ChevronRight aria-hidden="true" />
           </button>
         </div>
         <button
@@ -218,7 +222,12 @@ export function BoardCalendarView({ board, onOpenCard }: ViewProps) {
               className={s.calCell}
               data-today={cell.date === today || undefined}
             >
-              <span className={`${s.calDay} tabular`}>{cell.day}</span>
+              <span
+                className={`${s.calDay} tabular`}
+                aria-current={cell.date === today ? 'date' : undefined}
+              >
+                {cell.day}
+              </span>
               <div className={s.calEvents}>
                 {(byDate.get(cell.date) ?? []).map((card) => (
                   <button

@@ -33,7 +33,7 @@ function Fallback({ drafts }: { drafts: Drafts }) {
           </label>
         </p>
       ))}
-      <button className="primary" onClick={() => window.location.reload()}>Reload</button>
+      <button type="button" className="primary" onClick={() => window.location.reload()}>Reload</button>
     </main>
   );
 }

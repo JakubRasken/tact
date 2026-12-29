@@ -609,6 +609,11 @@
   outline-offset: 1px;
 }
 
+.coverThumb[aria-pressed='true']:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 3px;
+}
+
 .coverThumb img {
   display: block;
   width: 100%;
