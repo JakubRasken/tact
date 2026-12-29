@@ -77,8 +77,8 @@ describe('Title and description validation limits', () => {
   it('trims titles and enforces 1-200 character boundaries across board, list, and card creation', async () => {
     const exactAscii = 'a'.repeat(200);
     const exactCzech = 'ě'.repeat(200);
-    // Surrogate-pair emoji count as 2 UTF-16 code units each in JS string length.
-    const exactEmoji = '😀'.repeat(100);
+    // Zod counts Unicode code points, so each 😀 counts once.
+    const exactEmoji = '😀'.repeat(200);
 
     const schemas: readonly SafeParseable[] = [
       CreateBoardInputSchema,
@@ -111,7 +111,7 @@ describe('Title and description validation limits', () => {
       for (const tooLong of [
         'a'.repeat(201),
         'ě'.repeat(201),
-        '😀'.repeat(101),
+        '😀'.repeat(201),
         'a'.repeat(10_000),
       ]) {
         const err = await expectValidationEnvelope(schema, { title: tooLong });
@@ -125,7 +125,7 @@ describe('Title and description validation limits', () => {
   it('preserves description whitespace and enforces the 20000 character cap', async () => {
     const exactLimit = 'd'.repeat(20_000);
     const exactCzech = 'č'.repeat(20_000);
-    const exactEmoji = '😀'.repeat(10_000);
+    const exactEmoji = '😀'.repeat(20_000);
 
     const schemas: readonly SafeParseable[] = [
       CreateBoardInputSchema,
@@ -158,7 +158,7 @@ describe('Title and description validation limits', () => {
       for (const tooLong of [
         'd'.repeat(20_001),
         'č'.repeat(20_001),
-        '😀'.repeat(10_001),
+        '😀'.repeat(20_001),
         'd'.repeat(50_000),
       ]) {
         const err = await expectValidationEnvelope(schema, {
@@ -695,7 +695,7 @@ describe('Role, membership, and user validation', () => {
 describe('Labels, checklists, and comments validation', () => {
   it('enforces label name 1-64 limits, hex color format, and strict keys', async () => {
     const exact64 = 'n'.repeat(64);
-    const exactEmoji = '😀'.repeat(32);
+    const exactEmoji = '😀'.repeat(64);
 
     expect(
       expectValid(LabelInputSchema, { name: '  Urgent  ', color: '#f87462' }),
@@ -714,7 +714,7 @@ describe('Labels, checklists, and comments validation', () => {
       '',
       '   ',
       'n'.repeat(65),
-      '😀'.repeat(33),
+      '😀'.repeat(65),
       null,
       42,
     ]) {
@@ -826,7 +826,7 @@ describe('Labels, checklists, and comments validation', () => {
 
   it('enforces comment trimming, unicode/length boundaries, types, and strict keys', async () => {
     const exact5000 = 'c'.repeat(5000);
-    const exactEmoji = '😀'.repeat(2500);
+    const exactEmoji = '😀'.repeat(5000);
 
     expect(expectValid(CommentInputSchema, { body: 'x' })).toEqual({
       body: 'x',
@@ -842,7 +842,7 @@ describe('Labels, checklists, and comments validation', () => {
     });
 
     for (const badBody of [
-      '😀'.repeat(2501),
+      '😀'.repeat(5001),
       'c'.repeat(20_000),
       null,
       123,
