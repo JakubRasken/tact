@@ -9,7 +9,7 @@ One Worker serves the frontend and the API.
 - `apps/api` — Worker entry (`src/index.ts`) serving the authenticated REST API under `/api` (see [docs/api-reference.md](docs/api-reference.md) for the HTTP API reference). D1 migrations live in `apps/api/migrations` (see [docs/data-model.md](docs/data-model.md) for the schema and invariants reference). Access JWT and local-identity handling live in `src/auth.ts`.
 - `packages/shared` — Zod schemas, TypeScript types and fractional ordering helpers.
 - `tests` — Vitest suite covering the Worker API, shared helpers, and web logic (see [docs/testing.md](docs/testing.md) for the testing guide and suite map).
-- `wrangler.jsonc` — local/dev Worker config (Static Assets SPA, `run_worker_first` for `/api`, `APP_ENV=development`).
+- `wrangler.jsonc` — local/dev Worker config (Static Assets SPA, `run_worker_first` for `/api`, `APP_ENV=development`). Production uses gitignored `wrangler.local.jsonc` (see [docs/deployment.md](docs/deployment.md) for the deployment and D1 migration runbook).
 
 ## Prerequisites
 
@@ -136,6 +136,8 @@ See [docs/testing.md](docs/testing.md) for the complete test suite inventory, si
 
 ## Deploy (production)
 
+For the full verified deploy sequence, D1 migration inventory and dependency matrix, Worker binding failure modes, and rollback procedure, see [docs/deployment.md](docs/deployment.md).
+
 1. Use an active Cloudflare zone and sign in with `npx wrangler login`. In **Storage & databases → R2 → Overview**, complete checkout. [R2 Standard pricing](https://developers.cloudflare.com/r2/pricing/) includes monthly free usage and bills for overages. Create the resources once and save the D1 database ID.
 
    ```bash
@@ -143,7 +145,7 @@ See [docs/testing.md](docs/testing.md) for the complete test suite inventory, si
    npx wrangler d1 create tact-db
    ```
 
-   Keep the R2 bucket private and bind it as `ATTACHMENTS` in the production config. Downloads go through the Worker so it can check board membership.
+   Keep the R2 bucket private and bind it as `ATTACHMENTS` in the production config. Downloads go through the Worker so it can check board membership. Note that the D1 database is bound as `DB` in both `wrangler.jsonc` (local `database_name`: `tact`) and `wrangler.local.jsonc` (production `database_name`: `tact-db`), so Wrangler migration and export commands target `DB`.
 
 2. Configure [Cloudflare Access](https://developers.cloudflare.com/cloudflare-one/access-controls/applications/http-apps/self-hosted-public-app/) before connecting the hostname.
 
@@ -157,16 +159,18 @@ See [docs/testing.md](docs/testing.md) for the complete test suite inventory, si
    cp wrangler.local.jsonc.example wrangler.local.jsonc
    ```
 
-   Fill in `routes[].pattern` (the custom domain), the production D1 `database_id`/`database_name` (`tact-db`), the R2 bucket name, and the production variables. Keep `APP_ENV=production`, set `ACCESS_TEAM_DOMAIN` to the bare team hostname without a scheme or path, and set `ACCESS_AUD` to the audience tag. Leave `custom_domain` enabled and both `workers_dev` and `preview_urls` disabled. Cloudflare provisions the [custom domain's DNS record and certificate](https://developers.cloudflare.com/workers/configuration/routing/custom-domains/).
+   Fill in `routes[].pattern` (the custom domain), the production D1 `database_id`/`database_name` (`tact-db`), the R2 bucket name, and the production variables. Keep `APP_ENV=production`, set `ACCESS_TEAM_DOMAIN` to the bare team hostname without a scheme or path, and set `ACCESS_AUD` to the audience tag. Leave `custom_domain` enabled and both `workers_dev` and `preview_urls` disabled. Cloudflare provisions the [custom domain's DNS record and certificate](https://developers.cloudflare.com/workers/configuration/routing/custom-domains/). To enable `/agents` in production, also set `HELICON_OWNER_EMAIL` and store `HELICON_TOKEN` as a Worker secret (see [Configuration and access](#configuration-and-access)).
 
-4. Migrate D1 and deploy using `wrangler.local.jsonc`.
+4. Run the local verification gates, inspect live pending D1 migrations, apply any pending migrations, and deploy using `wrangler.local.jsonc`:
 
    ```bash
+   npm test && npm run typecheck
+   npx wrangler d1 migrations list DB --remote --config wrangler.local.jsonc
    npm run db:migrate:remote
    npm run deploy
    ```
 
-   `npm run deploy` always uses `wrangler.local.jsonc`. The base `wrangler.jsonc` is for local development only — never deploy it.
+   Live applied-vs-pending migration status cannot be determined from the repository; always inspect `d1 migrations list` (and take a D1 backup before applying schema/data migrations). `npm run deploy` runs `npm run build` (writing `apps/web/dist`) and deploys using `wrangler.local.jsonc`. The base `wrangler.jsonc` is for local development only — never deploy it. See [docs/deployment.md](docs/deployment.md) for rollback steps and safe migration ordering.
 
 5. In a private browser window, check that both `/` and `/api/me` redirect to Access or deny the request. Sign in with an allowed email and check that `/api/me` returns the expected identity. Create a card, upload a small file, reload, and download it.
 
