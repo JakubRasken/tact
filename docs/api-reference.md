@@ -2,7 +2,7 @@
 
 This reference documents every HTTP route served by the Tact Worker (`apps/api/src/index.ts`) under `/api`, along with authentication requirements, request/response shapes, validation limits, and error contracts verified directly against the route handlers (`apps/api/src/routes/*`), auth middleware (`apps/api/src/auth.ts`), HTTP helpers (`apps/api/src/lib/http.ts`), and shared Zod schemas (`packages/shared/src/*`).
 
-For database schema, triggers, and persistence invariants, see [docs/data-model.md](data-model.md).
+For database schema, triggers, and persistence invariants, see [docs/data-model.md](data-model.md). For the complete role-by-action authorization matrix and UI-vs-API discrepancies, see [docs/roles-and-permissions.md](roles-and-permissions.md).
 
 ---
 
