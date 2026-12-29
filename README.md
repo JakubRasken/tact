@@ -6,7 +6,7 @@ One Worker serves the frontend and the API.
 ## Structure
 
 - `apps/web` — Vite + React SPA (built to `apps/web/dist`), dev server on `5173` proxying `/api` to `127.0.0.1:8787`.
-- `apps/api` — Worker entry (`src/index.ts`) serving the authenticated REST API under `/api`. D1 migrations live in `apps/api/migrations`. Access JWT and local-identity handling live in `src/auth.ts`.
+- `apps/api` — Worker entry (`src/index.ts`) serving the authenticated REST API under `/api`. D1 migrations live in `apps/api/migrations` (see [docs/data-model.md](docs/data-model.md) for the schema and invariants reference). Access JWT and local-identity handling live in `src/auth.ts`.
 - `packages/shared` — Zod schemas, TypeScript types and fractional ordering helpers.
 - `wrangler.jsonc` — local/dev Worker config (Static Assets SPA, `run_worker_first` for `/api`, `APP_ENV=development`).
 
