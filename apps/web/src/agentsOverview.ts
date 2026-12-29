@@ -7,6 +7,7 @@ const clock = new Intl.DateTimeFormat('en-GB', {
   timeZone: 'Europe/Prague',
   hour: '2-digit',
   minute: '2-digit',
+  hourCycle: 'h23',
 });
 const day = new Intl.DateTimeFormat('en-GB', {
   timeZone: 'Europe/Prague',
@@ -29,7 +30,7 @@ export function duration(ms: number) {
 
 export function quotaReset(resetAt: string | null, now: number) {
   const reset = Date.parse(resetAt ?? '');
-  if (!Number.isFinite(reset)) return null;
+  if (!Number.isFinite(reset) || !Number.isFinite(now)) return null;
   const resetYear = year.format(reset);
   const date = day.format(reset) + (resetYear === year.format(now) ? '' : ' ' + resetYear);
   return {
@@ -39,10 +40,17 @@ export function quotaReset(resetAt: string | null, now: number) {
 }
 
 export function quotaBar(b: Runner['quota'][number]) {
-  const label = [b.provider, b.group].filter(Boolean).join(' / ');
-  const pct = Math.min(100, Math.max(0, b.remaining_percent));
+  const subject = [b.provider, b.group]
+    .map((part) => part.trim())
+    .filter(Boolean)
+    .join(' / ');
+  const window = b.window.trim();
+  const label = [subject, window].filter(Boolean).join(' · ') || 'Quota';
+  const pct = Number.isFinite(b.remaining_percent)
+    ? Math.min(100, Math.max(0, b.remaining_percent))
+    : 0;
   return {
-    label: label + (b.window ? ' · ' + b.window : ''),
+    label,
     pct,
     percent: pct + '%',
   };
@@ -54,7 +62,7 @@ export function runnerFreshness(r: Runner, now: number, offline: boolean) {
   return {
     age,
     beat,
-    old: r.quota_stale ?? (offline || !Number.isFinite(age) || age > 600_000),
+    old: offline || !Number.isFinite(age) || (r.quota_stale ?? age > 600_000),
     staleBeat: r.stale || !Number.isFinite(beat) || beat > 600_000,
   };
 }
