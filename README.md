@@ -80,6 +80,8 @@ Open **Share board** on a board you own and add a person's sign-in email. They a
 
 **Search** (in the sidebar or **Cmd/Ctrl + K**) finds matches in card titles and descriptions across your active boards. Select a result to open the card. Search treats `%` and `_` literally, paginates results, and skips archived items.
 
+Global search and board keywords ignore surrounding whitespace and Czech letter case. Accents matter, so `PŘÍLIŠ` matches `příliš` but not `prilis`. Global search accepts 1–200 characters after trimming. On a board, a blank keyword leaves other filters active. Cards must match every active group (keyword, label, assignee, and due date).
+
 To try a second identity locally, run `npm run build` and start this command in a second terminal alongside `npm run dev`. Add the same test email in **Share board** and open http://localhost:8794 to test member access.
 
 ```bash

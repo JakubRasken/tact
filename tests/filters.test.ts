@@ -111,6 +111,37 @@ describe('matchesFilter - keyword, labels, and members', () => {
     expect(matchesFilter(card, { ...filter, keyword: 'reseni' })).toBe(false);
   });
 
+  it('combines Czech description search with labels, assignees and due dates', () => {
+    const card = makeCard({
+      description: 'PŘÍLIŠ žluťoučký kůň',
+      badges: makeBadges([makeLabel('bug')]),
+      assigneeIds: ['u1', 'u2'],
+      dueDate: '2026-04-04',
+    });
+    const filter = withFilter({
+      keyword: ' příLiŠ ŽluŤouČký KŮŇ ',
+      labelIds: ['bug'],
+      memberIds: ['u2'],
+      due: 'dueSoon',
+    });
+    const matches = (changes: Partial<BoardFilter>) =>
+      matchesFilter(card, { ...filter, ...changes }, '2026-04-01');
+
+    expect(matches({})).toBe(true);
+    expect(matches({ keyword: 'PrIlIs' })).toBe(false);
+    expect(matches({ labelIds: ['other'] })).toBe(false);
+    expect(matches({ memberIds: ['u3'] })).toBe(false);
+    expect(matches({ due: 'overdue' })).toBe(false);
+    expect(matches({ keyword: '   ', due: 'overdue' })).toBe(false);
+  });
+
+  it('checks the entire board keyword even beyond the global search limit', () => {
+    const prefix = 'ř'.repeat(5000);
+    const card = makeCard({ description: prefix.toUpperCase() + 'Prilis' });
+    expect(matchesFilter(card, withFilter({ keyword: prefix + 'pRiLiS' }))).toBe(true);
+    expect(matchesFilter(card, withFilter({ keyword: prefix + 'příliš' }))).toBe(false);
+  });
+
   it('matches trimmed keywords case-insensitively in title or description', () => {
     const titleCard = makeCard({ title: 'Launch Checklist', description: '' });
     const descCard = makeCard({
@@ -466,7 +497,7 @@ describe('matchesFilter - due date filters', () => {
 });
 
 describe('filterBoard', () => {
-  it('returns the original board reference when no filters are active', () => {
+  it('leaves a blank search unchanged and preserves lists when no cards match', () => {
     const board = makeBoard([
       {
         id: 'list-1',
@@ -479,6 +510,8 @@ describe('filterBoard', () => {
 
     expect(filterBoard(board, emptyFilter)).toBe(board);
     expect(filterBoard(board, withFilter({ keyword: '   ' }))).toBe(board);
+    const filtered = filterBoard(board, withFilter({ keyword: 'nenalezeno' }));
+    expect(filtered.lists).toEqual([{ ...board.lists[0], cards: [] }]);
   });
 
   it('filters cards per list while preserving empty lists and leaving the input unmutated', () => {
