@@ -8,6 +8,7 @@ One Worker serves the frontend and the API.
 - `apps/web` — Vite + React SPA (built to `apps/web/dist`), dev server on `5173` proxying `/api` to `127.0.0.1:8787`.
 - `apps/api` — Worker entry (`src/index.ts`) serving the authenticated REST API under `/api` (see [docs/api-reference.md](docs/api-reference.md) for the HTTP API reference). D1 migrations live in `apps/api/migrations` (see [docs/data-model.md](docs/data-model.md) for the schema and invariants reference). Access JWT and local-identity handling live in `src/auth.ts`.
 - `packages/shared` — Zod schemas, TypeScript types and fractional ordering helpers.
+- `tests` — Vitest suite covering the Worker API, shared helpers, and web logic (see [docs/testing.md](docs/testing.md) for the testing guide and suite map).
 - `wrangler.jsonc` — local/dev Worker config (Static Assets SPA, `run_worker_first` for `/api`, `APP_ENV=development`).
 
 ## Prerequisites
@@ -121,6 +122,8 @@ npm audit --omit=dev     # audit production dependencies
 ```
 
 `npm test` runs Vitest with an in-memory SQLite database, so the suite does not depend on local Wrangler state, a Cloudflare account or remote resources. Tests must not use real credentials or network access.
+
+See [docs/testing.md](docs/testing.md) for the complete test suite inventory, single-file and timezone-specific commands, in-memory shims/conventions, and ranked coverage gaps.
 
 ## Troubleshooting
 
