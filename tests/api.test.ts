@@ -884,6 +884,75 @@ describe('Tact API', () => {
     })));
   });
 
+  it('preserves card order across moves, deletion and transfer between lists', async () => {
+    const owner = 'owner@example.invalid';
+    const board = await createBoard(owner, 'Moves');
+    const source = await createList(owner, board.id, 'Source');
+    const target = await createList(owner, board.id, 'Target');
+    const a = await createCard(owner, source.id, 'A');
+    const b = await createCard(owner, source.id, 'B');
+    const c = await createCard(owner, source.id, 'C');
+    const d = await createCard(owner, source.id, 'D');
+    const x = await createCard(owner, target.id, 'X');
+    const y = await createCard(owner, target.id, 'Y');
+
+    const move = async (list: ListBody, previous: CardBody | null, next: CardBody | null) => {
+      const res = await request(owner, `/api/cards/${c.id}/move`, jsonRequest('PATCH', {
+        listId: list.id, previousCardId: previous?.id ?? null, nextCardId: next?.id ?? null,
+      }));
+      expect(res.status).toBe(200);
+    };
+    const check = async (left: CardBody[], right = [x, y]) => {
+      const { lists } = await readJson<{ lists: Array<ListBody & { cards: CardBody[] }> }>(
+        await request(owner, `/api/boards/${board.id}`),
+      );
+      expect(lists.map(list => list.id)).toEqual([source.id, target.id]);
+      for (const [index, expected] of [left, right].entries()) {
+        const { cards } = lists[index];
+        expect(cards.map(card => card.id)).toEqual(expected.map(card => card.id));
+        for (let i = 1; i < cards.length; i++) {
+          expect(cards[i].position).toBeGreaterThan(cards[i - 1].position);
+        }
+      }
+    };
+
+    await move(source, null, a);
+    await check([c, a, b, d]);
+    await move(source, d, null);
+    await check([a, b, d, c]);
+    await move(source, a, b);
+    await check([a, c, b, d]);
+    expect((await request(owner, `/api/cards/${b.id}`, { method: 'DELETE' })).status).toBe(204);
+    await check([a, c, d]);
+    await move(target, x, y);
+    await check([a, d], [x, c, y]);
+    await move(source, a, d);
+    await check([a, c, d]);
+  });
+
+  it('uses the same card ID tie-breaker as the board when inserting between equal card positions', async () => {
+    const owner = 'owner@example.invalid';
+    const board = await createBoard(owner, 'Ties');
+    const list = await createList(owner, board.id, 'Target');
+    const moving = await createCard(owner, list.id, 'Moving');
+    for (const id of ['z', 'a']) {
+      sqlite.prepare(`INSERT INTO cards(id,list_id,title,description,position,created_at,updated_at)
+        VALUES (?,?,'tied','',1,'t','t')`).run(id, list.id);
+    }
+    const cards = async () => (await readJson<{ lists: { cards: CardBody[] }[] }>(
+      await request(owner, `/api/boards/${board.id}`),
+    )).lists[0].cards;
+    expect((await cards()).map(card => card.id)).toEqual(['a', 'z', moving.id]);
+    const res = await request(owner, `/api/cards/${moving.id}/move`, jsonRequest('PATCH', {
+      listId: list.id, previousCardId: 'a', nextCardId: 'z',
+    }));
+    expect(res.status).toBe(200);
+    const rows = await cards();
+    expect(rows.map(card => card.id)).toEqual(['a', moving.id, 'z']);
+    expect(rows[0].position).toBeLessThan(rows[1].position);
+    expect(rows[1].position).toBeLessThan(rows[2].position);
+  });
+
   it.each(['cards', 'lists'] as const)('keeps strict %s order through midpoint exhaustion', async (kind) => {
     const owner = 'owner@example.invalid';
     const board = await createBoard(owner, 'Ordering');
