@@ -147,7 +147,10 @@ export async function cardDetail(
 export async function boardCards(db: Db, boardId: string, ids: string[]): Promise<Card[]> {
   if (!ids.length) return [];
   const active = and(
-    inArray(cards.id, ids),
+    // Bind large pages as one JSON array to stay under D1's 100-parameter limit.
+    ids.length > 90
+      ? sql`${cards.id} IN (SELECT value FROM json_each(${JSON.stringify(ids)}))`
+      : inArray(cards.id, ids),
     eq(lists.boardId, boardId),
     isNull(lists.archivedAt),
     isNull(cards.archivedAt),

@@ -1,4 +1,3 @@
-import { chunk } from '../lib/chunk';
 import { readPage } from '../lib/page';
 import { boardCards, toCard } from '../db/details';
 import { Hono } from 'hono';
@@ -114,11 +113,7 @@ boardRoutes.get('/boards/:id', async (c) => {
   const visible = page.take(slots);
   const listRows = [...new Map(visible.map(({ list }) => [list.id, list])).values()];
   const cardIds = visible.flatMap(({ cardId }) => cardId === null ? [] : [cardId]);
-  // Reserve bindings for the board filters under D1's 100-parameter limit.
-  const cardRows: Card[] = [];
-  for (const ids of chunk(cardIds, 90)) {
-    cardRows.push(...await boardCards(db, boardId, ids));
-  }
+  const cardRows = await boardCards(db, boardId, cardIds);
   const cardsByList = new Map<string, Card[]>();
   for (const card of cardRows) {
     const bucket = cardsByList.get(card.listId) ?? [];
