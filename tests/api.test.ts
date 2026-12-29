@@ -2,6 +2,8 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { fileURLToPath } from 'node:url';
+import { getTableConfig } from 'drizzle-orm/sqlite-core';
+import * as schema from '../apps/api/src/db/schema';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Env } from '../apps/api/src/env';
 import app from '../apps/api/src/index';
@@ -365,6 +367,38 @@ describe('Tact API', () => {
 
   afterEach(() => {
     sqlite.close();
+  });
+
+  it('migrates a fresh database to the tables, columns and indexes used by the API', () => {
+    const tables = Object.values(schema).map((table) => getTableConfig(table));
+    const names = sqlite.prepare(
+      "SELECT name FROM sqlite_schema WHERE type = 'table' AND name NOT GLOB 'sqlite_*' ORDER BY name",
+    ).all();
+    expect(names.map((row) => row.name)).toEqual(tables.map((t) => t.name).sort());
+
+    for (const { name, columns, indexes } of tables) {
+      const fields = sqlite.prepare('SELECT name FROM pragma_table_info(?) ORDER BY name').all(name);
+      expect(fields.map((row) => row.name), name).toEqual(columns.map((c) => c.name).sort());
+
+      const expected = indexes.map(({ config }) => ({
+        name: config.name,
+        isUnique: Number(config.unique),
+        columns: config.columns.map((column) => 'name' in column ? column.name : undefined),
+      }));
+      // Drizzle declares email uniqueness on the column, SQL uses a named index.
+      if (name === 'users') {
+        expected.push({ name: 'users_email_unique', isUnique: 1, columns: ['email'] });
+      }
+
+      const actual = sqlite.prepare(
+        `SELECT name, "unique" AS isUnique FROM pragma_index_list(?) WHERE origin = 'c' ORDER BY name`,
+      ).all(name).map((index) => ({
+        ...index,
+        columns: sqlite.prepare('SELECT name FROM pragma_index_info(?) ORDER BY seqno')
+          .all(String(index.name)).map((row) => row.name),
+      }));
+      expect(actual, name).toEqual(expected.sort((a, b) => a.name.localeCompare(b.name)));
+    }
   });
 
   it('returns a JSON error for an unknown API route', async () => {
