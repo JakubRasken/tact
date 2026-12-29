@@ -9,19 +9,29 @@ export const OverviewSchema = z.object({
       last_heartbeat_at: timestamp,
       stale: z.boolean(),
       current_task_id: z.string().nullable().default(null),
-      quota_stale: z.boolean().optional(),
+      quota_stale: z.boolean().nullish(),
       quota_checked_at: timestamp.nullable().default(null),
       quota: z
         .array(
           z.object({
             provider: z.string(),
-            group: z.string(),
-            window: z.string(),
+            group: z
+              .string()
+              .nullable()
+              .default('')
+              .transform((v) => v ?? ''),
+            window: z
+              .string()
+              .nullable()
+              .default('')
+              .transform((v) => v ?? ''),
             remaining_percent: z.number().min(0).max(100),
             reset_at: timestamp.nullable().default(null),
           }),
         )
-        .default([]),
+        .nullable()
+        .default([])
+        .transform((v) => v ?? []),
     }),
   ),
   tasks: z.array(

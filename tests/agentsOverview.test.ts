@@ -3,7 +3,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { MemoryRouter } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import Agents from '../apps/web/src/Agents';
-import { expect, it } from 'vitest';
+import { expect, it, vi } from 'vitest';
 import { OverviewSchema } from '@tact/shared';
 import {
   columns,
@@ -84,6 +84,23 @@ it('omits missing, blank and invalid resets instead of counting from the epoch',
   expect(quotaReset(null, now)).toBeNull();
   expect(quotaReset('', now)).toBeNull();
   expect(quotaReset('not-a-timestamp', now)).toBeNull();
+  expect(quotaReset(at, NaN)).toBeNull();
+  expect(quotaReset(at, Infinity)).toBeNull();
+  expect(quotaReset(at, -Infinity)).toBeNull();
+});
+
+it.each([
+  ['2026-12-31T22:59:59Z', '2026-12-31T23:00:00Z', '1 Jan 2027 00:00', 'in 1 s'],
+  ['2026-12-31T22:59:59.500Z', '2026-12-31T23:00:00.000Z', '1 Jan 2027 00:00', 'in 0 s'],
+  ['2026-12-31T23:00:00Z', '2026-12-31T23:00:00Z', '00:00', 'awaiting update'],
+  ['2026-12-31T23:00:00Z', '2026-12-31T22:59:59Z', '31 Dec 2026 23:59', 'awaiting update'],
+  ['2026-12-31T23:30:00Z', '2027-12-31T23:30:00Z', '1 Jan 2028 00:30', 'in 8760 h 0 min'],
+  ['2026-12-31T22:00:00Z', '2026-12-31T18:30:00-05:00', '1 Jan 2027 00:30', 'in 1 h 30 min'],
+  ['2026-12-31T23:59:30+01:00', '2027-01-01T00:00:00+01:00', '1 Jan 2027 00:00', 'in 30 s'],
+  ['2028-02-29T22:59:30Z', '2028-02-29T23:00:00Z', '1 Mar 00:00', 'in 30 s'],
+  ['2028-12-31T22:59:30Z', '2028-12-31T23:00:00Z', '1 Jan 2029 00:00', 'in 30 s'],
+])('handles midnight and year-boundary resets in Prague from %s to %s', (start, end, time, countdown) => {
+  expect(quotaReset(end, Date.parse(start))).toEqual({ time, countdown });
 });
 
 it('floors elapsed units and keeps multi-day durations in hours', () => {
@@ -309,6 +326,244 @@ it('honors hub staleness, missing quota checks and offline snapshots', () => {
   expect(runnerFreshness({ ...runner, quota_checked_at: null }, now, false))
     .toMatchObject({ old: true, age: NaN });
   expect(runnerFreshness(runner, now, true).old).toBe(true);
+  expect(runnerFreshness({ ...runner, quota_stale: false }, now, true).old).toBe(true);
+  expect(runnerFreshness({ ...runner, quota_stale: false, quota_checked_at: null }, now, false))
+    .toMatchObject({ old: true, age: NaN });
+  expect(runnerFreshness({
+    ...runner,
+    quota_stale: null,
+    quota_checked_at: new Date(now - 600_000).toISOString(),
+  }, now, false).old).toBe(false);
+  expect(runnerFreshness({
+    ...runner,
+    quota_stale: null,
+    quota_checked_at: new Date(now - 600_001).toISOString(),
+  }, now, false).old).toBe(true);
+  const skewed = runnerFreshness({
+    ...runner,
+    quota_checked_at: new Date(now + 5_000).toISOString(),
+  }, now, false);
+  expect(skewed.old).toBe(false);
+  expect(duration(skewed.age)).toBe('0 s');
+});
+
+function renderAgents(data: ReturnType<typeof OverviewSchema.parse>, elapsedMs = 0) {
+  const base = Date.parse(data.generated_at);
+  const client = new QueryClient();
+  vi.useFakeTimers({ toFake: ['Date'] });
+  try {
+    vi.setSystemTime(base);
+    client.setQueryData(['agents'], data);
+    if (elapsedMs !== 0) {
+      vi.setSystemTime(base + elapsedMs);
+    }
+    return renderToStaticMarkup(
+      createElement(
+        QueryClientProvider,
+        { client },
+        createElement(MemoryRouter, null, createElement(Agents)),
+      ),
+    );
+  } finally {
+    client.clear();
+    vi.useRealTimers();
+  }
+}
+
+it('normalizes null quota arrays and missing bucket metadata without failing parsing', () => {
+  const { runners } = OverviewSchema.parse({
+    generated_at: at,
+    tasks: [],
+    runners: [
+      { ...runner, quota_stale: null, quota: null },
+      {
+        ...runner,
+        name: 'partial',
+        quota: [
+          { provider: 'codex', remaining_percent: 75 },
+          { provider: 'commandcode', group: null, window: null, remaining_percent: 40 },
+        ],
+      },
+    ],
+  });
+  expect(runners[0].quota_stale).toBeNull();
+  expect(runners[0].quota).toEqual([]);
+  expect(runners[1].quota).toEqual([
+    { provider: 'codex', group: '', window: '', remaining_percent: 75, reset_at: null },
+    { provider: 'commandcode', group: '', window: '', remaining_percent: 40, reset_at: null },
+  ]);
+});
+
+it('formats sparse or whitespace bucket labels cleanly and guards non-finite percentages', () => {
+  expect(quotaBar({ provider: '', group: '', window: '5h', remaining_percent: 50, reset_at: null }))
+    .toEqual({ label: '5h', pct: 50, percent: '50%' });
+  expect(quotaBar({ provider: '', group: 'work', window: '5h', remaining_percent: 50, reset_at: null }))
+    .toEqual({ label: 'work · 5h', pct: 50, percent: '50%' });
+  expect(quotaBar({ provider: '  codex ', group: '  ', window: ' weekly ', remaining_percent: 50, reset_at: null }))
+    .toEqual({ label: 'codex · weekly', pct: 50, percent: '50%' });
+  expect(quotaBar({ provider: ' ', group: '', window: '  ', remaining_percent: NaN, reset_at: null }))
+    .toEqual({ label: 'Quota', pct: 0, percent: '0%' });
+  expect(quotaBar({ provider: 'codex', group: 'gpt', window: '5h', remaining_percent: Infinity, reset_at: null }))
+    .toEqual({ label: 'codex / gpt · 5h', pct: 0, percent: '0%' });
+});
+
+it('mutes quota when an offline snapshot carries quota_stale false', () => {
+  const data = OverviewSchema.parse({
+    generated_at: at,
+    tasks: [],
+    runners: [{
+      ...runner,
+      quota_stale: false,
+      quota_checked_at: at,
+      quota: [{ ...bucket, remaining_percent: 80 }],
+    }],
+  });
+  const html = renderAgents(data, 120_000);
+  expect(html).toContain('Showing last snapshot · 2 min old');
+  expect(html).toContain('Stale quota · 2 min old');
+  expect(html).toContain('background:var(--text-secondary)');
+  expect(html).not.toContain('background:var(--success)');
+});
+
+it('treats missing quota_checked_at as stale even when quota_stale is false', () => {
+  const withBuckets = OverviewSchema.parse({
+    generated_at: at,
+    tasks: [],
+    runners: [{
+      ...runner,
+      quota_stale: false,
+      quota_checked_at: null,
+      quota: [{ ...bucket, remaining_percent: 80 }],
+    }],
+  });
+  const htmlWithBuckets = renderAgents(withBuckets);
+  expect(htmlWithBuckets).toContain('Stale quota · unknown');
+  expect(htmlWithBuckets).not.toContain('Quota unavailable');
+  expect(htmlWithBuckets).toContain('background:var(--text-secondary)');
+  expect(htmlWithBuckets).not.toContain('background:var(--success)');
+
+  const withoutBuckets = OverviewSchema.parse({
+    generated_at: at,
+    tasks: [],
+    runners: [{
+      ...runner,
+      quota_stale: false,
+      quota_checked_at: null,
+      quota: [],
+    }],
+  });
+  const htmlWithoutBuckets = renderAgents(withoutBuckets);
+  expect(htmlWithoutBuckets).toContain('Quota unavailable');
+  expect(htmlWithoutBuckets).not.toContain('No quota buckets reported');
+  expect(htmlWithoutBuckets).toContain('data-old="true"');
+});
+
+it.each([
+  [600_000, false],
+  [600_001, true],
+] as const)('falls back to age threshold when quota_stale is null at age %i', (age, old) => {
+  const data = OverviewSchema.parse({
+    generated_at: at,
+    tasks: [],
+    runners: [{
+      ...runner,
+      quota_stale: null,
+      quota_checked_at: new Date(now - age).toISOString(),
+      quota: [{ ...bucket, remaining_percent: 80 }],
+    }],
+  });
+  const html = renderAgents(data);
+  expect(html).toContain(old ? 'Stale quota · 10 min old' : 'Quota · 10 min old');
+  expect(html).toContain(old ? 'background:var(--text-secondary)' : 'background:var(--success)');
+});
+
+it('renders midnight year-boundary resets, color thresholds, and missing provider buckets', () => {
+  const nye = '2026-12-31T22:59:30Z';
+  const data = OverviewSchema.parse({
+    generated_at: nye,
+    tasks: [],
+    runners: [
+      {
+        ...runner,
+        name: 'nye-runner',
+        last_heartbeat_at: nye,
+        quota_checked_at: nye,
+        quota: [
+          {
+            provider: 'agy',
+            group: 'work',
+            window: '5h',
+            remaining_percent: 60,
+            reset_at: '2026-12-31T23:00:00Z',
+          },
+          {
+            provider: 'codex',
+            group: 'gpt',
+            window: '5h',
+            remaining_percent: 25,
+            reset_at: '2026-12-31T22:59:00Z',
+          },
+          {
+            provider: 'commandcode',
+            group: '',
+            window: 'weekly',
+            remaining_percent: 10,
+            reset_at: null,
+          },
+        ],
+      },
+      {
+        ...runner,
+        name: 'checked-empty',
+        last_heartbeat_at: nye,
+        quota_checked_at: nye,
+        quota: [],
+      },
+      {
+        ...runner,
+        name: 'stale-empty',
+        last_heartbeat_at: nye,
+        quota_checked_at: nye,
+        quota_stale: true,
+        quota: [],
+      },
+      {
+        ...runner,
+        name: 'unchecked-empty',
+        last_heartbeat_at: nye,
+        quota_checked_at: null,
+        quota: [],
+      },
+    ],
+  });
+
+  const html = renderAgents(data);
+  expect(html).toContain('<strong>Resets 1 Jan 2027 00:00</strong> · in 30 s');
+  expect(html).toContain('<strong>Resets 23:59</strong> · awaiting update');
+  expect(html.match(/Resets /g)).toHaveLength(2);
+  expect(html).toContain('background:var(--success)');
+  expect(html).toContain('background:#e4ad52');
+  expect(html).toContain('background:var(--danger)');
+  expect(html.match(/No quota buckets reported/g)).toHaveLength(2);
+  expect(html).toContain('Stale quota · 0 s old');
+  expect(html).toContain('Quota unavailable');
+
+  const partialHtml = renderAgents(
+    OverviewSchema.parse({
+      generated_at: nye,
+      tasks: [],
+      runners: [{
+        ...runner,
+        name: 'only-codex',
+        last_heartbeat_at: nye,
+        quota_checked_at: nye,
+        quota: [{ provider: 'codex', group: 'gpt', window: '5h', remaining_percent: 65, reset_at: null }],
+      }],
+    }),
+  );
+  expect(partialHtml).toContain('aria-label="codex / gpt · 5h"');
+  expect(partialHtml).not.toContain('agy');
+  expect(partialHtml).not.toContain('commandcode');
 });
 
 it('reserves approval for queued tasks and keeps exceptions visible', () => {

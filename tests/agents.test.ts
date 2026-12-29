@@ -323,6 +323,74 @@ it('keeps upstream overview errors and malformed payloads private', async () => 
   }
 });
 
+it('accepts nullable quota_stale, null quota arrays, and partial bucket metadata', async () => {
+  const now = new Date().toISOString();
+  const upstream = {
+    generated_at: now,
+    runners: [
+      {
+        name: 'null-quota',
+        last_heartbeat_at: now,
+        stale: false,
+        quota_stale: null,
+        quota_checked_at: null,
+        quota: null,
+      },
+      {
+        name: 'partial-bucket',
+        last_heartbeat_at: now,
+        stale: false,
+        quota_stale: false,
+        quota_checked_at: now,
+        quota: [
+          {
+            provider: 'codex',
+            group: null,
+            remaining_percent: 55,
+          },
+        ],
+      },
+    ],
+    tasks: [],
+  };
+  vi.stubGlobal('fetch', vi.fn().mockResolvedValueOnce(Response.json(upstream)));
+
+  const response = await request('overview');
+  expect(response.status).toBe(200);
+  expect(await response.json()).toEqual({
+    generated_at: now,
+    runners: [
+      {
+        name: 'null-quota',
+        last_heartbeat_at: now,
+        stale: false,
+        current_task_id: null,
+        quota_stale: null,
+        quota_checked_at: null,
+        quota: [],
+      },
+      {
+        name: 'partial-bucket',
+        last_heartbeat_at: now,
+        stale: false,
+        current_task_id: null,
+        quota_stale: false,
+        quota_checked_at: now,
+        quota: [
+          {
+            provider: 'codex',
+            group: '',
+            window: '',
+            remaining_percent: 55,
+            reset_at: null,
+          },
+        ],
+      },
+    ],
+    tasks: [],
+  });
+});
+
 it('accepts a 2 MiB overview and rejects one byte more without truncating the queue', async () => {
   const snapshot = { generated_at: new Date().toISOString(), runners: [], tasks: [] };
   const exact = JSON.stringify(snapshot).padEnd(2 * 1024 * 1024);

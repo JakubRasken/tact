@@ -226,7 +226,9 @@ export default function Agents() {
                           ' · ' +
                           duration(age) +
                           ' old'
-                        : 'Quota unavailable'}
+                        : r.quota.length > 0
+                          ? 'Stale quota · unknown'
+                          : 'Quota unavailable'}
                     </span>
                     {r.quota.length > 0 ? (
                       <div className={s.buckets}>
