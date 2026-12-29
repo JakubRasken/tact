@@ -7,6 +7,7 @@ import {
   MAX_ATTACHMENT_BYTES,
   type Attachment,
   type Board,
+  type BoardDetail,
   type Card,
   type CardDetail,
   type ChecklistGroup,
@@ -325,11 +326,12 @@ async function addMember(
   ownerEmail: string,
   boardId: string,
   email: string,
+  role: 'owner' | 'member' = 'member',
 ): Promise<{ id: string; email: string; role: 'owner' | 'member' }> {
   const response = await request(
     ownerEmail,
     `/api/boards/${boardId}/members`,
-    jsonRequest('POST', { email, role: 'member' }),
+    jsonRequest('POST', { email, role }),
   );
   expect(response.status).toBe(201);
   return readJson<{ id: string; email: string; role: 'owner' | 'member' }>(
@@ -393,7 +395,7 @@ describe('Card search, card details, and attachments', () => {
       const path = `/api/cards/${card.id}`;
       const post = (body: string, email = owner) =>
         request(email, path + '/comments', jsonRequest('POST', { body }));
-      return { board, path, post };
+      return { board, list, card, path, post };
     }
 
     it('validates both writes and keeps edited comments in creation order', async () => {
@@ -424,10 +426,92 @@ describe('Card search, card details, and attachments', () => {
       }
     });
 
-    it.each(['removed member', 'archived card', 'deleted card', 'deleted board'])(
+    it('enforces author-only edit and delete across owner, co-owner, member, and outsider roles', async () => {
+      const coOwner = 'co-owner@example.invalid';
+      const otherMember = 'other-member@example.invalid';
+      const outsider = 'outsider@example.invalid';
+      const { board, path, post } = await discussion();
+      await addMember(owner, board.id, coOwner, 'owner');
+      await addMember(owner, board.id, member, 'member');
+      await addMember(owner, board.id, otherMember, 'member');
+      // Outsider owns an unrelated board to ensure membership checks stay board-scoped.
+      await createBoard(outsider, 'Unrelated');
+
+      const ownerComment = await readJson<Comment>(await post('Owner note', owner));
+      const memberComment = await readJson<Comment>(await post('Member note', member));
+
+      // Non-authors on the board (including owners/co-owners and other members) get 403.
+      for (const [actor, target, originalBody] of [
+        [owner, memberComment, 'Member note'],
+        [coOwner, ownerComment, 'Owner note'],
+        [coOwner, memberComment, 'Member note'],
+        [member, ownerComment, 'Owner note'],
+        [otherMember, ownerComment, 'Owner note'],
+        [otherMember, memberComment, 'Member note'],
+      ] as const) {
+        const url = `/api/comments/${target.id}`;
+        await expectError(
+          await request(actor, url, jsonRequest('PATCH', { body: 'Tampered' })),
+          403,
+          'FORBIDDEN',
+          'Only the author can edit this comment.',
+        );
+        await expectError(
+          await request(actor, url, { method: 'DELETE' }),
+          403,
+          'FORBIDDEN',
+          'Only the author can delete this comment.',
+        );
+        expect(
+          sqlite.prepare('SELECT body, updated_at FROM comments WHERE id = ?').get(target.id),
+        ).toEqual({ body: originalBody, updated_at: null });
+      }
+
+      // Outsiders cannot post, edit, or delete comments and receive 404.
+      expect((await post('Outsider note', outsider)).status).toBe(404);
+      for (const target of [ownerComment, memberComment]) {
+        const url = `/api/comments/${target.id}`;
+        expect((await request(outsider, url, jsonRequest('PATCH', { body: 'Nope' }))).status).toBe(404);
+        expect((await request(outsider, url, { method: 'DELETE' })).status).toBe(404);
+      }
+
+      // Nonexistent comment IDs return 404 for both PATCH and DELETE.
+      expect(
+        (await request(owner, '/api/comments/missing-comment', jsonRequest('PATCH', { body: 'Edit' }))).status,
+      ).toBe(404);
+      expect((await request(owner, '/api/comments/missing-comment', { method: 'DELETE' })).status).toBe(404);
+
+      // Both regular member and owner authors can edit and delete their own comments.
+      const editedMember = await readJson<Comment>(
+        await request(member, `/api/comments/${memberComment.id}`, jsonRequest('PATCH', { body: '  Member revised  ' })),
+      );
+      expect(editedMember).toMatchObject({
+        id: memberComment.id,
+        body: 'Member revised',
+        createdAt: memberComment.createdAt,
+        email: member,
+      });
+      expect(editedMember.updatedAt).toBeTruthy();
+
+      expect((await request(member, `/api/comments/${memberComment.id}`, { method: 'DELETE' })).status).toBe(204);
+      expect((await request(owner, `/api/comments/${ownerComment.id}`, { method: 'DELETE' })).status).toBe(204);
+
+      const detail = await readJson<CardDetail>(await request(owner, path));
+      expect(detail.comments).toEqual([]);
+      expect(sqlite.prepare('SELECT id FROM comments').all()).toEqual([]);
+    });
+
+    it.each([
+      'removed member',
+      'archived card',
+      'archived list',
+      'archived board',
+      'deleted card',
+      'deleted board',
+    ])(
       'hides the discussion even from its author after a change in access (%s)',
       async (scenario) => {
-        const { board, path, post } = await discussion();
+        const { board, list, path, post } = await discussion();
         const author = await addMember(owner, board.id, member);
         const { id } = await readJson<Comment>(await post('Note', member));
         if (scenario === 'removed member') {
@@ -435,6 +519,10 @@ describe('Card search, card details, and attachments', () => {
           expect((await request(owner, url, { method: 'DELETE' })).status).toBe(204);
         } else if (scenario === 'archived card') {
           expect((await request(owner, path, jsonRequest('PATCH', { archived: true }))).status).toBe(204);
+        } else if (scenario === 'archived list') {
+          expect((await request(owner, `/api/lists/${list.id}`, jsonRequest('PATCH', { archived: true }))).status).toBe(204);
+        } else if (scenario === 'archived board') {
+          expect((await request(owner, `/api/boards/${board.id}`, jsonRequest('PATCH', { archived: true }))).status).toBe(204);
         } else if (scenario === 'deleted card') {
           expect((await request(owner, path, { method: 'DELETE' })).status).toBe(204);
         } else {
@@ -449,6 +537,348 @@ describe('Card search, card details, and attachments', () => {
         expect((await request(member, url, { method: 'DELETE' })).status).toBe(404);
         const row = sqlite.prepare('SELECT body FROM comments WHERE id = ?').get(id);
         expect(row).toEqual(scenario.startsWith('deleted') ? undefined : { body: 'Note' });
+      },
+    );
+
+    it('restores author edit/delete access when a removed member rejoins the board', async () => {
+      const { board, path, post } = await discussion();
+      const author = await addMember(owner, board.id, member);
+      const comment = await readJson<Comment>(await post('Preserved note', member));
+
+      expect((await request(owner, `/api/boards/${board.id}/members/${author.id}`, { method: 'DELETE' })).status).toBe(204);
+      expect((await request(member, `/api/comments/${comment.id}`, jsonRequest('PATCH', { body: 'While away' }))).status).toBe(404);
+
+      const detailWhileRemoved = await readJson<CardDetail>(await request(owner, path));
+      expect(detailWhileRemoved.comments).toMatchObject([{ id: comment.id, email: member, body: 'Preserved note' }]);
+
+      await addMember(owner, board.id, member);
+      const edited = await readJson<Comment>(
+        await request(member, `/api/comments/${comment.id}`, jsonRequest('PATCH', { body: 'Updated after return' })),
+      );
+      expect(edited).toMatchObject({ id: comment.id, body: 'Updated after return', email: member });
+      expect(edited.updatedAt).toBeTruthy();
+
+      // Board owner still cannot delete the rejoined member's comment.
+      await expectError(
+        await request(owner, `/api/comments/${comment.id}`, { method: 'DELETE' }),
+        403,
+        'FORBIDDEN',
+        'Only the author can delete this comment.',
+      );
+      expect((await request(member, `/api/comments/${comment.id}`, { method: 'DELETE' })).status).toBe(204);
+    });
+
+    it('keeps deterministic comment order across repeated edits, tied timestamps, card moves, and badge counts', async () => {
+      const { board, list, card, path, post } = await discussion();
+      const secondList = await createList(owner, board.id, 'In Progress');
+      const thirdList = await createList(owner, board.id, 'Done');
+      const badgeCount = async () => {
+        const detail = await readJson<BoardDetail>(await request(owner, `/api/boards/${board.id}`));
+        const found = detail.lists.flatMap((l) => l.cards).find((c) => c.id === card.id);
+        return found?.badges?.comments;
+      };
+
+      vi.useFakeTimers({ toFake: ['Date'] });
+      try {
+        vi.setSystemTime(new Date('2026-02-01T10:00:00.000Z'));
+        const oldest = await readJson<Comment>(await post('Oldest'));
+
+        // Three comments sharing the exact same millisecond sort deterministically by id DESC.
+        vi.setSystemTime(new Date('2026-02-01T11:00:00.000Z'));
+        const tied = [
+          await readJson<Comment>(await post('Tied A')),
+          await readJson<Comment>(await post('Tied B')),
+          await readJson<Comment>(await post('Tied C')),
+        ];
+        const sortedTiedIds = [...tied].sort((a, b) => b.id.localeCompare(a.id)).map((c) => c.id);
+
+        vi.setSystemTime(new Date('2026-02-01T12:00:00.000Z'));
+        const newest = await readJson<Comment>(await post('Newest'));
+
+        const expectedOrder = [newest.id, ...sortedTiedIds, oldest.id];
+        for (let i = 0; i < 3; i++) {
+          const detail = await readJson<CardDetail>(await request(owner, path));
+          expect(detail.comments.map((c) => c.id)).toEqual(expectedOrder);
+        }
+        expect(await badgeCount()).toBe(5);
+
+        // Editing the oldest comment and a tied comment repeatedly must never shift their order.
+        const middleTiedId = sortedTiedIds[1];
+        vi.setSystemTime(new Date('2026-02-02T09:00:00.000Z'));
+        const editedOldest = await readJson<Comment>(
+          await request(owner, `/api/comments/${oldest.id}`, jsonRequest('PATCH', { body: 'Oldest v2' })),
+        );
+        expect(editedOldest.createdAt).toBe(oldest.createdAt);
+        expect(editedOldest.updatedAt).toBe('2026-02-02T09:00:00.000Z');
+
+        vi.setSystemTime(new Date('2026-02-02T10:00:00.000Z'));
+        const tiedEdit1 = await readJson<Comment>(
+          await request(owner, `/api/comments/${middleTiedId}`, jsonRequest('PATCH', { body: 'Tied v2' })),
+        );
+        vi.setSystemTime(new Date('2026-02-02T11:00:00.000Z'));
+        const tiedEdit2 = await readJson<Comment>(
+          await request(owner, `/api/comments/${middleTiedId}`, jsonRequest('PATCH', { body: 'Tied v3' })),
+        );
+        expect(tiedEdit2.createdAt).toBe(tiedEdit1.createdAt);
+        expect(tiedEdit2.updatedAt).toBe('2026-02-02T11:00:00.000Z');
+
+        const afterEdits = await readJson<CardDetail>(await request(owner, path));
+        expect(afterEdits.comments.map((c) => c.id)).toEqual(expectedOrder);
+        expect(await badgeCount()).toBe(5);
+
+        // Deleting one tied comment leaves the remaining comments in identical relative order.
+        expect((await request(owner, `/api/comments/${middleTiedId}`, { method: 'DELETE' })).status).toBe(204);
+        const remainingOrder = expectedOrder.filter((id) => id !== middleTiedId);
+        expect((await readJson<CardDetail>(await request(owner, path))).comments.map((c) => c.id)).toEqual(
+          remainingOrder,
+        );
+        expect(await badgeCount()).toBe(4);
+
+        // Moving the card (single move and bulk list move) preserves comments and their order.
+        expect(
+          (
+            await request(
+              owner,
+              `${path}/move`,
+              jsonRequest('PATCH', { listId: secondList.id, previousCardId: null, nextCardId: null }),
+            )
+          ).status,
+        ).toBe(200);
+        expect((await readJson<CardDetail>(await request(owner, path))).comments.map((c) => c.id)).toEqual(
+          remainingOrder,
+        );
+
+        expect(
+          (
+            await request(
+              owner,
+              `/api/lists/${secondList.id}/move-cards`,
+              jsonRequest('POST', { targetListId: thirdList.id }),
+            )
+          ).status,
+        ).toBe(204);
+        expect((await readJson<CardDetail>(await request(owner, path))).comments.map((c) => c.id)).toEqual(
+          remainingOrder,
+        );
+        expect(list.id).not.toBe(thirdList.id);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it('paginates mixed distinct and tied comment timestamps without duplicates or gaps', async () => {
+      const { card, path } = await discussion();
+      const ownerRow = sqlite.prepare('SELECT id FROM users WHERE email = ?').get(owner) as { id: string };
+      const insert = sqlite.prepare(
+        'INSERT INTO comments (id, card_id, user_id, body, created_at) VALUES (?, ?, ?, ?, ?)',
+      );
+      const seeded: Array<{ id: string; createdAt: string }> = [];
+      for (let i = 0; i < 125; i++) {
+        // Groups of 5 share identical timestamps across 25 distinct buckets.
+        const bucket = Math.floor(i / 5);
+        const createdAt = `2026-03-01T00:${String(bucket).padStart(2, '0')}:00.000Z`;
+        const id = `c-${String((i * 37) % 125).padStart(3, '0')}-${String(i).padStart(3, '0')}`;
+        insert.run(id, card.id, ownerRow.id, `Body ${i}`, createdAt);
+        seeded.push({ id, createdAt });
+      }
+      const expected = seeded
+        .sort((a, b) => b.createdAt.localeCompare(a.createdAt) || b.id.localeCompare(a.id))
+        .map((c) => c.id);
+
+      const page1Res = await request(owner, `${path}?offset=0`);
+      expect(page1Res.status).toBe(200);
+      expect(page1Res.headers.get('X-Next-Offset')).toBe('100');
+      const page1 = await readJson<CardDetail>(page1Res);
+
+      const page2Res = await request(owner, `${path}?offset=100`);
+      expect(page2Res.status).toBe(200);
+      expect(page2Res.headers.get('X-Next-Offset')).toBeNull();
+      const page2 = await readJson<CardDetail>(page2Res);
+
+      const combined = [...page1.comments, ...page2.comments].map((c) => c.id);
+      expect(combined).toEqual(expected);
+      expect(new Set(combined).size).toBe(125);
+    });
+
+    it('cascades comments cleanly on active card, archived card, list, and board deletion without orphans', async () => {
+      const { board, list, card, path, post } = await discussion();
+      const author = await addMember(owner, board.id, member);
+
+      // Active card with comments by both owner and a subsequently removed member.
+      const c1 = await readJson<Comment>(await post('Owner comment', owner));
+      const c2 = await readJson<Comment>(await post('Former member comment', member));
+      expect((await request(owner, `/api/boards/${board.id}/members/${author.id}`, { method: 'DELETE' })).status).toBe(204);
+
+      // Copy card before delete: copy must not inherit comments or share references.
+      const copyRes = await request(owner, `${path}/copy`, jsonRequest('POST', {}));
+      expect(copyRes.status).toBe(201);
+      const copiedCard = await readJson<Card>(copyRes);
+      const copiedDetail = await readJson<CardDetail>(await request(owner, `/api/cards/${copiedCard.id}`));
+      expect(copiedDetail.comments).toEqual([]);
+
+      // Sibling card in the same list keeps its comment when the active card is deleted.
+      const siblingCard = await createCard(owner, list.id, 'Sibling');
+      const siblingComment = await readJson<Comment>(
+        await request(owner, `/api/cards/${siblingCard.id}/comments`, jsonRequest('POST', { body: 'Sibling note' })),
+      );
+
+      expect((await request(owner, path, { method: 'DELETE' })).status).toBe(204);
+      expect(sqlite.prepare('SELECT id FROM comments WHERE card_id = ?').all(card.id)).toEqual([]);
+      expect(sqlite.prepare('SELECT id FROM comments WHERE id IN (?, ?)').all(c1.id, c2.id)).toEqual([]);
+      expect(sqlite.prepare('SELECT id FROM comments WHERE card_id = ?').all(siblingCard.id)).toEqual([
+        { id: siblingComment.id },
+      ]);
+      expect(sqlite.prepare('PRAGMA foreign_key_check').all()).toEqual([]);
+
+      // Archived card on an active list can be permanently deleted and cascades its comments.
+      const archivedCard = await createCard(owner, list.id, 'To archive and delete');
+      const archivedComment = await readJson<Comment>(
+        await request(owner, `/api/cards/${archivedCard.id}/comments`, jsonRequest('POST', { body: 'Archived card note' })),
+      );
+      expect((await request(owner, `/api/cards/${archivedCard.id}`, jsonRequest('PATCH', { archived: true }))).status).toBe(204);
+      expect((await request(owner, `/api/cards/${archivedCard.id}`, { method: 'DELETE' })).status).toBe(204);
+      expect(sqlite.prepare('SELECT id FROM comments WHERE id = ?').all(archivedComment.id)).toEqual([]);
+      expect(sqlite.prepare('PRAGMA foreign_key_check').all()).toEqual([]);
+
+      // Storage-level list deletion (no HTTP DELETE route) cascades comments on active and archived cards
+      // while leaving a sibling list on the same board untouched.
+      const secondList = await createList(owner, board.id, 'Second list');
+      const listActiveCard = await createCard(owner, secondList.id, 'List active card');
+      const listArchivedCard = await createCard(owner, secondList.id, 'List archived card');
+      await request(owner, `/api/cards/${listActiveCard.id}/comments`, jsonRequest('POST', { body: 'In active card' }));
+      await request(owner, `/api/cards/${listArchivedCard.id}/comments`, jsonRequest('POST', { body: 'In archived card' }));
+      expect((await request(owner, `/api/cards/${listArchivedCard.id}`, jsonRequest('PATCH', { archived: true }))).status).toBe(204);
+
+      sqlite.prepare('DELETE FROM lists WHERE id = ?').run(secondList.id);
+      expect(
+        sqlite.prepare('SELECT id FROM comments WHERE card_id IN (?, ?)').all(listActiveCard.id, listArchivedCard.id),
+      ).toEqual([]);
+      expect(sqlite.prepare('SELECT id FROM comments WHERE card_id = ?').all(siblingCard.id)).toEqual([
+        { id: siblingComment.id },
+      ]);
+      expect(sqlite.prepare('PRAGMA foreign_key_check').all()).toEqual([]);
+
+      // Storage-level board deletion (no HTTP DELETE route) cascades comments across multiple lists,
+      // active and archived cards, and former-member authors while leaving another board untouched.
+      const thirdList = await createList(owner, board.id, 'Third list');
+      const boardArchivedCard = await createCard(owner, thirdList.id, 'Board archived card');
+      const rejoined = await addMember(owner, board.id, member);
+      await request(member, `/api/cards/${boardArchivedCard.id}/comments`, jsonRequest('POST', { body: 'Board note' }));
+      expect((await request(owner, `/api/boards/${board.id}/members/${rejoined.id}`, { method: 'DELETE' })).status).toBe(204);
+      expect((await request(owner, `/api/cards/${boardArchivedCard.id}`, jsonRequest('PATCH', { archived: true }))).status).toBe(204);
+
+      const otherBoard = await createBoard(owner, 'Survivor');
+      const otherList = await createList(owner, otherBoard.id, 'Keep');
+      const otherCard = await createCard(owner, otherList.id, 'Keep card');
+      const otherComment = await readJson<Comment>(
+        await request(owner, `/api/cards/${otherCard.id}/comments`, jsonRequest('POST', { body: 'Survives' })),
+      );
+
+      sqlite.prepare('DELETE FROM boards WHERE id = ?').run(board.id);
+      expect(sqlite.prepare('SELECT id FROM comments').all()).toEqual([{ id: otherComment.id }]);
+      expect(
+        sqlite.prepare('SELECT count(*) AS orphans FROM comments WHERE card_id NOT IN (SELECT id FROM cards)').get(),
+      ).toEqual({ orphans: 0 });
+      expect(sqlite.prepare('PRAGMA foreign_key_check').all()).toEqual([]);
+    });
+
+    it('enforces database foreign keys against dangling card or user comment references', async () => {
+      const { board, path, post } = await discussion();
+      const author = await addMember(owner, board.id, member);
+      await post('Anchored comment', member);
+
+      // Cannot insert a comment referencing a nonexistent card.
+      expect(() =>
+        sqlite
+          .prepare("INSERT INTO comments (id, card_id, user_id, body, created_at) VALUES ('orphan', 'missing-card', ?, 'x', 't')")
+          .run(author.id),
+      ).toThrow(/FOREIGN KEY constraint failed/);
+
+      // Cannot delete a user who still has comments (ON DELETE NO ACTION prevents dangling user_id).
+      expect(() => sqlite.prepare('DELETE FROM users WHERE id = ?').run(author.id)).toThrow(
+        /FOREIGN KEY constraint failed/,
+      );
+
+      // Once the card is deleted (cascading its comments), deleting the non-owner user succeeds cleanly.
+      expect((await request(owner, path, { method: 'DELETE' })).status).toBe(204);
+      sqlite.prepare('DELETE FROM users WHERE id = ?').run(author.id);
+      expect(sqlite.prepare('SELECT id FROM comments').all()).toEqual([]);
+      expect(sqlite.prepare('PRAGMA foreign_key_check').all()).toEqual([]);
+    });
+
+    // Integrity bug: PATCH /api/comments/:id does not guard against an empty RETURNING result
+    // when the comment (or parent card) is deleted concurrently between lookup and UPDATE;
+    // it currently returns 200 with `{ email }` instead of 404. Promote from `it.fails` to `it` when fixed.
+    it.fails('returns 404 when a comment disappears concurrently during PATCH', async () => {
+      const { card, post } = await discussion();
+      const comment = await readJson<Comment>(await post('Original', owner));
+      const prepare = database.prepare.bind(database);
+      let deleted = false;
+      const spy = vi.spyOn(database, 'prepare').mockImplementation((query) => {
+        if (!deleted && /^update "comments"/i.test(query)) {
+          deleted = true;
+          sqlite.prepare('DELETE FROM cards WHERE id = ?').run(card.id);
+        }
+        return prepare(query);
+      });
+      try {
+        const response = await request(
+          owner,
+          `/api/comments/${comment.id}`,
+          jsonRequest('PATCH', { body: 'Late edit' }),
+        );
+        expect(deleted).toBe(true);
+        await expectError(response, 404, 'NOT_FOUND', 'Not found.');
+      } finally {
+        spy.mockRestore();
+      }
+    });
+
+    // Integrity bug: PATCH and DELETE /api/comments/:id check visibleCard only in a prior SELECT
+    // (unlike POST /api/cards/:id/comments which guards its write with WHERE EXISTS visibleCardQuery),
+    // allowing edits/deletes to succeed after concurrent card archive or member removal.
+    // Promote from `it.fails.each` to `it.each` when fixed.
+    it.fails.each([
+      ['PATCH', 'removed member'],
+      ['PATCH', 'archived card'],
+      ['DELETE', 'removed member'],
+      ['DELETE', 'archived card'],
+    ] as const)(
+      'rejects comment %s when access ends concurrently (%s)',
+      async (method, cause) => {
+        const { board, card, post } = await discussion();
+        const author = await addMember(owner, board.id, member);
+        const comment = await readJson<Comment>(await post('Original', member));
+        const prepare = database.prepare.bind(database);
+        let raced = false;
+        const pattern = method === 'PATCH' ? /^update "comments"/i : /^delete from "comments"/i;
+        const spy = vi.spyOn(database, 'prepare').mockImplementation((query) => {
+          if (!raced && pattern.test(query)) {
+            raced = true;
+            if (cause === 'removed member') {
+              sqlite
+                .prepare('DELETE FROM board_members WHERE board_id = ? AND user_id = ?')
+                .run(board.id, author.id);
+            } else {
+              sqlite.prepare("UPDATE cards SET archived_at = '2026-01-01T00:00:00.000Z' WHERE id = ?").run(card.id);
+            }
+          }
+          return prepare(query);
+        });
+        try {
+          const response = await request(
+            member,
+            `/api/comments/${comment.id}`,
+            method === 'PATCH' ? jsonRequest('PATCH', { body: 'Late edit' }) : { method: 'DELETE' },
+          );
+          expect(raced).toBe(true);
+          await expectError(response, 404, 'NOT_FOUND', 'Not found.');
+          expect(
+            sqlite.prepare('SELECT body, updated_at FROM comments WHERE id = ?').get(comment.id),
+          ).toEqual({ body: 'Original', updated_at: null });
+        } finally {
+          spy.mockRestore();
+        }
       },
     );
   });
