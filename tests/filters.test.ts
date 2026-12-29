@@ -1,5 +1,5 @@
 import { calendarCards } from '../apps/web/src/board/selectors';
-import { cardDateLabel, initialDates, localDay, subscribeLocalDay } from '../apps/web/src/card/model';
+import { cardDateLabel, displayDate, initialDates, localDay, subscribeLocalDay } from '../apps/web/src/card/model';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { UpdateCardInputSchema } from '@tact/shared';
 import type { BoardDetail, Card, Label } from '@tact/shared';
@@ -610,5 +610,231 @@ describe('Prague board rollover', () => {
     expect(calendarCards(refresh.mock.results[0].value).byDate.get(dueDate)).toEqual([card]);
     unsubscribe();
     expect(vi.getTimerCount()).toBe(0);
+  });
+});
+
+describe('date/time parsing, formatting, and timezone/DST edge cases', () => {
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.unstubAllEnvs();
+  });
+
+  it.each([
+    'America/Los_Angeles',
+    'America/New_York',
+    'UTC',
+    'Europe/Prague',
+    'Asia/Tokyo',
+  ] as const)('formats date-only values without UTC-midnight day shifts in %s', (tz) => {
+    vi.stubEnv('TZ', tz);
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-06-15T12:00:00Z'));
+
+    expect(displayDate('2026-01-01')).toBe('Jan 1');
+    expect(displayDate('2026-03-08')).toBe('Mar 8');
+    expect(displayDate('2026-03-29')).toBe('Mar 29');
+    expect(displayDate('2026-10-25')).toBe('Oct 25');
+    expect(displayDate('2026-11-01')).toBe('Nov 1');
+    expect(displayDate('2025-12-31')).toBe('Dec 31, 2025');
+    expect(displayDate('2027-01-01')).toBe('Jan 1, 2027');
+    expect(displayDate('2028-02-29')).toBe('Feb 29, 2028');
+
+    expect(cardDateLabel({ startDate: '2026-03-01', dueDate: '2026-03-15' })).toBe('Mar 1 – Mar 15');
+    expect(cardDateLabel({ startDate: '2026-03-01', dueDate: '2026-03-01' })).toBe('Mar 1 – Mar 1');
+    expect(cardDateLabel({ startDate: '2026-03-01', dueDate: null })).toBe('Starts Mar 1');
+    expect(cardDateLabel({ startDate: null, dueDate: null })).toBeNull();
+  });
+
+  it.each([
+    ['America/New_York', '2027-01-01T04:59:59.999Z', '2027-01-01T05:00:00.000Z'],
+    ['Europe/Prague', '2026-12-31T22:59:59.999Z', '2026-12-31T23:00:00.000Z'],
+  ] as const)('switches year omission at local midnight rather than UTC midnight in %s', (tz, beforeMidnight, atMidnight) => {
+    vi.stubEnv('TZ', tz);
+    vi.useFakeTimers();
+
+    vi.setSystemTime(new Date(beforeMidnight));
+    expect(localDay()).toBe('2026-12-31');
+    expect(displayDate('2026-12-31')).toBe('Dec 31');
+    expect(displayDate('2027-01-01')).toBe('Jan 1, 2027');
+    expect(cardDateLabel({ startDate: '2026-12-31', dueDate: '2027-01-01' })).toBe('Dec 31 – Jan 1, 2027');
+
+    vi.setSystemTime(new Date(atMidnight));
+    expect(localDay()).toBe('2027-01-01');
+    expect(displayDate('2026-12-31')).toBe('Dec 31, 2026');
+    expect(displayDate('2027-01-01')).toBe('Jan 1');
+    expect(cardDateLabel({ startDate: '2026-12-31', dueDate: '2027-01-01' })).toBe('Dec 31, 2026 – Jan 1');
+  });
+
+  it('keeps initialDates on the right month and day in negative-offset timezones and on DST days', () => {
+    vi.stubEnv('TZ', 'America/Los_Angeles');
+
+    const monthStart = initialDates({ startDate: null, dueDate: '2026-03-01' }, '2026-03-15');
+    expect(monthStart.startDate).toBe('');
+    expect(monthStart.dueDate).toBe('2026-03-01');
+    expect(monthStart.month.getMonth()).toBe(2);
+    expect(localDay(monthStart.month)).toBe('2026-03-01');
+
+    expect(localDay(initialDates({ dueDate: '2026-03-08' }, '2026-03-01').month)).toBe('2026-03-08');
+    expect(localDay(initialDates({ dueDate: '2026-11-01' }, '2026-10-31').month)).toBe('2026-11-01');
+  });
+
+  it('validates ISO date-only boundaries and null clears in UpdateCardInputSchema', () => {
+    for (const key of ['startDate', 'dueDate'] as const) {
+      const accepts = (value: string | null) =>
+        UpdateCardInputSchema.safeParse({ [key]: value }).success;
+
+      expect(accepts(null)).toBe(true);
+      expect(accepts('2026-01-01')).toBe(true);
+      expect(accepts('2026-12-31')).toBe(true);
+      expect(accepts('2000-02-29')).toBe(true);
+      expect(accepts('2026-04-30')).toBe(true);
+
+      expect(accepts('')).toBe(false);
+      expect(accepts('2100-02-29')).toBe(false);
+      expect(accepts('2026-04-31')).toBe(false);
+      expect(accepts('2026-13-01')).toBe(false);
+      expect(accepts('2026-00-10')).toBe(false);
+      expect(accepts('2026-01-00')).toBe(false);
+      expect(accepts('2026-3-5')).toBe(false);
+      expect(accepts('2026-03-05Z')).toBe(false);
+      expect(accepts('2026-03-05T00:00:00Z')).toBe(false);
+    }
+  });
+
+  it.each([
+    ['UTC', '2026-06-15T01:30:00Z', '2026-06-15', '2026-06-14', true, false],
+    ['America/New_York', '2026-06-15T01:30:00Z', '2026-06-14', '2026-06-14', false, true],
+    ['America/Los_Angeles', '2026-06-15T01:30:00Z', '2026-06-14', '2026-06-14', false, true],
+    ['UTC', '2026-06-15T22:30:00Z', '2026-06-15', '2026-06-15', false, true],
+    ['Europe/Prague', '2026-06-15T22:30:00Z', '2026-06-16', '2026-06-15', true, false],
+    ['Pacific/Auckland', '2026-06-15T22:30:00Z', '2026-06-16', '2026-06-15', true, false],
+  ] as const)('evaluates localDay and overdue using local calendar date in %s at %s', (tz, utc, expectedLocalDay, dueDate, expectedOverdue, expectedDueSoon) => {
+    vi.stubEnv('TZ', tz);
+    vi.useFakeTimers();
+    const instant = new Date(utc);
+    vi.setSystemTime(instant);
+
+    expect(localDay(instant)).toBe(expectedLocalDay);
+    expect(localDay()).toBe(expectedLocalDay);
+    const card = makeCard({ dueDate });
+    expect(matchesFilter(card, withFilter({ due: 'overdue' }))).toBe(expectedOverdue);
+    expect(matchesFilter(card, withFilter({ due: 'dueSoon' }))).toBe(expectedDueSoon);
+  });
+
+  it('pads single-digit months and days in localDay and excludes start-only cards from overdue', () => {
+    vi.stubEnv('TZ', 'UTC');
+    expect(localDay(new Date('2026-01-05T12:00:00Z'))).toBe('2026-01-05');
+
+    const startOnly = makeCard({ startDate: '2026-01-01', dueDate: null });
+    expect(matchesFilter(startOnly, withFilter({ due: 'overdue' }), '2026-06-15')).toBe(false);
+    expect(matchesFilter(startOnly, withFilter({ due: 'dueSoon' }), '2026-06-15')).toBe(false);
+    expect(matchesFilter(startOnly, withFilter({ due: 'noDate' }), '2026-06-15')).toBe(true);
+
+    const startedDueToday = makeCard({ startDate: '2026-01-01', dueDate: '2026-06-15' });
+    expect(matchesFilter(startedDueToday, withFilter({ due: 'overdue' }), '2026-06-15')).toBe(false);
+    expect(matchesFilter(startedDueToday, withFilter({ due: 'dueSoon' }), '2026-06-15')).toBe(true);
+    expect(matchesFilter(startedDueToday, withFilter({ due: 'noDate' }), '2026-06-15')).toBe(false);
+  });
+
+  it.each([
+    ['2026-03-29T00:30:00Z', '2026-03-29', '2026-03-30', 21.5 * 3_600_000],
+    ['2026-03-29T01:00:00Z', '2026-03-29', '2026-03-30', 21 * 3_600_000],
+    ['2026-10-25T00:30:00Z', '2026-10-25', '2026-10-26', 22.5 * 3_600_000],
+    ['2026-10-25T01:30:00Z', '2026-10-25', '2026-10-26', 21.5 * 3_600_000],
+  ] as const)('schedules local midnight accurately from %s across Prague spring-forward gap and fall-back repeat', (utc, dueDate, tomorrow, delayMs) => {
+    vi.stubEnv('TZ', 'Europe/Prague');
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date(utc));
+
+    expect(localDay()).toBe(dueDate);
+    const card = makeCard({ dueDate });
+    const overdue = withFilter({ due: 'overdue' });
+    const refresh = vi.fn(() => localDay());
+    const unsubscribe = subscribeLocalDay(refresh);
+
+    vi.advanceTimersByTime(delayMs - 1);
+    expect(refresh).not.toHaveBeenCalled();
+    expect(localDay()).toBe(dueDate);
+    expect(matchesFilter(card, overdue)).toBe(false);
+
+    vi.advanceTimersByTime(1);
+    expect(refresh).toHaveBeenCalledTimes(1);
+    expect(refresh).toHaveLastReturnedWith(tomorrow);
+    expect(matchesFilter(card, overdue)).toBe(true);
+
+    unsubscribe();
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it.each([
+    ['2026-03-08T05:00:00Z', '2026-03-08', '2026-03-09', 19 * 3_600_000, 23 * 3_600_000],
+    ['2026-11-01T04:00:00Z', '2026-11-01', '2026-11-02', 20 * 3_600_000, 25 * 3_600_000],
+  ] as const)('keeps due-today cards non-overdue past UTC midnight until America/New_York midnight on %s', (utc, dueDate, tomorrow, toUtcMidnightMs, dayMs) => {
+    vi.stubEnv('TZ', 'America/New_York');
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date(utc));
+
+    const card = makeCard({ dueDate });
+    const overdue = withFilter({ due: 'overdue' });
+    const refresh = vi.fn(() => localDay());
+    const unsubscribe = subscribeLocalDay(refresh);
+
+    expect(localDay()).toBe(dueDate);
+    expect(matchesFilter(card, overdue)).toBe(false);
+
+    vi.advanceTimersByTime(toUtcMidnightMs);
+    expect(new Date().toISOString().slice(0, 10)).toBe(tomorrow);
+    expect(localDay()).toBe(dueDate);
+    expect(refresh).not.toHaveBeenCalled();
+    expect(matchesFilter(card, overdue)).toBe(false);
+
+    vi.advanceTimersByTime(dayMs - toUtcMidnightMs - 1);
+    expect(localDay()).toBe(dueDate);
+    expect(refresh).not.toHaveBeenCalled();
+    expect(matchesFilter(card, overdue)).toBe(false);
+
+    vi.advanceTimersByTime(1);
+    expect(localDay()).toBe(tomorrow);
+    expect(refresh).toHaveBeenCalledTimes(1);
+    expect(refresh).toHaveLastReturnedWith(tomorrow);
+    expect(matchesFilter(card, overdue)).toBe(true);
+
+    unsubscribe();
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('reschedules subscribeLocalDay consecutively across a 24h -> 23h -> 24h Prague DST transition', () => {
+    vi.stubEnv('TZ', 'Europe/Prague');
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-03-27T23:00:00Z'));
+
+    expect(localDay()).toBe('2026-03-28');
+    const seen: string[] = [];
+    const unsubscribe = subscribeLocalDay(() => seen.push(localDay()));
+
+    vi.advanceTimersByTime(24 * 3_600_000);
+    expect(seen).toEqual(['2026-03-29']);
+    vi.advanceTimersByTime(23 * 3_600_000);
+    expect(seen).toEqual(['2026-03-29', '2026-03-30']);
+    vi.advanceTimersByTime(24 * 3_600_000);
+    expect(seen).toEqual(['2026-03-29', '2026-03-30', '2026-03-31']);
+
+    unsubscribe();
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it.each([
+    ['Europe/Prague', '2026-03-25', '2026-04-01', '2026-04-02'],
+    ['Europe/Prague', '2026-10-21', '2026-10-28', '2026-10-29'],
+    ['America/New_York', '2026-03-04', '2026-03-11', '2026-03-12'],
+    ['America/New_York', '2026-10-28', '2026-11-04', '2026-11-05'],
+    ['UTC', '2026-02-25', '2026-03-04', '2026-03-05'],
+  ] as const)('computes a 7-calendar-day dueSoon cutoff across DST and non-leap Feb in %s from %s', (tz, today, day7, day8) => {
+    vi.stubEnv('TZ', tz);
+    const dueSoon = withFilter({ due: 'dueSoon' });
+
+    expect(matchesFilter(makeCard({ dueDate: today }), dueSoon, today)).toBe(true);
+    expect(matchesFilter(makeCard({ dueDate: day7 }), dueSoon, today)).toBe(true);
+    expect(matchesFilter(makeCard({ dueDate: day8 }), dueSoon, today)).toBe(false);
   });
 });
