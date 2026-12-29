@@ -806,10 +806,7 @@ describe('Card search, card details, and attachments', () => {
       expect(sqlite.prepare('PRAGMA foreign_key_check').all()).toEqual([]);
     });
 
-    // Integrity bug: PATCH /api/comments/:id does not guard against an empty RETURNING result
-    // when the comment (or parent card) is deleted concurrently between lookup and UPDATE;
-    // it currently returns 200 with `{ email }` instead of 404. Promote from `it.fails` to `it` when fixed.
-    it.fails('returns 404 when a comment disappears concurrently during PATCH', async () => {
+    it('returns 404 when a comment disappears concurrently during PATCH', async () => {
       const { card, post } = await discussion();
       const comment = await readJson<Comment>(await post('Original', owner));
       const prepare = database.prepare.bind(database);
@@ -834,11 +831,7 @@ describe('Card search, card details, and attachments', () => {
       }
     });
 
-    // Integrity bug: PATCH and DELETE /api/comments/:id check visibleCard only in a prior SELECT
-    // (unlike POST /api/cards/:id/comments which guards its write with WHERE EXISTS visibleCardQuery),
-    // allowing edits/deletes to succeed after concurrent card archive or member removal.
-    // Promote from `it.fails.each` to `it.each` when fixed.
-    it.fails.each([
+    it.each([
       ['PATCH', 'removed member'],
       ['PATCH', 'archived card'],
       ['DELETE', 'removed member'],
