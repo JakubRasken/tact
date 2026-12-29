@@ -33,7 +33,7 @@ export function Actions({
         aria-label={name + ' actions'}
         onClick={() => setOpen((prev) => !prev)}
       >
-        <EllipsisVertical />
+        <EllipsisVertical aria-hidden="true" />
       </button>
       {open && trigger.current && (
         <SmokedMenu
@@ -100,11 +100,18 @@ export function Modal({
   const ref = useRef<HTMLDialogElement>(null);
   useEffect(() => {
     const dialog = ref.current!;
+    const previous =
+      document.activeElement instanceof HTMLElement
+        ? document.activeElement
+        : null;
     dialog.showModal();
     const input = dialog.querySelector('input');
     input?.focus();
     input?.select();
-    return () => dialog.close();
+    return () => {
+      dialog.close();
+      if (previous?.isConnected) previous.focus();
+    };
   }, []);
   return (
     <dialog
@@ -125,7 +132,7 @@ export function Modal({
           aria-label="Close"
           onClick={close}
         >
-          <X />
+          <X aria-hidden="true" />
         </button>
         {children}
       </div>
@@ -146,7 +153,7 @@ export function Toast({
     <div role={tone === 'status' ? 'status' : 'alert'} className="toast">
       {message}
       <button type="button" className="icon" aria-label="Dismiss" onClick={close}>
-        <X />
+        <X aria-hidden="true" />
       </button>
     </div>
   );

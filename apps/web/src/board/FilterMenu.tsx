@@ -94,11 +94,12 @@ export function FilterMenu({
         type="button"
         className={s.toolPill}
         data-active={count > 0 || open}
+        aria-label={count > 0 ? `Filter (${count} active)` : 'Filter'}
         aria-expanded={open}
         aria-haspopup="dialog"
         onClick={() => setOpen((prev) => !prev)}
       >
-        <Filter />
+        <Filter aria-hidden="true" />
         <span>Filter</span>
         {count > 0 && <span className={`${s.pillBadge} tabular`}>{count}</span>}
       </button>
@@ -159,7 +160,7 @@ export function FilterMenu({
                     }
                   >
                     <span>No labels</span>
-                    {filter.noLabels && <Check />}
+                    {filter.noLabels && <Check aria-hidden="true" />}
                   </button>
                   {boardLabels.map((lbl) => {
                     const selected = filter.labelIds.includes(lbl.id);
@@ -173,7 +174,7 @@ export function FilterMenu({
                         onClick={() => toggleLabel(lbl.id)}
                       >
                         <Chip label={lbl} />
-                        {selected && <Check />}
+                        {selected && <Check aria-hidden="true" />}
                       </button>
                     );
                   })}
@@ -218,7 +219,7 @@ export function FilterMenu({
                     }
                   >
                     <span>Unassigned</span>
-                    {filter.unassigned && <Check />}
+                    {filter.unassigned && <Check aria-hidden="true" />}
                   </button>
                   {members.map((m) => {
                     const selected = filter.memberIds.includes(m.id);
@@ -231,9 +232,9 @@ export function FilterMenu({
                         aria-pressed={selected}
                         onClick={() => toggleMember(m.id)}
                       >
-                        <Avatar email={m.email} size="sm" />
+                        <Avatar email={m.email} size="sm" decorative />
                         <span className="truncate">{m.email}</span>
-                        {selected && <Check />}
+                        {selected && <Check aria-hidden="true" />}
                       </button>
                     );
                   })}
@@ -278,7 +279,7 @@ export function FilterMenu({
                         }
                       >
                         <span>{opt.label}</span>
-                        {selected && <Check />}
+                        {selected && <Check aria-hidden="true" />}
                       </button>
                     );
                   })}

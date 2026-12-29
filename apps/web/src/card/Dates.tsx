@@ -34,7 +34,7 @@ export function Dates() {
           aria-label="Previous month"
           onClick={() => setMonth(new Date(year, m - 1, 1))}
         >
-          <ChevronLeft />
+          <ChevronLeft aria-hidden="true" />
         </button>
         <strong aria-live="polite">
           {month.toLocaleDateString('en-US', {
@@ -48,12 +48,14 @@ export function Dates() {
           aria-label="Next month"
           onClick={() => setMonth(new Date(year, m + 1, 1))}
         >
-          <ChevronRight />
+          <ChevronRight aria-hidden="true" />
         </button>
       </div>
       <div className={`${s.calendar} tabular`}>
         {['Su', 'Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa'].map((d) => (
-          <span key={d}>{d}</span>
+          <span key={d} aria-hidden="true">
+            {d}
+          </span>
         ))}
         {Array.from({ length: count }, (_, i) => {
           const date = localDay(new Date(year, m, i + 1));

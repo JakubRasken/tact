@@ -96,6 +96,11 @@
   transition: opacity var(--dur-glass) var(--ease-spring);
 }
 
+.railStack:hover,
+.railStack:focus-within {
+  opacity: 1;
+}
+
 .railBtn {
   width: 36px;
   height: 36px;
@@ -284,6 +289,10 @@
   text-align: left;
   background: transparent;
   transition: color 180ms var(--ease-spring), background-color 200ms var(--ease-spring);
+}
+
+.navRow:focus-visible {
+  outline-offset: -2px;
 }
 
 .navRow svg {

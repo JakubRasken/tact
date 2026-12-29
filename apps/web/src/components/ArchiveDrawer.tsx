@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ArchiveRestore, LoaderCircle, Trash2 } from 'lucide-react';
 import type { ArchivedItems, Board } from '@tact/shared';
@@ -15,6 +15,8 @@ export function ArchiveDrawer({
   close: () => void;
 }) {
   const [tab, setTab] = useState<'cards' | 'lists'>('cards');
+  const cardsTabRef = useRef<HTMLButtonElement>(null);
+  const listsTabRef = useRef<HTMLButtonElement>(null);
   const [confirmDelete, setConfirmDelete] = useState<{
     id: string;
     title: string;
@@ -62,6 +64,7 @@ export function ArchiveDrawer({
             <button
               type="button"
               className="subtle"
+              autoFocus
               disabled={action.isPending}
               onClick={() => setConfirmDelete(undefined)}
             >
@@ -92,20 +95,46 @@ export function ArchiveDrawer({
             className={s.tabs}
             role="tablist"
             aria-label="Archived item type"
+            onKeyDown={(e) => {
+              if (
+                !['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(e.key)
+              ) {
+                return;
+              }
+              e.preventDefault();
+              const next =
+                e.key === 'Home'
+                  ? 'cards'
+                  : e.key === 'End'
+                    ? 'lists'
+                    : tab === 'cards'
+                      ? 'lists'
+                      : 'cards';
+              setTab(next);
+              (next === 'cards' ? cardsTabRef : listsTabRef).current?.focus();
+            }}
           >
             <button
+              ref={cardsTabRef}
+              id="archived-tab-cards"
               type="button"
               role="tab"
               aria-selected={tab === 'cards'}
+              aria-controls="archived-tabpanel"
+              tabIndex={tab === 'cards' ? 0 : -1}
               className={s.tab}
               onClick={() => setTab('cards')}
             >
               Cards <span className="tabular">{cards.length}</span>
             </button>
             <button
+              ref={listsTabRef}
+              id="archived-tab-lists"
               type="button"
               role="tab"
               aria-selected={tab === 'lists'}
+              aria-controls="archived-tabpanel"
+              tabIndex={tab === 'lists' ? 0 : -1}
               className={s.tab}
               onClick={() => setTab('lists')}
             >
@@ -120,7 +149,14 @@ export function ArchiveDrawer({
               aria-label="Loading archived items"
             />
           ) : (
-            <div className={s.list}>
+            <div
+              id="archived-tabpanel"
+              role="tabpanel"
+              aria-labelledby={
+                tab === 'cards' ? 'archived-tab-cards' : 'archived-tab-lists'
+              }
+              className={s.list}
+            >
               {tab === 'cards' ? (
                 cards.length === 0 ? (
                   <p className={s.empty}>No archived cards</p>
@@ -135,6 +171,7 @@ export function ArchiveDrawer({
                         <button
                           type="button"
                           className="subtle"
+                          aria-label={'Restore ' + card.title}
                           disabled={action.isPending}
                           onClick={() =>
                             action.mutate({
@@ -143,7 +180,7 @@ export function ArchiveDrawer({
                             })
                           }
                         >
-                          <ArchiveRestore />
+                          <ArchiveRestore aria-hidden="true" />
                           Restore
                         </button>
                         <button
@@ -155,7 +192,7 @@ export function ArchiveDrawer({
                             setConfirmDelete({ id: card.id, title: card.title })
                           }
                         >
-                          <Trash2 />
+                          <Trash2 aria-hidden="true" />
                         </button>
                       </div>
                     </div>
@@ -172,6 +209,7 @@ export function ArchiveDrawer({
                     <button
                       type="button"
                       className="subtle"
+                      aria-label={'Restore ' + list.title}
                       disabled={action.isPending}
                       onClick={() =>
                         action.mutate({
@@ -180,7 +218,7 @@ export function ArchiveDrawer({
                         })
                       }
                     >
-                      <ArchiveRestore />
+                      <ArchiveRestore aria-hidden="true" />
                       Restore
                     </button>
                   </div>
@@ -244,10 +282,11 @@ export function ArchivedBoardsModal({ close }: { close: () => void }) {
                   <button
                     type="button"
                     className="subtle"
+                    aria-label={'Restore ' + board.title}
                     disabled={restore.isPending}
                     onClick={() => restore.mutate(board.id)}
                   >
-                    <ArchiveRestore />
+                    <ArchiveRestore aria-hidden="true" />
                     Restore
                   </button>
                 )}

@@ -68,6 +68,10 @@
   background: rgba(255, 255, 255, 0.10);
 }
 
+.person select:focus-visible {
+  outline-offset: -1px;
+}
+
 .results:not(:empty) {
   margin: 12px -6px 0;
   padding: 4px;

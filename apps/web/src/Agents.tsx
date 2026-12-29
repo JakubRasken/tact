@@ -96,7 +96,7 @@ export default function Agents() {
     <main className={s.page}>
       <div className={s.wrap}>
         <Link to="/">
-          <ArrowLeft size={16} /> Overview
+          <ArrowLeft size={16} aria-hidden="true" /> Overview
         </Link>
         <header className={s.row}>
           <h1>Agents</h1>
@@ -108,7 +108,7 @@ export default function Agents() {
               void query.refetch();
             }}
           >
-            <RefreshCw size={15} /> Refresh
+            <RefreshCw size={15} aria-hidden="true" /> Refresh
           </button>
         </header>
         {query.isLoading && <p role="status">Loading Helicon…</p>}

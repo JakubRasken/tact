@@ -79,8 +79,36 @@ export default function BoardCanvas({
   }, [canvas, openCardId]);
   const [target, setTarget] = useState<Target>();
   const [adding, setAdding] = useState<string>();
+  const [announcement, setAnnouncement] = useState('');
+  const pendingFocusRef = useRef<{ kind: 'card' | 'list'; id: string } | null>(
+    null,
+  );
+  const newListBtnRef = useRef<HTMLButtonElement>(null);
+  const restoreNewListFocusRef = useRef(false);
+  const addCardBtnRefs = useRef(new Map<string, HTMLButtonElement | null>());
   const cache = useQueryClient();
   const queryKey = boardQueryKey(board.id);
+
+  useEffect(() => {
+    const pending = pendingFocusRef.current;
+    if (!pending || !canvas.current) return;
+    const selector =
+      pending.kind === 'card'
+        ? `[data-card="${CSS.escape(pending.id)}"]`
+        : `[data-lane="${CSS.escape(pending.id)}"] button[aria-keyshortcuts]`;
+    const el = canvas.current.querySelector<HTMLElement>(selector);
+    if (el) {
+      pendingFocusRef.current = null;
+      if (document.activeElement !== el) el.focus();
+    }
+  }, [canvas, visibleBoard]);
+
+  useEffect(() => {
+    if (adding !== 'list' && restoreNewListFocusRef.current) {
+      restoreNewListFocusRef.current = false;
+      newListBtnRef.current?.focus();
+    }
+  }, [adding]);
   const sensors = useSensors(
     useSensor(MouseSensor, { activationConstraint: { distance: 5 } }),
     useSensor(TouchSensor, {
@@ -101,7 +129,13 @@ export default function BoardCanvas({
 
   function commit(drag: DragItem, dest: Target) {
     const update = projectMove(board, drag, dest, visibleBoard);
-    if (update) moves.submit(update, move.mutate);
+    if (!update) return false;
+    let submitted = false;
+    moves.submit(update, (next) => {
+      submitted = true;
+      move.mutate(next);
+    });
+    return submitted;
   }
   function reset() {
     setActive(undefined);
@@ -117,9 +151,23 @@ export default function BoardCanvas({
     e.preventDefault();
     const dx = e.key === 'ArrowRight' ? 1 : e.key === 'ArrowLeft' ? -1 : 0;
     const dy = e.key === 'ArrowDown' ? 1 : e.key === 'ArrowUp' ? -1 : 0;
-    const dest = visibleBoard.lists[visibleBoard.lists.indexOf(list) + dx];
+    const destListIndex = visibleBoard.lists.indexOf(list) + dx;
+    const dest = visibleBoard.lists[destListIndex];
     if (!dest || (item.kind === 'list' && !dx) || index + dy < 0) return;
-    commit(item, { listId: dest.id, index: index + dy });
+    const nextIndex = index + dy;
+    if (!commit(item, { listId: dest.id, index: nextIndex })) return;
+    pendingFocusRef.current = { kind: item.kind, id: item.item.id };
+    if (item.kind === 'list') {
+      setAnnouncement(
+        `Moved list ${item.item.title} to position ${destListIndex + 1} of ${visibleBoard.lists.length}.`,
+      );
+    } else {
+      const maxIndex = dest.cards.filter((c) => c.id !== item.item.id).length;
+      const clamped = Math.max(0, Math.min(nextIndex, maxIndex));
+      setAnnouncement(
+        `Moved card ${item.item.title} to position ${clamped + 1} in ${dest.title}.`,
+      );
+    }
   }
   const activeColumn = visibleBoard.lists.findIndex(
     (l) => l.id === active?.item.id,
@@ -153,6 +201,14 @@ export default function BoardCanvas({
         },
       }}
     >
+      <div
+        className="sr-only"
+        role="status"
+        aria-live="polite"
+        aria-atomic="true"
+      >
+        {announcement}
+      </div>
       <div ref={canvas} className={s.canvas}>
         {visibleBoard.lists.map((list, i) => (
           <Lane
@@ -180,6 +236,10 @@ export default function BoardCanvas({
             onListOp={(path, body) => listOp.mutate({ path, body })}
             keyMove={keyMove}
             add={() => setAdding(list.id)}
+            addButtonRef={(el) => {
+              if (el) addCardBtnRefs.current.set(list.id, el);
+              else addCardBtnRefs.current.delete(list.id);
+            }}
           >
             {adding === list.id && (
               <Composer
@@ -187,6 +247,10 @@ export default function BoardCanvas({
                 listId={list.id}
                 onError={onError}
                 close={() => setAdding(undefined)}
+                onCancel={() => {
+                  setAdding(undefined);
+                  addCardBtnRefs.current.get(list.id)?.focus();
+                }}
               />
             )}
           </Lane>
@@ -196,15 +260,23 @@ export default function BoardCanvas({
             <Composer
               boardId={board.id}
               onError={onError}
-              close={() => setAdding(undefined)}
+              close={() => {
+                restoreNewListFocusRef.current = true;
+                setAdding(undefined);
+              }}
+              onCancel={() => {
+                restoreNewListFocusRef.current = true;
+                setAdding(undefined);
+              }}
             />
           ) : (
             <button
+              ref={newListBtnRef}
               type="button"
               className={s.newList}
               onClick={() => setAdding('list')}
             >
-              <Plus />
+              <Plus aria-hidden="true" />
               Add list
             </button>
           )}
@@ -270,7 +342,7 @@ function ListMenu({
           setExpanded(null);
         }}
       >
-        <EllipsisVertical />
+        <EllipsisVertical aria-hidden="true" />
       </button>
       {open && trigger.current && (
         <SmokedMenu
@@ -421,6 +493,7 @@ interface LaneProps
     index: number,
   ) => void;
   add: () => void;
+  addButtonRef?: (el: HTMLButtonElement | null) => void;
   children: React.ReactNode;
 }
 
@@ -438,6 +511,7 @@ function Lane({
   onListOp,
   keyMove,
   add,
+  addButtonRef,
   children,
 }: LaneProps) {
   const item: DragItem = { kind: 'list', item: list };
@@ -466,17 +540,18 @@ function Lane({
           aria-label={'Move ' + list.title}
           onKeyDown={(e) => keyMove(e, item, list, 0)}
         >
-          <GripVertical />
+          <GripVertical aria-hidden="true" />
           <span className="truncate">{list.title}</span>
           <small className="tabular">{list.cards.length}</small>
         </button>
         <button
+          ref={addButtonRef}
           type="button"
           className="icon"
           aria-label={'Add card to ' + list.title}
           onClick={add}
         >
-          <Plus />
+          <Plus aria-hidden="true" />
         </button>
         <ListMenu
           list={fullList}
@@ -614,11 +689,15 @@ function CardFace({
                 onToggleComplete();
               }}
             >
-              {card.completed ? <CheckCircle2 /> : <Circle />}
+              {card.completed ? (
+                <CheckCircle2 aria-hidden="true" />
+              ) : (
+                <Circle aria-hidden="true" />
+              )}
             </button>
           )}
           <span className={s.titleText}>{card.title}</span>
-          <Pencil className={s.editHint} />
+          <Pencil className={s.editHint} aria-hidden="true" />
         </span>
         {description && <span className={s.preview}>{description}</span>}
         <CardBadges card={card} />
@@ -631,21 +710,24 @@ function Composer({
   boardId,
   listId,
   close,
+  onCancel,
   onError,
 }: {
   boardId: string;
   listId?: string;
   close: () => void;
+  onCancel?: () => void;
   onError: (message: string) => void;
 }) {
   const [title, setTitle] = useState('');
   const change = useChange(boardId);
   const type = listId ? 'card' : 'list';
+  const cancel = onCancel ?? close;
   return (
     <form
       className={s.composer}
       onKeyDown={(e) => {
-        if (e.key === 'Escape') close();
+        if (e.key === 'Escape') cancel();
       }}
       onSubmit={(e) => {
         e.preventDefault();
@@ -682,9 +764,9 @@ function Composer({
           type="button"
           className="icon"
           aria-label="Cancel"
-          onClick={close}
+          onClick={cancel}
         >
-          <X />
+          <X aria-hidden="true" />
         </button>
       </div>
     </form>

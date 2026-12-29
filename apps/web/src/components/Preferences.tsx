@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useId, useState } from 'react';
 import { Droplet, Moon } from 'lucide-react';
 import s from './Preferences.module.css';
 
@@ -11,6 +11,7 @@ function readBool(key: string, expected: string) {
 }
 
 export function Preferences() {
+  const headingId = useId();
   const [clearGlass, setClearGlass] = useState(
     () =>
       document.documentElement.dataset.glass === 'clear' ||
@@ -47,8 +48,10 @@ export function Preferences() {
   }
 
   return (
-    <div className={s.section} aria-label="Preferences">
-      <div className={s.label}>Preferences</div>
+    <section className={s.section} aria-labelledby={headingId}>
+      <div id={headingId} className={s.label}>
+        Preferences
+      </div>
       <div className={s.rows}>
         <button
           type="button"
@@ -57,7 +60,7 @@ export function Preferences() {
           className={s.row}
           onClick={toggleClearGlass}
         >
-          <Droplet />
+          <Droplet aria-hidden="true" />
           <span>Clear glass</span>
           <span className={s.track} data-on={clearGlass} aria-hidden="true">
             <span className={s.thumb} />
@@ -71,13 +74,13 @@ export function Preferences() {
           className={s.row}
           onClick={toggleFocusMode}
         >
-          <Moon />
+          <Moon aria-hidden="true" />
           <span>Focus mode</span>
           <span className={s.track} data-on={focusMode} aria-hidden="true">
             <span className={s.thumb} />
           </span>
         </button>
       </div>
-    </div>
+    </section>
   );
 }

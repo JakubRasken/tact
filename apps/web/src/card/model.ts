@@ -40,6 +40,7 @@ export type Store = {
     >,
   ) => Promise<boolean>;
   open: (panel: Panel, anchor: HTMLElement) => void;
+  activePanel?: Panel;
   dismiss: () => void;
   attach: (file: File) => void;
   notify: (message: string) => void;

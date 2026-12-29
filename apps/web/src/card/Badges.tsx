@@ -30,17 +30,21 @@ export function avatarColor(email: string) {
 export function Avatar({
   email,
   size = 'md',
+  decorative = false,
 }: {
   email: string;
   size?: 'sm' | 'md';
+  decorative?: boolean;
 }) {
   return (
     <span
       className={s.avatar}
       data-size={size}
       style={{ background: avatarColor(email), color: '#141418' }}
-      title={email}
-      aria-label={email}
+      title={decorative ? undefined : email}
+      role={decorative ? undefined : 'img'}
+      aria-label={decorative ? undefined : email}
+      aria-hidden={decorative || undefined}
     >
       {initials(email)}
     </span>
@@ -86,19 +90,23 @@ export function CardBadges({ card }: { card: Card }) {
           className={card.completed ? s.done : overdue ? s.late : undefined}
           title={card.completed ? 'Complete' : overdue ? 'Overdue' : 'Dates'}
         >
-          {card.completed ? <CircleCheck /> : <Clock />}
+          {card.completed ? (
+            <CircleCheck aria-hidden="true" />
+          ) : (
+            <Clock aria-hidden="true" />
+          )}
           {dateLabel}
         </span>
       )}
       {meta.comments > 0 && (
         <span title="Comments" data-comments-shortcut>
-          <MessageSquare />
+          <MessageSquare aria-hidden="true" />
           {meta.comments}
         </span>
       )}
       {meta.attachments > 0 && (
         <span title="Attachments">
-          <Paperclip />
+          <Paperclip aria-hidden="true" />
           {meta.attachments}
         </span>
       )}
@@ -107,7 +115,7 @@ export function CardBadges({ card }: { card: Card }) {
           title="Checklist"
           className={meta.done === meta.total ? s.done : undefined}
         >
-          <SquareCheckBig />
+          <SquareCheckBig aria-hidden="true" />
           {meta.done}/{meta.total}
         </span>
       )}

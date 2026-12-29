@@ -97,7 +97,8 @@
   transition: opacity var(--dur-glass) var(--ease-spring);
 }
 
-.headerRight:hover {
+.headerRight:hover,
+.headerRight:focus-within {
   opacity: 1;
 }
 
@@ -152,7 +153,8 @@
   color: var(--text-secondary);
 }
 
-.boardView {
+.boardView,
+.viewPanel {
   flex: 1;
   min-height: 0;
   display: flex;
