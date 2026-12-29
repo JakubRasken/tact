@@ -54,7 +54,9 @@ export function validationError(ctx: Ctx, error: ZodError): Response {
   const fields: Record<string, string[]> = {};
   for (const issue of error.issues) {
     const key = issue.path.length > 0 ? issue.path.map(String).join('.') : '_';
-    (fields[key] ??= []).push(issue.message);
+    // Zod includes caller-supplied property names in unrecognized-key messages.
+    const message = issue.code === 'unrecognized_keys' ? 'Unexpected field.' : issue.message;
+    (fields[key] ??= []).push(message);
   }
   return ctx.json(apiError('VALIDATION_ERROR', 'Invalid input.', fields), 400);
 }

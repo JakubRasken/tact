@@ -231,7 +231,9 @@ async function expectError(
   message: string,
 ): Promise<void> {
   expect(response.status).toBe(status);
-  expect(await readJson<ErrorBody>(response)).toMatchObject({
+  expect(response.headers.get('Content-Type')).toMatch(/^application\/json\b/);
+  expect(response.headers.get('Cache-Control')).toBe('private, no-store');
+  expect(await readJson<ErrorBody>(response)).toEqual({
     error: { code, message },
   });
 }
@@ -582,18 +584,37 @@ describe('Tact API', () => {
       { id: ownerUser.id, email: owner, role: 'owner' },
     ]);
 
-    const outsiderBoard = await request(outsider, `/api/boards/${board.id}`);
-    await expectError(outsiderBoard, 404, 'NOT_FOUND', 'Board not found.');
+    for (const id of [board.id, 'missing']) {
+      const path = `/api/boards/${id}`;
+      await expectError(await request(outsider, path), 404, 'NOT_FOUND', 'Board not found.');
+      const patch = await request(outsider, path, jsonRequest('PATCH', { title: 'Nope' }));
+      await expectError(patch, 404, 'NOT_FOUND', 'Board not found.');
+    }
+    for (const id of [card.id, 'missing']) {
+      const path = `/api/cards/${id}`;
+      await expectError(await request(outsider, path), 404, 'NOT_FOUND', 'Card not found.');
+      // A stale write must never return the private card in a conflict response.
+      const patch = await request(outsider, path, jsonRequest('PATCH', {
+        title: 'Nope',
+        expectedUpdatedAt: '2000-01-01T00:00:00.000Z',
+      }));
+      await expectError(patch, 404, 'NOT_FOUND', 'Card not found.');
+    }
+  });
 
-    const outsiderCard = await request(outsider, `/api/cards/${card.id}`);
-    await expectError(outsiderCard, 404, 'NOT_FOUND', 'Card not found.');
-
-    const outsiderPatch = await request(
-      outsider,
-      `/api/boards/${board.id}`,
-      jsonRequest('PATCH', { title: 'Nope' }),
-    );
-    await expectError(outsiderPatch, 404, 'NOT_FOUND', 'Board not found.');
+  it('keeps unexpected JSON keys out of validation field messages', async () => {
+    const owner = 'owner@example.com';
+    const board = await createBoard(owner, 'Private');
+    const response = await request(owner, `/api/boards/${board.id}/star`,
+      jsonRequest('PATCH', { starred: true, 'Bearer fake-token': 'private value' }));
+    expect(response.status).toBe(400);
+    expect(await response.json()).toEqual({
+      error: {
+        code: 'VALIDATION_ERROR',
+        message: 'Invalid input.',
+        fields: { _: ['Unexpected field.'] },
+      },
+    });
   });
 
   it.each(['lists', 'labels', 'cards'])('rejects inserts into %s if membership ends after lookup', async table => {
