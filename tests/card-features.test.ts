@@ -806,40 +806,21 @@ describe('Card search, card details, and attachments', () => {
       expect(sqlite.prepare('PRAGMA foreign_key_check').all()).toEqual([]);
     });
 
-    it('returns 404 when a comment disappears concurrently during PATCH', async () => {
-      const { card, post } = await discussion();
-      const comment = await readJson<Comment>(await post('Original', owner));
-      const prepare = database.prepare.bind(database);
-      let deleted = false;
-      const spy = vi.spyOn(database, 'prepare').mockImplementation((query) => {
-        if (!deleted && /^update "comments"/i.test(query)) {
-          deleted = true;
-          sqlite.prepare('DELETE FROM cards WHERE id = ?').run(card.id);
-        }
-        return prepare(query);
-      });
-      try {
-        const response = await request(
-          owner,
-          `/api/comments/${comment.id}`,
-          jsonRequest('PATCH', { body: 'Late edit' }),
-        );
-        expect(deleted).toBe(true);
-        await expectError(response, 404, 'NOT_FOUND', 'Not found.');
-      } finally {
-        spy.mockRestore();
-      }
-    });
-
     it.each([
+      ['PATCH', 'deleted comment'],
+      ['PATCH', 'deleted card'],
+      ['PATCH', 'archived list'],
       ['PATCH', 'removed member'],
       ['PATCH', 'archived card'],
+      ['DELETE', 'deleted comment'],
+      ['DELETE', 'deleted card'],
+      ['DELETE', 'archived list'],
       ['DELETE', 'removed member'],
       ['DELETE', 'archived card'],
     ] as const)(
-      'rejects comment %s when access ends concurrently (%s)',
+      'rejects comment %s when the target disappears or access ends concurrently (%s)',
       async (method, cause) => {
-        const { board, card, post } = await discussion();
+        const { board, list, card, post } = await discussion();
         const author = await addMember(owner, board.id, member);
         const comment = await readJson<Comment>(await post('Original', member));
         const prepare = database.prepare.bind(database);
@@ -848,7 +829,13 @@ describe('Card search, card details, and attachments', () => {
         const spy = vi.spyOn(database, 'prepare').mockImplementation((query) => {
           if (!raced && pattern.test(query)) {
             raced = true;
-            if (cause === 'removed member') {
+            if (cause === 'deleted comment') {
+              sqlite.prepare('DELETE FROM comments WHERE id = ?').run(comment.id);
+            } else if (cause === 'deleted card') {
+              sqlite.prepare('DELETE FROM cards WHERE id = ?').run(card.id);
+            } else if (cause === 'archived list') {
+              sqlite.prepare("UPDATE lists SET archived_at = '2026-01-01T00:00:00.000Z' WHERE id = ?").run(list.id);
+            } else if (cause === 'removed member') {
               sqlite
                 .prepare('DELETE FROM board_members WHERE board_id = ? AND user_id = ?')
                 .run(board.id, author.id);
@@ -866,9 +853,12 @@ describe('Card search, card details, and attachments', () => {
           );
           expect(raced).toBe(true);
           await expectError(response, 404, 'NOT_FOUND', 'Not found.');
-          expect(
-            sqlite.prepare('SELECT body, updated_at FROM comments WHERE id = ?').get(comment.id),
-          ).toEqual({ body: 'Original', updated_at: null });
+          const stored = sqlite.prepare('SELECT body, updated_at FROM comments WHERE id = ?').get(comment.id);
+          if (cause === 'deleted comment' || cause === 'deleted card') {
+            expect(stored).toBeUndefined();
+          } else {
+            expect(stored).toEqual({ body: 'Original', updated_at: null });
+          }
         } finally {
           spy.mockRestore();
         }
