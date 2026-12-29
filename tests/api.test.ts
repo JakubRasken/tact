@@ -562,6 +562,82 @@ describe('Tact API', () => {
     await expectError(outsiderPatch, 404, 'NOT_FOUND', 'Board not found.');
   });
 
+  it.each(['lists', 'labels', 'cards'])('rejects inserts into %s if membership ends after lookup', async table => {
+    const owner = 'owner@example.invalid';
+    const board = await createBoard(owner, 'Shared');
+    const actor = await addMember(owner, board.id, 'member@example.invalid');
+    const parent = table === 'cards'
+      ? '/api/lists/' + (await createList(owner, board.id, 'Todo')).id
+      : '/api/boards/' + board.id;
+    const prepare = database.prepare.bind(database);
+    const spy = vi.spyOn(database, 'prepare').mockImplementation(query => {
+      if (query.startsWith(`insert into "${table}"`)) {
+        sqlite.prepare('DELETE FROM board_members WHERE board_id=? AND user_id=?').run(board.id, actor.id);
+      }
+      return prepare(query);
+    });
+    try {
+      const body = table === 'labels' ? { name: 'Urgent', color: '#ff0000' } : { title: 'Todo' };
+      const response = await request(actor.email, `${parent}/${table}`, jsonRequest('POST', body));
+      await expectError(response, 404, 'NOT_FOUND', 'Not found.');
+      expect(sqlite.prepare(`SELECT id FROM ${table}`).all()).toEqual([]);
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it('immediately revokes board, child and search access while preserving unrelated ownership', async () => {
+    const owner = 'owner@example.invalid';
+    const member = 'member@example.invalid';
+    const own = await createBoard(member, 'Personal');
+    const shared = await createBoard(owner, 'Shared');
+    const actor = await addMember(owner, shared.id, member);
+    const path = `/api/boards/${shared.id}`;
+    const list = await createList(member, shared.id, 'Todo');
+    const card = await createCard(member, list.id, 'Needle');
+    const search = async () => readJson(await request(member, '/api/search?q=needle'));
+    expect(await search()).toMatchObject({ results: [{ id: card.id }] });
+    expect((await request(member, path + '/star', jsonRequest('PATCH', { starred: true }))).status).toBe(200);
+    expect((await request(owner, path + '/members/' + actor.id, { method: 'DELETE' })).status).toBe(204);
+
+    for (const url of [path, path + '/members', path + '/archived', `/api/cards/${card.id}`]) {
+      expect((await request(member, url)).status, url).toBe(404);
+    }
+    const post = jsonRequest('POST', { title: 'Blocked' });
+    expect((await request(member, path + '/lists', post)).status).toBe(404);
+    expect((await request(member, `/api/lists/${list.id}/cards`, post)).status).toBe(404);
+    expect((await request(member, path + '/star', jsonRequest('PATCH', { starred: false }))).status).toBe(404);
+    expect(await search()).toEqual({ results: [], nextOffset: null });
+    expect(await readJson(await request(member, '/api/boards'))).toMatchObject([{ id: own.id, role: 'owner' }]);
+    expect((await request(owner, `/api/cards/${card.id}`)).status).toBe(200);
+  });
+
+  it('applies demotion to member management, archive and restore on this board only', async () => {
+    const owner = 'owner@example.invalid';
+    const ownerId = (await me(owner)).id;
+    const board = await createBoard(owner, 'Shared');
+    const actor = await addMember(owner, board.id, 'second@example.invalid', 'owner');
+    const path = `/api/boards/${board.id}`;
+    const membership = path + '/members/' + actor.id;
+    const hidden = await createBoard(owner, 'Private');
+    const archive = jsonRequest('PATCH', { archived: true });
+    expect((await request(owner, membership, jsonRequest('PATCH', { role: 'member' }))).status).toBe(204);
+    expect((await request(actor.email, membership, jsonRequest('PATCH', { role: 'owner' }))).status).toBe(403);
+    expect((await request(actor.email, path + '/members/' + ownerId, { method: 'DELETE' })).status).toBe(403);
+    expect((await request(actor.email, path, archive)).status).toBe(403);
+    for (const id of [board.id, hidden.id]) {
+      expect((await request(owner, '/api/boards/' + id, archive)).status).toBe(204);
+    }
+    expect(await readJson(await request(actor.email, '/api/boards?archived=true')))
+      .toMatchObject([{ id: board.id, role: 'member' }]);
+    const restore = { method: 'POST' };
+    expect((await request(actor.email, path + '/restore', restore)).status).toBe(403);
+    expect((await request(actor.email, `/api/boards/${hidden.id}/restore`, restore)).status).toBe(404);
+    expect((await request(owner, path + '/restore', restore)).status).toBe(200);
+    expect((await request(actor.email, membership, { method: 'DELETE' })).status).toBe(204);
+    expect((await request(actor.email, path)).status).toBe(404);
+  });
+
   it('validates that a card assignee is a board member', async () => {
     const owner = 'owner@example.invalid';
     const member = 'member@example.invalid';
@@ -1590,6 +1666,7 @@ describe('read page boundaries', () => {
       sqlite.prepare("INSERT INTO boards(id,title,created_at,updated_at) VALUES (?, 'B','t','t')").run(key);
       sqlite.prepare("INSERT INTO board_members(board_id,user_id,role,created_at) VALUES (?,?,'owner','t')").run(key, user.id);
     }
+    await createBoard('outsider@example.test', 'Private');
     for (const offset of [0, 100]) {
       const res = await request(owner, '/api/boards?offset=' + offset);
       expect(res.headers.get('X-Next-Offset')).toBe(count > offset + 100 ? '100' : null);
@@ -1604,6 +1681,10 @@ describe('read page boundaries', () => {
     for (const key of ids(count).reverse()) {
       sqlite.prepare("INSERT INTO cards(id,list_id,title,description,position,created_at,updated_at) VALUES (?,?,'match','',1,'t','t')").run(key, list.id);
     }
+    const outsider = 'outsider@example.test';
+    const hidden = await createBoard(outsider, 'A');
+    const privateList = await createList(outsider, hidden.id, 'Private');
+    await createCard(outsider, privateList.id, 'match');
     for (const offset of [0, 250]) {
       const res = await request(owner, '/api/boards/' + board.id + '?offset=' + offset);
       expect(res.headers.get('X-Next-Offset')).toBe(count > offset + 250 ? '250' : null);

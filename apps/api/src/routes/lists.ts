@@ -23,7 +23,7 @@ import {
 import type { List } from '@tact/shared';
 import { getDb } from '../db/client';
 import { getOrCreateUser } from '../db/users';
-import { visibleBoard, visibleList } from '../db/access';
+import { visibleBoard, visibleBoardQuery, visibleList } from '../db/access';
 import {
   boardMembers,
   boards,
@@ -36,7 +36,7 @@ import {
 } from '../db/schema';
 import type { AppEnv } from '../env';
 import { apiError } from '../errors';
-import { readJson, validationError } from '../lib/http';
+import { missing, readJson, validationError } from '../lib/http';
 import { applyRebalance, computePlacement, planInsertion } from '../lib/order';
 
 export const listRoutes = new Hono<AppEnv>();
@@ -70,15 +70,13 @@ listRoutes.post('/boards/:boardId/lists', async (c) => {
 
   const [inserted] = await db
     .insert(lists)
-    .values({
-      id,
-      boardId,
-      title: parsed.data.title,
-      position: sql`(${tail}) + ${POSITION_STEP}`,
-      createdAt: now,
-      updatedAt: now,
-    })
+    .select(sql`
+      SELECT ${id}, ${boardId}, ${parsed.data.title}, (${tail}) + ${POSITION_STEP},
+             ${now}, ${now}, NULL
+      WHERE EXISTS ${visibleBoardQuery(db, boardId, user.id)}
+    `)
     .returning({ position: lists.position });
+  if (!inserted) return missing(c);
   const { position } = inserted;
 
   const list: List = {

@@ -22,7 +22,7 @@ import {
 import { cardDetail, toCard } from '../db/details';
 import { getDb } from '../db/client';
 import { getOrCreateUser } from '../db/users';
-import { visibleCard, visibleList } from '../db/access';
+import { visibleCard, visibleList, visibleListQuery } from '../db/access';
 import {
   attachments,
   boardMembers,
@@ -36,7 +36,7 @@ import {
 } from '../db/schema';
 import type { AppEnv } from '../env';
 import { apiError } from '../errors';
-import { readJson, validationError } from '../lib/http';
+import { missing, readJson, validationError } from '../lib/http';
 import { applyRebalance, computePlacement, planInsertion } from '../lib/order';
 import { SAFE_IMAGE_TYPES } from './attachments';
 
@@ -72,16 +72,14 @@ cardRoutes.post('/lists/:listId/cards', async (c) => {
 
   const [inserted] = await db
     .insert(cards)
-    .values({
-      id,
-      listId,
-      title: parsed.data.title,
-      description,
-      position: sql`(${tail}) + ${POSITION_STEP}`,
-      createdAt: now,
-      updatedAt: now,
-    })
+    .select(sql`
+      SELECT ${id}, ${listId}, ${parsed.data.title}, ${description},
+             NULL, NULL, 0, NULL, NULL, NULL,
+             (${tail}) + ${POSITION_STEP}, ${now}, ${now}, NULL
+      WHERE EXISTS ${visibleListQuery(db, listId, user.id)}
+    `)
     .returning();
+  if (!inserted) return missing(c);
   return c.json(toCard(inserted), 201);
 });
 

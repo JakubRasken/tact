@@ -13,7 +13,12 @@ function membership(userId: string) {
 }
 
 export async function visibleBoard(db: Db, boardId: string, userId: string) {
-  const [board] = await db
+  const [board] = await visibleBoardQuery(db, boardId, userId);
+  return board;
+}
+
+export function visibleBoardQuery(db: Db, boardId: string, userId: string) {
+  return db
     .select({
       id: boards.id,
       title: boards.title,
@@ -24,11 +29,15 @@ export async function visibleBoard(db: Db, boardId: string, userId: string) {
     .from(boards)
     .innerJoin(boardMembers, membership(userId))
     .where(eq(boards.id, boardId));
-  return board;
 }
 
 export async function visibleList(db: Db, listId: string, userId: string) {
-  const [list] = await db
+  const [list] = await visibleListQuery(db, listId, userId);
+  return list;
+}
+
+export function visibleListQuery(db: Db, listId: string, userId: string) {
+  return db
     .select({
       id: lists.id,
       boardId: lists.boardId,
@@ -39,7 +48,6 @@ export async function visibleList(db: Db, listId: string, userId: string) {
     .innerJoin(boards, eq(boards.id, lists.boardId))
     .innerJoin(boardMembers, membership(userId))
     .where(and(eq(lists.id, listId), isNull(lists.archivedAt)));
-  return list;
 }
 
 export async function visibleCard(db: Db, cardId: string, userId: string) {
