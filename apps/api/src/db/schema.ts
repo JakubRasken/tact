@@ -64,6 +64,7 @@ export const lists = sqliteTable(
       table.boardId,
       table.archivedAt,
       table.position,
+      table.id,
     ),
   ],
 );
@@ -97,6 +98,7 @@ export const cards = sqliteTable(
       table.listId,
       table.archivedAt,
       table.position,
+      table.id,
     ),
   ],
 );
@@ -193,7 +195,7 @@ export const comments = sqliteTable(
     createdAt: text('created_at').notNull(),
     updatedAt: text('updated_at'),
   },
-  (t) => [index('comments_card_idx').on(t.cardId, t.createdAt)],
+  (t) => [index('comments_card_idx').on(t.cardId, t.createdAt, t.id)],
 );
 
 export const attachments = sqliteTable(

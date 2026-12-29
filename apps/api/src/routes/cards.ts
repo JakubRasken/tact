@@ -1,3 +1,4 @@
+import { readPage } from '../lib/page';
 import { chunk } from '../lib/chunk';
 import { Hono } from 'hono';
 import {
@@ -85,6 +86,8 @@ cardRoutes.post('/lists/:listId/cards', async (c) => {
 });
 
 cardRoutes.get('/cards/:id', async (c) => {
+  const page = readPage(c);
+  if (!page) return c.json(apiError('VALIDATION_ERROR', 'Invalid offset.'), 400);
   const cardId = c.req.param('id');
   const db = getDb(c.env);
   const user = await getOrCreateUser(db, c.get('email'));
@@ -93,7 +96,7 @@ cardRoutes.get('/cards/:id', async (c) => {
   if (!result) return c.json(apiError('NOT_FOUND', 'Card not found.'), 404);
   const { card } = result;
 
-  return c.json(await cardDetail(db, card, result.boardId), 200);
+  return c.json(await cardDetail(db, card, result.boardId, page), 200);
 });
 
 function nextCardTimestamp(now: string) {

@@ -31,11 +31,30 @@ function hub(token: string, path: string, method: 'GET' | 'POST') {
   });
 }
 
+// The hub owns queue order. Reject oversized snapshots rather than hiding approvals.
+async function readOverview(response: Response) {
+  const reader = response.body!.getReader();
+  const decoder = new TextDecoder();
+  let bytes = 0;
+  let json = '';
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    bytes += value.byteLength;
+    if (bytes > 2 * 1024 * 1024) {
+      void reader.cancel().catch(() => {});
+      throw new Error('Oversized overview');
+    }
+    json += decoder.decode(value, { stream: true });
+  }
+  return OverviewSchema.parse(JSON.parse(json + decoder.decode()));
+}
+
 agents.get('/overview', async (c) => {
   try {
     const response = await hub(c.env.HELICON_TOKEN!.trim(), '/overview', 'GET');
     if (response.ok) {
-      return c.json(OverviewSchema.parse(await response.json()));
+      return c.json(await readOverview(response));
     }
     void response.body?.cancel()?.catch(() => {});
   } catch {

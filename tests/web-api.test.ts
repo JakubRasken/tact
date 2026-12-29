@@ -97,3 +97,22 @@ it.each([
   vi.stubGlobal('fetch', async () => Response.json(data, { status: 400 }));
   await expect(api('/boards')).rejects.toThrow(new Error('Unable to reach Tact.'));
 });
+
+it('reassembles split lists, card details, archives and array pages', async () => {
+  const fetch = vi.fn();
+  vi.stubGlobal('fetch', fetch);
+  for (const [first, next, expected] of [
+    [[1], [2], [1, 2]],
+    [{ lists: [{ id: 'a', cards: [1] }] },
+      { lists: [{ id: 'a', cards: [2] }, { id: 'b', cards: [] }] },
+      { lists: [{ id: 'a', cards: [1, 2] }, { id: 'b', cards: [] }] }],
+    [{ lists: [1], cards: [] }, { lists: [], cards: [2] }, { lists: [1], cards: [2] }],
+    [{ comments: [1], assigneeIds: ['a'] }, { comments: [2], assigneeIds: ['a', 'b'] },
+      { comments: [1, 2], assigneeIds: ['a', 'b'] }],
+  ]) {
+    fetch.mockResolvedValueOnce(Response.json(first, { headers: { 'X-Next-Offset': '90' } }))
+      .mockResolvedValueOnce(Response.json(next));
+    expect(await api('/boards?archived=true')).toEqual(expected);
+    expect(fetch).toHaveBeenLastCalledWith('/api/boards?archived=true&offset=90', expect.anything());
+  }
+});
