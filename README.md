@@ -6,7 +6,7 @@ One Worker serves the frontend and the API.
 ## Structure
 
 - `apps/web` — Vite + React SPA (built to `apps/web/dist`), dev server on `5173` proxying `/api` to `127.0.0.1:8787`.
-- `apps/api` — Worker entry (`src/index.ts`) serving the authenticated REST API under `/api` (see [docs/api-reference.md](docs/api-reference.md) for the HTTP API reference). D1 migrations live in `apps/api/migrations` (see [docs/data-model.md](docs/data-model.md) for the schema and invariants reference). Access JWT and local-identity handling live in `src/auth.ts`.
+- `apps/api` — Worker entry (`src/index.ts`) serving the authenticated REST API under `/api` (see [docs/api-reference.md](docs/api-reference.md) for the HTTP API reference and [docs/roles-and-permissions.md](docs/roles-and-permissions.md) for the board roles and permissions matrix). D1 migrations live in `apps/api/migrations` (see [docs/data-model.md](docs/data-model.md) for the schema and invariants reference). Access JWT and local-identity handling live in `src/auth.ts`.
 - `packages/shared` — Zod schemas, TypeScript types and fractional ordering helpers.
 - `tests` — Vitest suite covering the Worker API, shared helpers, and web logic (see [docs/testing.md](docs/testing.md) for the testing guide and suite map).
 - `wrangler.jsonc` — local/dev Worker config (Static Assets SPA, `run_worker_first` for `/api`, `APP_ENV=development`). Production uses gitignored `wrangler.local.jsonc` (see [docs/deployment.md](docs/deployment.md) for the deployment and D1 migration runbook).
@@ -76,7 +76,7 @@ Archiving hides items without deleting their attachments:
 
 ### Sharing and search
 
-Open **Share board** on a board you own and add a person's sign-in email. They also need permission to sign in through Cloudflare Access. Tact sends no email. Members can work on lists and cards, view board members (**Members**), and leave. Owners can also edit the board's title and description, archive or restore the board, and manage membership. Use the role menu to promote another owner before leaving. Removing someone clears their assignments on that board and preserves their comments.
+Open **Share board** on a board you own and add a person's sign-in email. They also need permission to sign in through Cloudflare Access. Tact sends no email. Members can work on lists and cards, view board members (**Members**), and leave. Owners can also edit the board's title and description, archive or restore the board, and manage membership. Use the role menu to promote another owner before leaving. Removing someone clears their assignments on that board and preserves their comments. See [docs/roles-and-permissions.md](docs/roles-and-permissions.md) for the complete code-verified permissions matrix and UI-vs-API notes.
 
 **Search** (in the sidebar or **Cmd/Ctrl + K**) finds matches in card titles and descriptions across your active boards. Select a result to open the card. Search treats `%` and `_` literally, paginates results, and skips archived items.
 

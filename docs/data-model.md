@@ -391,6 +391,8 @@ Notation used below:
 
 ### 4.1 Authorization & Visibility Model
 
+*(For the complete role-by-action permissions matrix and UI-vs-API comparison, see [docs/roles-and-permissions.md](roles-and-permissions.md).)*
+
 - **Authentication (`apps/api/src/auth.ts`):** Every `/api/*` request passes `authMiddleware`. Production/non-loopback requests require a valid RS256 Cloudflare Access JWT (`Cf-Access-Jwt-Assertion`) matching `ACCESS_TEAM_DOMAIN`, `ACCESS_AUD`, and `Cf-Access-Authenticated-User-Email`. Local dev fallback (`DEV_USER_EMAIL`) activates only when `APP_ENV === 'development'` and the request host is loopback.
 - **Visibility helpers (`apps/api/src/db/access.ts`):** `visibleBoard`, `visibleList`, `visibleCard`, and `visibleCardQuery` enforce membership (`board_members.user_id = user.id`) and active ancestor status (`boards.archived_at IS NULL`, `lists.archived_at IS NULL`, `cards.archived_at IS NULL`). Unauthorized and archived targets both return `404` so non-members cannot probe resource existence.
 - **Atomic vs non-atomic authorization checks:**
