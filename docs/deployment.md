@@ -68,13 +68,22 @@ All migrations live in `apps/api/migrations/` and are tracked by Cloudflare D1's
 > npx wrangler d1 migrations list DB --remote --config wrangler.local.jsonc
 > ```
 
-### Migrations to Check First
+### Verify migrations locally
 
-Because recent PRs merged without a recorded production deploy, verify these in order before shipping `main`:
+Use a fresh directory for each verification and reuse it for both runs.
 
-1. **`0007_read_order.sql`** — Explicitly left unapplied when the deterministic-pagination work merged. Index-only (`DROP INDEX` + `CREATE INDEX` for three tie-breaker indexes); `main` works without it but incurs `TEMP B-TREE` sorts on paginated reads until applied.
-2. **`0006_checklist_completed.sql`** — Index-only (`checklist_completed_idx`) added for board card badge counts; check whether it was applied in a prior deploy.
-3. **`0005_trello_parity.sql`** (and `0001`–`0004`) — **Hard runtime requirement.** If `0005` is pending, deploying `main` before migrating will immediately break core board and card reads with `500` errors.
+```bash
+state=$(mktemp -d)
+npm run db:migrate:local -- --persist-to "$state"
+npm run db:migrate:local -- --persist-to "$state"
+```
+
+The first run applies all seven files in order (`0001` through `0007`). The second reports
+`No migrations to apply!` because Wrangler skips filenames recorded in the local
+`d1_migrations` table. Replaying the SQL directly can fail on existing tables or columns.
+This check leaves production status unknown. If any migrations are pending there,
+follow the deployment sequence above. The API requires `0001` through `0005` for
+runtime queries. Both `0006` and `0007` change indexes only.
 
 ### Complete Migration Inventory
 
