@@ -65,22 +65,39 @@ Drag list headers or cards to reorder them. On touchscreens, press and hold befo
 
 On phones, drag toward either edge to reveal the next list. Move back toward the center before dragging to another edge. Tap the comments icon to jump to the discussion.
 
-### Filters and archive
+### Search and board filters
 
-Use **Filter** in the board header to filter cards across the Board, Table, and Calendar views by keyword (matching titles or descriptions), labels (including **No labels**), members (including **Unassigned**), and due date (**Overdue**, **Due within 7 days**, **No due date**, or **Completed**).
+Use **Search** in the sidebar or press **Cmd/Ctrl + K** to find cards across all active boards where you’re an owner or member. Search covers every active list, skips archived cards, and ignores the current board’s filters. Enter up to 200 characters. Select a result to open the card or choose **Show more** for the next 50 results.
+
+Both **Search** and the board **Keyword** filter look for the whole phrase anywhere in a card’s **title or description**. They skip comments, checklist items, labels, and board and list names. Surrounding spaces are ignored. Internal spaces and punctuation such as `%` and `_` are literal.
+
+Czech letter case is ignored, but accents matter. For a card titled **PŘÍLIŠ žlutý** with an empty description, `příliš` and `ŽLUTÝ` match. Typing `prilis` or `zluty` won’t find it.
+
+#### Filter the current board
+
+Open **Filter** in the board header. Filters apply across all active lists in Board, Table, and Calendar views. In Board view, lists stay visible even when no cards match. Switching boards resets the filters. Choose **Clear filters** to reset them yourself.
+
+A card must match **every active group (AND)**. Within Labels or Members, **any selected option (OR)** is enough. For example, selecting **Bug** and **Design** under Labels and **Unassigned** under Members shows unassigned cards with either label or both.
+
+| Group | Which cards match |
+| --- | --- |
+| Keyword | Matches the text as described above, even beyond 200 characters. A blank keyword leaves other groups active. |
+| Labels | Cards with any selected label. Add **No labels** to include unlabeled cards too. |
+| Members | Cards assigned to at least one selected member. Add **Unassigned** to include cards with no assignees too. |
+| Due date | Choose one option below. Select it again to remove it. |
+
+Dates use your local calendar. **Overdue** means unfinished and due before today. **Due within 7 days** includes unfinished cards due today through seven days from today, inclusive (for example, June 1 through June 8). **No due date** includes cards with only a start date and completed cards without a due date. **Completed** includes all finished cards regardless of date.
+
+### Archive
 
 Archiving hides items without deleting their attachments:
 
 - **Cards and lists** — Open **Archived items** from the board actions menu to restore archived cards or lists (restoring a card inside an archived list restores both) or permanently delete an archived card. You can also permanently delete a card from its actions menu, which removes its comments, checklists, and files from R2. If R2 is unavailable, the next upload or deletion retries cleanup.
 - **Boards** — Owners can archive a board from its actions menu. Open **Archived** on the Overview header to view archived boards; owners can restore them.
 
-### Sharing and search
+### Sharing
 
 Open **Share board** on a board you own and add a person's sign-in email. They also need permission to sign in through Cloudflare Access. Tact sends no email. Members can work on lists and cards, view board members (**Members**), and leave. Owners can also edit the board's title and description, archive or restore the board, and manage membership. Use the role menu to promote another owner before leaving. Removing someone clears their assignments on that board and preserves their comments. See [docs/roles-and-permissions.md](docs/roles-and-permissions.md) for the complete code-verified permissions matrix and UI-vs-API notes.
-
-**Search** (in the sidebar or **Cmd/Ctrl + K**) finds matches in card titles and descriptions across your active boards. Select a result to open the card. Search treats `%` and `_` literally, paginates results, and skips archived items.
-
-Global search and board keywords ignore surrounding whitespace and Czech letter case. Accents matter, so `PŘÍLIŠ` matches `příliš` but not `prilis`. Global search accepts 1–200 characters after trimming. On a board, a blank keyword leaves other filters active. Cards must match every active group (keyword, label, assignee, and due date).
 
 To try a second identity locally, run `npm run build` and start this command in a second terminal alongside `npm run dev`. Add the same test email in **Share board** and open http://localhost:8794 to test member access.
 
