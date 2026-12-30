@@ -548,7 +548,11 @@ describe('Tact API', () => {
         try {
           const expected = statuses[roles.indexOf(role)];
           const response = await app.request(url, init, env);
-          expect(response.status).toBe(expected);
+          if (expected === 401) {
+            await expectError(response, 401, 'UNAUTHORIZED', 'Authentication required.');
+          } else {
+            expect(response.status).toBe(expected);
+          }
           if (response.status >= 400) {
             expect(snapshot()).toEqual(before);
             expect(bucket.put).not.toHaveBeenCalled();
@@ -625,6 +629,21 @@ describe('Tact API', () => {
       spy.mockRestore();
     }
   });
+
+  it.each(['/boards/b', '/cards/c', '/search?q=card'])(
+    'returns the same auth error before reading %s with an invalid assertion',
+    async (path) => {
+      const response = await app.request(
+        'http://localhost/api' + path,
+        { headers: {
+          'Cf-Access-Authenticated-User-Email': 'user@example.invalid',
+          'Cf-Access-Jwt-Assertion': 'malformed',
+        } },
+        { ...productionEnv(), ACCESS_TEAM_DOMAIN: 'access.invalid', ACCESS_AUD: 'test' },
+      );
+      await expectError(response, 401, 'UNAUTHORIZED', 'Authentication required.');
+    },
+  );
 
   it('rejects unauthenticated production requests and spoofed identities', async () => {
     const unauthorized = await app.request(
