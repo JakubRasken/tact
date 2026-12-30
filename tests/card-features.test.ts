@@ -1019,7 +1019,86 @@ describe('Card search, card details, and attachments', () => {
     expect(active.lists).toMatchObject([{ id: list.id, position: list.position, cards: [
       { id: card.id, position: card.position, badges: original.lists[0].cards[0].badges },
     ] }]);
-    if (kind === 'card') expect((await request(member, cardPath, { method: 'DELETE' })).status).toBe(204);
+    if (kind === 'card') expect((await request(member, cardPath, { method: 'DELETE' })).status).toBe(403);
+  });
+
+  describe('permanent deletion on a shared board', () => {
+    const owner = 'owner@example.invalid';
+    const member = 'member@example.invalid';
+    const outsider = 'outsider@example.invalid';
+    const remove = async (actor: string, path: string) =>
+      (await request(actor, path, { method: 'DELETE' })).status;
+
+    async function sharedCard() {
+      const board = await createBoard(owner, 'Shared');
+      await addMember(owner, board.id, member);
+      const list = await createList(owner, board.id, 'Ideas');
+      const card = await createCard(owner, list.id, 'Draft');
+      const path = `/api/cards/${card.id}`;
+      const post = async (suffix: string, body: object) => {
+        const response = await request(owner, path + suffix, jsonRequest('POST', body));
+        expect(response.status).toBe(201);
+        return readJson<{ id: string }>(response);
+      };
+      const file = await uploadAttachment(owner, card.id, 'draft.txt', 'draft', 'text/plain');
+      expect(file.status).toBe(201);
+      return { board, list, path, post, file: await readJson<Attachment>(file) };
+    }
+
+    it.each(['active', 'archived'])('protects an %s card and its contents from non-authors', async (state) => {
+      const { board, list, path, post } = await sharedCard();
+      const comment = await post('/comments', { body: 'Owner comment' });
+      const group = await post('/checklists', { title: 'Review' });
+      await post('/checklist', { title: 'Read', checklistId: group.id });
+      if (state === 'archived') {
+        expect((await request(member, path, jsonRequest('PATCH', { archived: true }))).status).toBe(204);
+      }
+      const snapshot = () => ['cards', 'comments', 'checklists', 'checklist_items', 'attachments', 'pending_file_deletes']
+        .map((table) => sqlite.prepare(`SELECT * FROM ${table}`).all());
+      const before = snapshot();
+      expect(await remove(outsider, path)).toBe(404);
+      expect(await remove(member, path)).toBe(403);
+      expect(snapshot()).toEqual(before);
+      expect(bucket.objects.size).toBe(1);
+      expect(sqlite.prepare('SELECT id FROM comments').get()).toEqual({ id: comment.id });
+      expect(await remove(owner, path)).toBe(204);
+      for (const table of ['cards', 'comments', 'checklists', 'checklist_items', 'attachments', 'pending_file_deletes']) {
+        expect(sqlite.prepare(`SELECT * FROM ${table}`).all(), table).toEqual([]);
+      }
+      expect(bucket.objects.size).toBe(0);
+      expect(sqlite.prepare('SELECT id FROM lists').get()).toEqual({ id: list.id });
+      expect(sqlite.prepare('SELECT id FROM boards').get()).toEqual({ id: board.id });
+    });
+
+    it('allows the member author and board owner to delete member-created cards', async () => {
+      const { list } = await sharedCard();
+      for (const actor of [member, owner]) {
+        const card = await createCard(member, list.id, 'Member draft');
+        expect(await remove(actor, `/api/cards/${card.id}`)).toBe(204);
+      }
+    });
+
+    it('records the member who copies a card or list as author of the new cards', async () => {
+      const { list, path } = await sharedCard();
+      const copy = async (target: string) => {
+        const response = await request(member, target + '/copy', jsonRequest('POST', {}));
+        expect(response.status).toBe(201);
+        return readJson<{ id: string }>(response);
+      };
+      const cardCopy = await copy(path);
+      expect(await remove(member, `/api/cards/${cardCopy.id}`)).toBe(204);
+      const listCopy = await copy(`/api/lists/${list.id}`);
+      const row = sqlite.prepare('SELECT id FROM cards WHERE list_id = ?').get(listCopy.id);
+      expect(await remove(member, `/api/cards/${row?.id}`)).toBe(204);
+      expect(await remove(member, path)).toBe(403);
+    });
+
+    it('requires an owner when a legacy card has no recorded author', async () => {
+      const { path } = await sharedCard();
+      sqlite.prepare('UPDATE cards SET author_id = NULL').run();
+      expect(await remove(member, path)).toBe(403);
+      expect(await remove(owner, path)).toBe(204);
+    });
   });
 
   it('exports complete board details and independent archive states', async () => {

@@ -382,6 +382,7 @@ listRoutes.post('/lists/:id/copy', async (c) => {
       cardIdMap.set(card.id, nextCardId);
       return {
         id: nextCardId,
+        authorId: user.id,
         listId: newListId,
         title: card.title,
         description: card.description,
@@ -398,7 +399,7 @@ listRoutes.post('/lists/:id/copy', async (c) => {
     });
 
     // Keep each multi-row INSERT well below D1's 100 bound-parameter limit.
-    for (const batch of chunk(cardRows, 7)) {
+    for (const batch of chunk(cardRows, 6)) {
       writes.push(db.insert(cards).values(batch));
     }
 
