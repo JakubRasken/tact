@@ -15,29 +15,62 @@ export async function account(c: Ctx) {
 export const missing = (c: Ctx) =>
   c.json(apiError('NOT_FOUND', 'Not found.'), 404);
 
+const maxJsonBytes = 128 * 1024;
+
+function hasOversizedArray(value: unknown): boolean {
+  // Walk iteratively so deeply nested JSON cannot exhaust the call stack.
+  const pending = [value];
+  while (pending.length) {
+    const item = pending.pop();
+    if (Array.isArray(item) && item.length > 100) return true;
+    if (item && typeof item === 'object') {
+      for (const child of Object.values(item)) pending.push(child);
+    }
+  }
+  return false;
+}
+
 /** Parse a JSON request body, returning a 400 response on malformed input. */
 export async function readJson(
   ctx: Ctx,
   allowEmpty = false,
 ): Promise<{ ok: true; value: unknown } | { ok: false; response: Response }> {
-  if (allowEmpty && !(await ctx.req.text()).length) {
-    return { ok: true, value: {} };
-  }
-  // Keep cross-origin simple form submissions out of JSON write endpoints.
-  if (
-    ctx.req.header('content-type')?.split(';')[0].trim().toLowerCase() !==
-    'application/json'
-  ) {
-    return {
-      ok: false,
-      response: ctx.json(
-        apiError('VALIDATION_ERROR', 'Expected application/json.'),
-        415,
-      ),
-    };
-  }
+  // Optional copy requests may omit both the body and its content type.
+  const isJson = ctx.req.header('content-type')?.split(';')[0].trim().toLowerCase() ===
+    'application/json';
+  const reader = ctx.req.raw.body?.getReader();
+  const unsupported = () => ({
+    ok: false as const,
+    response: ctx.json(apiError('VALIDATION_ERROR', 'Expected application/json.'), 415),
+  });
+  if (!isJson && !allowEmpty) return unsupported();
   try {
-    return { ok: true, value: await ctx.req.json() };
+    const decoder = new TextDecoder();
+    let bytes = 0;
+    let text = '';
+    while (reader) {
+      const chunk = await reader.read();
+      if (chunk.done) break;
+      if (!isJson && chunk.value.byteLength) return unsupported();
+      bytes += chunk.value.byteLength;
+      if (bytes > maxJsonBytes) {
+        void reader.cancel().catch(() => {});
+        return {
+          ok: false,
+          response: ctx.json(apiError('VALIDATION_ERROR', 'JSON body exceeds 128 KiB.'), 413),
+        };
+      }
+      text += decoder.decode(chunk.value, { stream: true });
+    }
+    if (allowEmpty && !bytes) return { ok: true, value: {} };
+    const value: unknown = JSON.parse(text + decoder.decode());
+    if (hasOversizedArray(value)) {
+      return {
+        ok: false,
+        response: ctx.json(apiError('VALIDATION_ERROR', 'Arrays may contain at most 100 items.'), 400),
+      };
+    }
+    return { ok: true, value };
   } catch {
     return {
       ok: false,

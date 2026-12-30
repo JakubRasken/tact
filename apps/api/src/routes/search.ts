@@ -3,6 +3,7 @@ import { and, asc, eq, isNull, or, sql } from 'drizzle-orm';
 import { SearchQuerySchema, type SearchPage } from '@tact/shared';
 import { boards, boardMembers, cards, lists } from '../db/schema';
 import type { AppEnv } from '../env';
+import { apiError } from '../errors';
 import { account, validationError } from '../lib/http';
 
 export const searchRoutes = new Hono<AppEnv>();
@@ -12,6 +13,8 @@ searchRoutes.get('/search', async (c) => {
   const parsed = SearchQuerySchema.safeParse(c.req.query());
   if (!parsed.success) return validationError(c, parsed.error);
   const { q, offset } = parsed.data;
+  if (offset > Number.MAX_SAFE_INTEGER - pageSize)
+    return c.json(apiError('VALIDATION_ERROR', 'Invalid offset.'), 400);
   const { db, user } = await account(c);
   // SQLite lower() only folds ASCII. Fold just the Czech letters present
   // in the query, keeping accents significant and SQL depth bounded.
