@@ -371,6 +371,201 @@ describe('Tact API', () => {
     sqlite.close();
   });
 
+  // docs/roles-and-permissions.md §2.1–2.9. Paths follow apps/api/src/routes/*.ts.
+  describe('mutation permissions', () => {
+    const roles = ['anonymous', 'outsider', 'member', 'owner'] as const;
+    type Statuses = readonly [number, number, number, number];
+    const shared = (status: number): Statuses => [401, 404, status, status];
+    const admin = (status: number): Statuses => [401, 404, 403, status];
+    const hidden: Statuses = [401, 404, 404, 404];
+    const title = { title: 'Changed' };
+    const archive = { archived: true };
+    const label = { name: 'Changed', color: '#123456' };
+    const invite = { email: 'new@example.com' };
+    const comment = { body: 'Changed' };
+    type Case = [method: string, path: string, statuses: Statuses, body?: unknown, variant?: string];
+    const cases: Case[] = [
+      // boards.ts and members.ts, including the last-owner triggers in 0004_sharing.sql
+      ['POST', '/boards', [401, 201, 201, 201], title],
+      ['PATCH', '/boards/:board', admin(200), title],
+      ['PATCH', '/boards/:board', admin(204), archive, 'archive'],
+      ['POST', '/boards/:board/restore', admin(200), {}, 'archived board'],
+      ['PATCH', '/boards/:board/star', shared(200), { starred: true }],
+      ['DELETE', '/boards/:board', hidden],
+      ['POST', '/boards/:board/members', admin(201), invite],
+      ['POST', '/boards/:board/members', admin(409), { email: 'other@example.com' }, 'duplicate'],
+      ['POST', '/boards/:board/members', admin(201), { ...invite, role: 'owner' }, 'invite owner'],
+      ['PATCH', '/boards/:board/members/:other', admin(204), { role: 'owner' }],
+      ['PATCH', '/boards/:board/members/:co', admin(204), { role: 'member' }],
+      ['DELETE', '/boards/:board/members/:other', admin(204)],
+      ['DELETE', '/boards/:board/members/:co', admin(204)],
+      ['PATCH', '/boards/:board/members/:self', admin(204), 'change role'],
+      ['DELETE', '/boards/:board/members/:self', shared(204)],
+      ['PATCH', '/boards/:board/members/:self', admin(409), 'change role', 'last owner'],
+      ['DELETE', '/boards/:board/members/:self', [401, 404, 204, 409], undefined, 'last owner'],
+      ['POST', '/boards/:board/members', hidden, invite, 'archived board'],
+      ['PATCH', '/boards/:board/members/:other', hidden, { role: 'owner' }, 'archived board'],
+      ['DELETE', '/boards/:board/members/:self', hidden, undefined, 'archived board'],
+
+      // lists.ts
+      ['POST', '/boards/:board/lists', shared(201), title],
+      ['PATCH', '/lists/:list', shared(200), title],
+      ['PATCH', '/lists/:list', shared(204), archive, 'archive'],
+      ['PATCH', '/lists/:list/move', shared(200), 'move list'],
+      ['POST', '/lists/:list/restore', shared(200), {}, 'archived list'],
+      ['POST', '/lists/:list/copy', shared(201), title],
+      ['POST', '/lists/:list/sort', shared(204), { by: 'title' }],
+      ['POST', '/lists/:list/move-cards', shared(204), 'move all'],
+      ['POST', '/lists/:list/archive-cards', shared(204), {}],
+      ['DELETE', '/lists/:list', hidden],
+
+      // cards.ts
+      ['POST', '/lists/:list/cards', shared(201), title],
+      ['PATCH', '/cards/:card', shared(200), title],
+      ['PATCH', '/cards/:card', shared(200), 'assign', 'legacy assignment'],
+      ['PUT', '/cards/:card/members/:other', shared(204)],
+      ['DELETE', '/cards/:card/members/:other', shared(204)],
+      ['PATCH', '/cards/:card/move', shared(200), 'move card'],
+      ['POST', '/cards/:card/copy', shared(201), title],
+      ['PATCH', '/cards/:card', shared(204), archive, 'archive'],
+      ['POST', '/cards/:card/restore', shared(200), {}, 'archived card'],
+      ['POST', '/cards/:card/restore', shared(200), {}, 'both archived'],
+
+      // details.ts
+      ['POST', '/boards/:board/labels', shared(201), label],
+      ['PATCH', '/labels/:label', shared(200), label],
+      ['DELETE', '/labels/:label', shared(204)],
+      ['PUT', '/cards/:card/labels/:label', shared(204)],
+      ['DELETE', '/cards/:card/labels/:label', shared(204)],
+      ['POST', '/cards/:card/checklists', shared(201), title],
+      ['PATCH', '/checklists/:group', shared(200), title],
+      ['DELETE', '/checklists/:group', shared(204)],
+      ['POST', '/cards/:card/checklist', shared(201), title],
+      ['PATCH', '/checklist/:item', shared(200), { ...title, completed: true }],
+      ['DELETE', '/checklist/:item', shared(204)],
+      ['POST', '/cards/:card/comments', shared(201), comment],
+      ['PATCH', '/comments/:comment', shared(200), comment, 'author'],
+      ['DELETE', '/comments/:comment', shared(204), undefined, 'author'],
+      ['PATCH', '/comments/:comment', shared(403), comment, 'non-author'],
+      ['DELETE', '/comments/:comment', shared(403), undefined, 'non-author'],
+
+      // attachments.ts
+      ['POST', '/cards/:card/attachments', shared(201), 'upload'],
+      ['DELETE', '/attachments/:file', shared(204)],
+      ['DELETE', '/cards/:card', shared(204)],
+      ['DELETE', '/cards/:card', shared(204), undefined, 'archived card'],
+      ['DELETE', '/cards/:card', hidden, undefined, 'both archived'],
+
+      // agents.ts checks the configured email independently of board membership.
+      ['POST', '/agents/tasks/:task/approve', [401, 403, 403, 403], {}],
+      ['POST', '/agents/tasks/:task/approve', [401, 204, 204, 204], {}, 'Helicon owner'],
+      ['POST', '/agents/tasks/:task/approve', [401, 503, 503, 503], {}, 'unconfigured'],
+    ];
+
+    it('covers every registered mutation, plus the two unsupported deletes', () => {
+      const signature = (method: string, path: string) =>
+        method + ' ' + path.replace(/:\w+/g, ':id');
+      const registered = app.routes
+        .filter(({ method }) => ['POST', 'PUT', 'PATCH', 'DELETE'].includes(method))
+        .map(({ method, path }) => signature(method, path));
+      const covered = cases.map(([method, path]) => signature(method, '/api' + path));
+      expect(new Set(covered)).toEqual(new Set([
+        ...registered, 'DELETE /api/boards/:id', 'DELETE /api/lists/:id',
+      ]));
+    });
+
+    describe.each(roles)('%s', (role) => {
+      it.each(cases)('%s %s %s %j %s', async (method, path, statuses, body, variant) => {
+        const owner = 'owner@example.com';
+        const email = role + '@example.com';
+        const self = await me(email);
+        const board = await createBoard(owner, 'Board');
+        await addMember(owner, board.id, 'member@example.com');
+        const other = await addMember(owner, board.id, 'other@example.com');
+        const co = await addMember(owner, board.id, 'co@example.com',
+          variant === 'last owner' ? 'member' : 'owner');
+        const list = await createList(owner, board.id, 'Source');
+        const target = await createList(owner, board.id, 'Target');
+        const card = await createCard(owner, list.id, 'Z');
+        await createCard(owner, list.id, 'A');
+        const ids: Record<string, string> = {
+          task: 'test', board: board.id, list: list.id, card: card.id, self: self.id, other: other.id, co: co.id,
+        };
+        async function seed(key: string, url: string, data: unknown) {
+          const response = await request(other.email, '/api' + url, jsonRequest('POST', data));
+          expect(response.status).toBe(201);
+          ids[key] = (await readJson<{ id: string }>(response)).id;
+        }
+        if (path.includes(':label')) {
+          await seed('label', '/boards/' + board.id + '/labels', { ...label, name: 'Original' });
+          if (method === 'DELETE')
+            sqlite.prepare('INSERT INTO card_labels(card_id,label_id) VALUES (?,?)').run(card.id, ids.label!);
+        }
+        if (path.includes(':group')) await seed('group', '/cards/' + card.id + '/checklists', { title: 'Group' });
+        if (path.includes(':item')) await seed('item', '/cards/' + card.id + '/checklist', { title: 'Item' });
+        if (path.includes(':comment')) {
+          await seed('comment', '/cards/' + card.id + '/comments', { body: 'Original' });
+          if (variant === 'author') sqlite.prepare('UPDATE comments SET user_id=?').run(self.id);
+        }
+        if (method === 'DELETE' && path.includes('/cards/:card/members'))
+          sqlite.prepare('INSERT INTO card_members(card_id,user_id) VALUES (?,?)').run(card.id, other.id);
+        if (path.includes(':file') || (method === 'DELETE' && path === '/cards/:card')) {
+          ids.file = 'file';
+          sqlite.prepare("INSERT INTO attachments(id,card_id,user_id,object_key,filename,content_type,size,created_at) VALUES ('file',?,?,'key','f','text/plain',1,'t')").run(card.id, other.id);
+        }
+        if (variant === 'archived board') sqlite.exec("UPDATE boards SET archived_at='t'");
+        if (variant === 'archived list' || variant === 'both archived')
+          sqlite.prepare("UPDATE lists SET archived_at='t' WHERE id=?").run(list.id);
+        if (variant === 'archived card' || variant === 'both archived')
+          sqlite.prepare("UPDATE cards SET archived_at='t' WHERE id=?").run(card.id);
+
+        const payloads: Record<string, unknown> = {
+          'change role': { role: role === 'owner' ? 'member' : 'owner' },
+          'move list': { previousListId: target.id, nextListId: null },
+          'move all': { targetListId: target.id },
+          'move card': { listId: target.id, previousCardId: null, nextCardId: null },
+          assign: { assigneeId: other.id },
+        };
+        const init = jsonRequest(method, typeof body === 'string' ? payloads[body] : body);
+        if (body === 'upload') {
+          const form = new FormData();
+          form.append('file', new File(['x'], 'test.txt'));
+          delete init.headers;
+          init.body = form;
+        }
+        const env = role === 'anonymous' ? productionEnv() : developmentEnv(email);
+        const bucket = { put: vi.fn(), delete: vi.fn() };
+        env.ATTACHMENTS = bucket as unknown as Env['ATTACHMENTS'];
+        if (variant !== 'unconfigured') {
+          env.HELICON_OWNER_EMAIL = variant === 'Helicon owner' ? email : 'agent@example.com';
+          env.HELICON_TOKEN = crypto.randomUUID();
+        }
+        const url = 'http://localhost/api' + path.replace(/:(\w+)/g, (_, key) => ids[key]!);
+        const snapshot = () => Object.values(schema).map(table =>
+          sqlite.prepare('SELECT * FROM ' + getTableConfig(table).name).all());
+        const before = snapshot();
+        const upstream = vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response(null, { status: 204 }));
+        try {
+          const expected = statuses[roles.indexOf(role)];
+          const response = await app.request(url, init, env);
+          expect(response.status).toBe(expected);
+          if (response.status >= 400) {
+            expect(snapshot()).toEqual(before);
+            expect(bucket.put).not.toHaveBeenCalled();
+            expect(bucket.delete).not.toHaveBeenCalled();
+            expect(upstream).not.toHaveBeenCalled();
+          } else if (path.startsWith('/agents/')) {
+            expect(upstream).toHaveBeenCalledTimes(1);
+          } else {
+            expect(snapshot()).not.toEqual(before);
+          }
+        } finally {
+          upstream.mockRestore();
+        }
+      });
+    });
+  });
+
   it('migrates a fresh database to the tables, columns and indexes used by the API', () => {
     const tables = Object.values(schema).map((table) => getTableConfig(table));
     const names = sqlite.prepare(
