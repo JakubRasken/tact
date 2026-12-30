@@ -1,6 +1,6 @@
 import { useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { ArchiveRestore, LoaderCircle, Trash2 } from 'lucide-react';
+import { ArchiveRestore, Download, LoaderCircle, Trash2 } from 'lucide-react';
 import type { ArchivedItems, Board } from '@tact/shared';
 import { api } from '../lib/api';
 import { boardQueryKey } from '../board/keys';
@@ -239,7 +239,10 @@ export function ArchiveDrawer({
   );
 }
 
-export function ArchivedBoardsModal({ close }: { close: () => void }) {
+export function ArchivedBoardsModal({ close, exportBoard }: {
+  close: () => void;
+  exportBoard: (id: string) => void;
+}) {
   const cache = useQueryClient();
   const archived = useQuery({
     queryKey: ['boards', 'archived'],
@@ -278,6 +281,15 @@ export function ArchivedBoardsModal({ close }: { close: () => void }) {
                 <div className={s.meta}>
                   <strong className="truncate">{board.title}</strong>
                 </div>
+                <button
+                  type="button"
+                  className="subtle"
+                  aria-label={'Export JSON for ' + board.title}
+                  title="Export JSON"
+                  onClick={() => exportBoard(board.id)}
+                >
+                  <Download aria-hidden="true" />
+                </button>
                 {board.role === 'owner' && (
                   <button
                     type="button"

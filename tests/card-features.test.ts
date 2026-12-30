@@ -866,6 +866,85 @@ describe('Card search, card details, and attachments', () => {
     );
   });
 
+  it('exports complete board details and independent archive states', async () => {
+    const owner = 'owner@example.invalid';
+    const board = await createBoard(owner, 'Export');
+    const list = await createList(owner, board.id, 'Ideas');
+    const card = await createCard(owner, list.id, 'Draft');
+    const active = await createCard(owner, list.id, 'Active');
+    const path = `/api/cards/${card.id}`;
+    const boardPath = `/api/boards/${board.id}`;
+    const post = (suffix: string, body: object) =>
+      request(owner, path + suffix, jsonRequest('POST', body));
+    const comment = await readJson<Comment>(await post('/comments', { body: 'Keep me' }));
+    const group = await readJson<ChecklistGroup>(await post('/checklists', { title: 'Review' }));
+    for (const title of ['Read', 'Approve']) {
+      const item = await readJson<ChecklistItem>(
+        await post('/checklist', { title, checklistId: group.id }),
+      );
+      if (title === 'Read') {
+        await request(owner, `/api/checklist/${item.id}`, jsonRequest('PATCH', { completed: true }));
+      }
+    }
+    const file = await readJson<Attachment>(
+      await uploadAttachment(owner, card.id, 'draft.txt', 'original bytes', 'text/plain'),
+    );
+    const label = await readJson<Label>(await request(
+      owner, boardPath + '/labels', jsonRequest('POST', { name: 'Urgent', color: '#f87462' }),
+    ));
+    await request(owner, path + '/labels/' + label.id, { method: 'PUT' });
+    await request(owner, path, jsonRequest('PATCH', { assigneeId: comment.userId }));
+    const original = await readJson<BoardDetail>(await request(owner, boardPath));
+    const snapshot = async () => {
+      const response = await request(owner, boardPath + '/export');
+      expect(response.status).toBe(200);
+      const text = await response.text();
+      expect(text).not.toMatch(/objectKey|object_key|original bytes/);
+      return JSON.parse(text);
+    };
+    const first = await snapshot();
+    expect(first).toMatchObject(original);
+    expect(first).toMatchObject({ archived: false, members: [{ email: owner, role: 'owner' }] });
+    const details = {
+      id: card.id,
+      badges: {
+        comments: 1, attachments: 1, total: 2, done: 1,
+        labels: [{ id: label.id, name: 'Urgent' }],
+        assignees: [{ email: owner }],
+      },
+      comments: [{ id: comment.id, body: 'Keep me', email: owner }],
+      checklists: [{ id: group.id, title: 'Review' }],
+      checklist: [
+        { checklistId: group.id, title: 'Read', completed: true },
+        { checklistId: group.id, title: 'Approve', completed: false },
+      ],
+      attachments: [{
+        id: file.id, filename: 'draft.txt', size: 14, url: `/api/attachments/${file.id}/download`,
+      }],
+    };
+    expect(first.lists[0].cards[0]).toMatchObject({ ...details, archived: false });
+    for (const resource of [path, `/api/lists/${list.id}`, boardPath]) {
+      expect((await request(owner, resource, jsonRequest('PATCH', { archived: true }))).status).toBe(204);
+      expect(await snapshot()).toMatchObject({
+        archived: resource === boardPath,
+        lists: [{
+          id: list.id, archived: resource !== path,
+          cards: [{ ...details, archived: true }, { id: active.id, archived: false }],
+        }],
+      });
+    }
+  });
+
+  it('denies non-members the export even after archival', async () => {
+    const owner = 'owner@example.invalid';
+    const board = await createBoard(owner, 'Private');
+    const path = `/api/boards/${board.id}`;
+    const attempt = () => request('outsider@example.invalid', path + '/export');
+    expect((await attempt()).status).toBe(404);
+    expect((await request(owner, path, jsonRequest('PATCH', { archived: true }))).status).toBe(204);
+    expect((await attempt()).status).toBe(404);
+  });
+
   it('preserves independent archive flags, comments and file bytes across nested restores', async () => {
     const owner = 'owner@example.invalid';
     const board = await createBoard(owner, 'Archive');

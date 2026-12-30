@@ -10,6 +10,7 @@ import type {
 import type { Db } from './client';
 import {
   attachments,
+  boards,
   boardMembers,
   cardLabels,
   cardMembers,
@@ -144,9 +145,10 @@ export async function cardDetail(
 }
 
 // Indexed counts keep comment text and attachment data out of board loads.
-export async function boardCards(db: Db, boardId: string, ids: string[]): Promise<Card[]> {
+export async function boardCards(db: Db, boardId: string, ids: string[] | 'all') {
   if (!ids.length) return [];
-  const active = and(
+  // Only exports request all cards, including archived lists and cards.
+  const scope = ids === 'all' ? eq(lists.boardId, boardId) : and(
     // Bind large pages as one JSON array to stay under D1's 100-parameter limit.
     ids.length > 90
       ? sql`${cards.id} IN (SELECT value FROM json_each(${JSON.stringify(ids)}))`
@@ -168,7 +170,7 @@ export async function boardCards(db: Db, boardId: string, ids: string[]): Promis
       .from(cards)
       .innerJoin(lists, eq(lists.id, cards.listId))
       .leftJoin(users, eq(users.id, cards.assigneeId))
-      .where(active)
+      .where(scope)
       .orderBy(asc(cards.position), asc(cards.id)),
     db
       .select({ cardId: cardLabels.cardId, label: labels })
@@ -176,7 +178,7 @@ export async function boardCards(db: Db, boardId: string, ids: string[]): Promis
       .innerJoin(labels, eq(labels.id, cardLabels.labelId))
       .innerJoin(cards, eq(cards.id, cardLabels.cardId))
       .innerJoin(lists, eq(lists.id, cards.listId))
-      .where(and(active, eq(labels.boardId, boardId)))
+      .where(and(scope, eq(labels.boardId, boardId)))
       .orderBy(asc(labels.name), asc(labels.id)),
     db
       .select({ cardId: cardMembers.cardId, id: users.id, email: users.email })
@@ -184,7 +186,7 @@ export async function boardCards(db: Db, boardId: string, ids: string[]): Promis
       .innerJoin(users, eq(users.id, cardMembers.userId))
       .innerJoin(cards, eq(cards.id, cardMembers.cardId))
       .innerJoin(lists, eq(lists.id, cards.listId))
-      .where(active)
+      .where(scope)
       .orderBy(asc(users.email)),
   ]);
 
@@ -213,6 +215,7 @@ export async function boardCards(db: Db, boardId: string, ids: string[]): Promis
     }
     return {
       ...toCard(card),
+      ...(ids === 'all' ? { archived: card.archivedAt !== null } : {}),
       assigneeIds: assignees.map((m) => m.id),
       badges: {
         ...counts,
@@ -221,4 +224,82 @@ export async function boardCards(db: Db, boardId: string, ids: string[]): Promis
       },
     };
   });
+}
+
+function byCard<T extends { cardId: string }>(rows: T[]) {
+  const groups = new Map<string, T[]>();
+  for (const row of rows) {
+    const group = groups.get(row.cardId) ?? [];
+    group.push(row);
+    groups.set(row.cardId, group);
+  }
+  return groups;
+}
+
+export async function boardExport(db: Db, boardId: string, userId: string) {
+  const [board] = await db.select({
+    id: boards.id,
+    title: boards.title,
+    description: boards.description,
+    role: boardMembers.role,
+    starred: boardMembers.starred,
+    archivedAt: boards.archivedAt,
+  }).from(boards)
+    .innerJoin(boardMembers, eq(boardMembers.boardId, boards.id))
+    .where(and(eq(boards.id, boardId), eq(boardMembers.userId, userId)));
+  if (!board) return;
+
+  const cardIds = db.select({ id: cards.id }).from(cards)
+    .innerJoin(lists, eq(lists.id, cards.listId))
+    .where(eq(lists.boardId, boardId));
+  const [columns, groups, items, discussion, files, availableLabels, members] = await db.batch([
+    db.select().from(lists).where(eq(lists.boardId, boardId))
+      .orderBy(asc(lists.position), asc(lists.id)),
+    db.select().from(checklists).where(inArray(checklists.cardId, cardIds))
+      .orderBy(asc(checklists.position), asc(checklists.id)),
+    db.select().from(checklistItems).where(inArray(checklistItems.cardId, cardIds))
+      .orderBy(asc(checklistItems.position), asc(checklistItems.id)),
+    db.select({ comment: comments, email: users.email }).from(comments)
+      .innerJoin(users, eq(users.id, comments.userId))
+      .where(inArray(comments.cardId, cardIds))
+      .orderBy(desc(comments.createdAt), desc(comments.id)),
+    db.select().from(attachments).where(inArray(attachments.cardId, cardIds))
+      .orderBy(desc(attachments.createdAt), desc(attachments.id)),
+    db.select().from(labels).where(eq(labels.boardId, boardId))
+      .orderBy(asc(labels.name), asc(labels.id)),
+    db.select({ id: users.id, email: users.email, role: boardMembers.role })
+      .from(boardMembers).innerJoin(users, eq(users.id, boardMembers.userId))
+      .where(eq(boardMembers.boardId, boardId)).orderBy(asc(users.email)),
+  ]);
+  const checklistsByCard = byCard(groups);
+  const itemsByCard = byCard(items);
+  const commentsByCard = byCard(discussion.map(({ comment, email }) => ({ ...comment, email })));
+  const filesByCard = byCard(files.map(file => ({
+    ...publicAttachment(file),
+    url: `/api/attachments/${file.id}/download`,
+  })));
+  const rows = await boardCards(db, boardId, 'all');
+  const byList = new Map<string, typeof rows>();
+  for (const row of rows) {
+    const bucket = byList.get(row.listId) ?? [];
+    bucket.push(row);
+    byList.set(row.listId, bucket);
+  }
+  return {
+    ...board,
+    archived: board.archivedAt !== null,
+    availableLabels,
+    members,
+    lists: columns.map(list => ({
+      ...list,
+      archived: list.archivedAt !== null,
+      cards: (byList.get(list.id) ?? []).map(card => ({
+        ...card,
+        checklists: checklistsByCard.get(card.id) ?? [],
+        checklist: itemsByCard.get(card.id) ?? [],
+        comments: commentsByCard.get(card.id) ?? [],
+        attachments: filesByCard.get(card.id) ?? [],
+      })),
+    })),
+  };
 }

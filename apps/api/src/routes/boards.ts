@@ -1,5 +1,5 @@
 import { readPage } from '../lib/page';
-import { boardCards, toCard } from '../db/details';
+import { boardExport, boardCards, toCard } from '../db/details';
 import { Hono } from 'hono';
 import { and, asc, desc, eq, exists, isNotNull, isNull } from 'drizzle-orm';
 import {
@@ -88,6 +88,14 @@ boardRoutes.post('/boards', async (c) => {
     ...(description ? { description } : {}),
   };
   return c.json(board, 201);
+});
+
+boardRoutes.get('/boards/:id/export', async (c) => {
+  const db = getDb(c.env);
+  const user = await getOrCreateUser(db, c.get('email'));
+  const result = await boardExport(db, c.req.param('id'), user.id);
+  if (!result) return c.json(apiError('NOT_FOUND', 'Board not found.'), 404);
+  return c.json(result);
 });
 
 boardRoutes.get('/boards/:id', async (c) => {
