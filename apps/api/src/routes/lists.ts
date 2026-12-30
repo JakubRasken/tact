@@ -1,3 +1,4 @@
+import { nextCardTimestamp } from '../db/cardVersion';
 import { chunk } from '../lib/chunk';
 import { Hono } from 'hono';
 import {
@@ -652,7 +653,7 @@ listRoutes.post('/lists/:id/archive-cards', async (c) => {
   const now = new Date().toISOString();
   await db
     .update(cards)
-    .set({ archivedAt: now, updatedAt: now })
+    .set({ archivedAt: now, updatedAt: nextCardTimestamp(now) })
     .where(and(eq(cards.listId, listId), isNull(cards.archivedAt)));
 
   return c.body(null, 204);

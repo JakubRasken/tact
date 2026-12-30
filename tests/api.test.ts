@@ -1437,7 +1437,33 @@ describe('Tact API', () => {
     expect((await request(owner, path)).status).toBe(200);
   });
 
-  it('invalidates pre-archive versions even when restored within the same millisecond', async () => {
+  it('counts only visible cards and lists through partial restores', async () => {
+    const owner = 'owner@example.invalid';
+    const board = await createBoard(owner, 'Counts');
+    const first = await createList(owner, board.id, 'First');
+    const second = await createList(owner, board.id, 'Second');
+    const hidden = await createCard(owner, first.id, 'Hidden');
+    const visible = await createCard(owner, first.id, 'Visible');
+    const nested = await createCard(owner, second.id, 'Nested');
+    const contents = async () => {
+      const data = await readJson<{ lists: Array<{ id: string; cards: CardBody[] }> }>(
+        await request(owner, `/api/boards/${board.id}`),
+      );
+      return data.lists.map(list => [list.id, list.cards.map(card => card.id)]);
+    };
+    const card = `/api/cards/${hidden.id}`;
+    const list = `/api/lists/${second.id}`;
+    for (const path of [card, list]) {
+      expect((await request(owner, path, jsonRequest('PATCH', { archived: true }))).status).toBe(204);
+    }
+    expect(await contents()).toEqual([[first.id, [visible.id]]]);
+    expect((await request(owner, list + '/restore', { method: 'POST' })).status).toBe(200);
+    expect(await contents()).toEqual([[first.id, [visible.id]], [second.id, [nested.id]]]);
+    expect((await request(owner, card + '/restore', { method: 'POST' })).status).toBe(200);
+    expect(await contents()).toEqual([[first.id, [hidden.id, visible.id]], [second.id, [nested.id]]]);
+  });
+
+  it.each(['single', 'bulk'])('invalidates versions after same-millisecond %s archive and restore', async mode => {
     vi.useFakeTimers({ toFake: ['Date'] });
     try {
       const owner = 'owner@example.invalid';
@@ -1445,13 +1471,18 @@ describe('Tact API', () => {
       const list = await createList(owner, board.id, 'List');
       const card = await createCard(owner, list.id, 'Original');
       const path = `/api/cards/${card.id}`;
-      const expectedUpdatedAt = card.updatedAt;
-      const archive = await request(owner, path, jsonRequest('PATCH', { archived: true, expectedUpdatedAt }));
+      // A same-tick edit has already advanced the version past the wall clock.
+      const edited = await request(owner, path, jsonRequest('PATCH', { title: 'Edited' }));
+      expect(edited.status).toBe(200);
+      const { updatedAt: expectedUpdatedAt } = await readJson<CardBody>(edited);
+      const archive = mode === 'bulk'
+        ? await request(owner, `/api/lists/${list.id}/archive-cards`, { method: 'POST' })
+        : await request(owner, path, jsonRequest('PATCH', { archived: true, expectedUpdatedAt }));
       expect(archive.status).toBe(204);
       expect((await request(owner, path + '/restore', { method: 'POST' })).status).toBe(200);
       const stale = await request(owner, path, jsonRequest('PATCH', { title: 'Late', expectedUpdatedAt }));
       expect(stale.status).toBe(409);
-      expect(await stale.json()).toMatchObject({ current: { title: 'Original' } });
+      expect(await stale.json()).toMatchObject({ current: { title: 'Edited' } });
     } finally {
       vi.useRealTimers();
     }
