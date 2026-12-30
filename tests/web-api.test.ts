@@ -64,6 +64,46 @@ it.each([401, 403])('keeps cached data and stops after each HTTP %i failure', as
   }
 });
 
+it.each([
+  ['PATCH', '/cards/c', { title: 'Edited' }],
+  ['POST', '/cards/c/comments', { body: 'Draft' }],
+  ['POST', '/cards/c/attachments', new FormData()],
+] as const)('reports expiry once for %s %s', async (method, path, body) => {
+  if (body instanceof FormData) body.set('file', new File(['x'], 'test.txt'));
+  const fetch = vi.fn(async () => new Response('<html>Denied</html>', { status: 401 }));
+  vi.stubGlobal('fetch', fetch);
+  const mutation = client.getMutationCache().build(client, {
+    mutationFn: () => api(path, method, body),
+  });
+  const result = mutation.execute(undefined);
+  await expect(result).rejects.toBeInstanceOf(AccessError);
+  await expect(result).rejects.toMatchObject({
+    message: 'Sign in again. Copy any unsaved text before reloading.',
+  });
+  expect(fetch).toHaveBeenCalledTimes(1);
+  expect(fetch).toHaveBeenCalledWith('/api' + path, expect.objectContaining({
+    method, body: body instanceof FormData ? body : JSON.stringify(body),
+  }));
+});
+
+it('rejects an expired search instead of returning empty results or server text', async () => {
+  const fetch = vi.fn(async () => Response.json({
+    error: { code: 'UNAUTHORIZED', message: 'Internal details' },
+  }, { status: 401 }));
+  vi.stubGlobal('fetch', fetch);
+  const result = client.fetchInfiniteQuery({
+    queryKey: ['search', 'card'],
+    initialPageParam: 0,
+    getNextPageParam: () => undefined,
+    queryFn: ({ pageParam }) => api('/search?q=card&offset=' + pageParam),
+  });
+  await expect(result).rejects.toBeInstanceOf(AccessError);
+  await expect(result).rejects.toMatchObject({
+    message: 'Sign in again. Copy any unsaved text before reloading.',
+  });
+  expect(fetch).toHaveBeenCalledTimes(1);
+});
+
 it('preserves the API permission reason on a rejected write without retrying', async () => {
   const message = 'Only owners can manage board members.';
   const fetch = vi.fn(async () =>
