@@ -699,7 +699,8 @@ describe('Tact API', () => {
     const body = json + ' '.repeat(128 * 1024 - Buffer.byteLength(json));
     const init = { ...jsonRequest('POST', {}), body };
     expect((await request(owner, '/api/boards', init)).status).toBe(201);
-    for (const path of ['/api/boards', '/api/cards/example/copy']) {
+    const board = await createBoard(owner, 'Labels');
+    for (const path of ['/api/boards', '/api/cards/example/copy', `/api/boards/${board.id}/labels`]) {
       await expectError(await request(owner, path, { ...init, body: body + '{' }),
         413, 'VALIDATION_ERROR', 'JSON body exceeds 128 KiB.');
     }

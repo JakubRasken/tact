@@ -1577,6 +1577,38 @@ describe('Card search, card details, and attachments', () => {
     }
   });
 
+  it('rejects extra file fields and oversized multipart envelopes before storage', async () => {
+    const owner = 'owner@example.invalid';
+    const board = await createBoard(owner, 'Files');
+    const list = await createList(owner, board.id, 'Assets');
+    const card = await createCard(owner, list.id, 'Upload');
+    const path = `/api/cards/${card.id}/attachments`;
+    const body = new FormData();
+    body.set('file', new File(['a'], 'a.txt'));
+    body.set('extra', new File(['b'], 'b.txt'));
+    await expectError(await request(owner, path, { method: 'POST', body }),
+      400, 'VALIDATION_ERROR', 'Choose one file.');
+    body.set('extra', new Blob([new Uint8Array(MAX_ATTACHMENT_BYTES + 32768)]));
+    await expectError(await request(owner, path, { method: 'POST', body }),
+      413, 'FILE_TOO_LARGE', 'Files must be 10 MB or smaller.');
+    expect(bucket.objects.size).toBe(0);
+  });
+
+  it('keeps only 100 attachments when uploads compete for the last slot', async () => {
+    const owner = 'owner@example.invalid';
+    const board = await createBoard(owner, 'Files');
+    const list = await createList(owner, board.id, 'Assets');
+    const card = await createCard(owner, list.id, 'Upload');
+    const upload = () => uploadAttachment(owner, card.id, 'a.txt', 'a', 'text/plain');
+    for (let i = 0; i < 99; i++) expect((await upload()).status).toBe(201);
+    const results = await Promise.all([upload(), upload()]);
+    expect(results.map(r => r.status).sort()).toEqual([201, 400]);
+    for (const response of [results.find(r => r.status === 400)!, await upload()]) {
+      await expectError(response, 400, 'VALIDATION_ERROR', 'Cards may have at most 100 attachments.');
+    }
+    expect(bucket.objects.size).toBe(100);
+  });
+
   it('accepts exactly 10 MiB without using the filename for storage or preview eligibility', async () => {
     const owner = 'owner@example.invalid';
     const board = await createBoard(owner, 'Files');

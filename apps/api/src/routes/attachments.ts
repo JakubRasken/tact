@@ -1,6 +1,6 @@
 import { Hono } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
-import { and, eq, exists, inArray, isNull } from 'drizzle-orm';
+import { and, count, eq, exists, inArray, isNull, sql } from 'drizzle-orm';
 import { MAX_ATTACHMENT_BYTES } from '@tact/shared';
 import {
   attachments,
@@ -18,6 +18,9 @@ import { account, missing, type Ctx } from '../lib/http';
 import { apiError } from '../errors';
 
 export const attachmentRoutes = new Hono<AppEnv>();
+const maxFilesPerCard = 100;
+const cardFull = (c: Ctx) =>
+  c.json(apiError('VALIDATION_ERROR', 'Cards may have at most 100 attachments.'), 400);
 const tooLarge = (c: Ctx) =>
   c.json(apiError('FILE_TOO_LARGE', 'Files must be 10 MB or smaller.'), 413);
 const unavailable = (c: Ctx) =>
@@ -108,9 +111,16 @@ attachmentRoutes.post(
     if (!c.env.ATTACHMENTS) return unavailable(c);
     const form = await c.req.formData().catch(() => null);
     const file: unknown = form?.get('file');
-    if (!(file instanceof File) || form?.getAll('file').length !== 1)
+    let files = 0;
+    form?.forEach((value: unknown) => {
+      if (value instanceof File) files++;
+    });
+    if (!(file instanceof File) || files !== 1 || form?.getAll('file').length !== 1)
       return c.json(apiError('VALIDATION_ERROR', 'Choose one file.'), 400);
     if (file.size > MAX_ATTACHMENT_BYTES) return tooLarge(c);
+    const used = db.select({ total: count() }).from(attachments)
+      .where(eq(attachments.cardId, cardId));
+    if ((await used)[0].total >= maxFilesPerCard) return cardFull(c);
     const id = crypto.randomUUID();
     const objectKey = 'cards/' + cardId + '/' + id;
     const row = {
@@ -131,19 +141,29 @@ attachmentRoutes.post(
     } catch {
       return unavailable(c);
     }
+    let inserted = false;
     try {
-      await db.insert(attachments).values(row);
-    } catch (error) {
-      // A concurrent card deletion can invalidate the FK during the upload.
-      try {
-        await c.env.ATTACHMENTS.delete(objectKey);
-      } catch {
-        await db
-          .insert(pendingFileDeletes)
-          .values({ objectKey })
-          .onConflictDoNothing();
+      // Recheck atomically after R2 writes so concurrent uploads cannot overfill a card.
+      const rows = await db.all(sql`
+        INSERT INTO attachments (id, card_id, user_id, object_key, filename, content_type, size, created_at)
+        SELECT ${id}, ${cardId}, ${user.id}, ${objectKey}, ${row.filename},
+               ${row.contentType}, ${row.size}, ${row.createdAt}
+        WHERE (${used}) < ${maxFilesPerCard}
+        RETURNING id
+      `);
+      inserted = rows.length > 0;
+      if (!inserted) return cardFull(c);
+    } finally {
+      if (!inserted) {
+        try {
+          await c.env.ATTACHMENTS.delete(objectKey);
+        } catch {
+          await db
+            .insert(pendingFileDeletes)
+            .values({ objectKey })
+            .onConflictDoNothing();
+        }
       }
-      throw error;
     }
     try {
       c.executionCtx.waitUntil(cleanup(db, c.env.ATTACHMENTS));
