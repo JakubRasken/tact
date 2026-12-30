@@ -1,3 +1,4 @@
+import { nextCardTimestamp } from '../db/cardVersion';
 import { readPage } from '../lib/page';
 import { chunk } from '../lib/chunk';
 import { Hono } from 'hono';
@@ -96,10 +97,6 @@ cardRoutes.get('/cards/:id', async (c) => {
 
   return c.json(await cardDetail(db, card, result.boardId, page), 200);
 });
-
-function nextCardTimestamp(now: string) {
-  return sql`max(${now}, strftime('%Y-%m-%dT%H:%M:%fZ', ${cards.updatedAt}, '+0.001 seconds'))`;
-}
 
 cardRoutes.patch('/cards/:id', async (c) => {
   const cardId = c.req.param('id');
