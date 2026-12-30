@@ -866,6 +866,81 @@ describe('Card search, card details, and attachments', () => {
     );
   });
 
+  it.each(['card', 'list', 'board'])('round-trips an archived %s across active views and export', async kind => {
+    const owner = 'owner@example.invalid';
+    const member = 'member@example.invalid';
+    const outsider = 'outsider@example.invalid';
+    const board = await createBoard(owner, 'Project');
+    await addMember(owner, board.id, member);
+    const list = await createList(owner, board.id, 'Ideas');
+    const card = await createCard(owner, list.id, 'Needle');
+    const boardPath = `/api/boards/${board.id}`;
+    const cardPath = `/api/cards/${card.id}`;
+    const target = kind === 'board' ? boardPath : kind === 'list' ? `/api/lists/${list.id}` : cardPath;
+    const actor = kind === 'board' ? owner : member;
+    const archive = (email: string) => request(email, target, jsonRequest('PATCH', { archived: true }));
+    const restore = (email: string) => request(email, target + '/restore', { method: 'POST' });
+    const detail = async () => readJson<CardDetail>(await request(member, cardPath));
+    const search = async () => (await readJson<SearchPage>(await request(member, '/api/search?q=needle'))).results;
+    const snapshot = async () => readJson(await request(member, boardPath + '/export'));
+
+    for (const body of ['First', 'Second']) {
+      expect((await request(member, cardPath + '/comments', jsonRequest('POST', { body }))).status).toBe(201);
+    }
+    const group = await readJson<ChecklistGroup>(await request(owner, cardPath + '/checklists',
+      jsonRequest('POST', { title: 'Review' })));
+    expect((await request(owner, cardPath + '/checklist',
+      jsonRequest('POST', { title: 'Read', checklistId: group.id }))).status).toBe(201);
+    expect((await uploadAttachment(owner, card.id, 'note.txt', 'hello', 'text/plain')).status).toBe(201);
+    const before = await detail();
+    const { comments, checklists, checklist, attachments } = before;
+    expect(comments).toHaveLength(2);
+    expect(checklists).toHaveLength(1);
+    expect(checklist).toHaveLength(1);
+    expect(attachments).toHaveLength(1);
+    const children = { comments, checklists, checklist, attachments };
+    const original = await readJson<BoardDetail>(await request(member, boardPath));
+    expect(await search()).toMatchObject([{ id: card.id }]);
+    expect((await archive(outsider)).status).toBe(404);
+    if (kind === 'board') expect((await archive(member)).status).toBe(403);
+    if (kind === 'card') expect((await request(outsider, cardPath, { method: 'DELETE' })).status).toBe(404);
+    expect((await archive(actor)).status).toBe(204);
+    const archived = await snapshot();
+    expect(archived).toMatchObject({
+      archived: kind === 'board',
+      lists: [{ id: list.id, archived: kind === 'list', cards: [
+        { id: card.id, archived: kind === 'card', ...children },
+      ] }],
+    });
+    expect((await archive(actor)).status).toBe(404);
+    expect((await restore(outsider)).status).toBe(404);
+    if (kind === 'board') expect((await restore(member)).status).toBe(403);
+    expect(await snapshot()).toEqual(archived);
+    expect(await search()).toEqual([]);
+    expect((await request(member, cardPath)).status).toBe(404);
+    const view = await request(member, boardPath);
+    if (kind === 'board') {
+      expect(view.status).toBe(404);
+      expect(await readJson(await request(member, '/api/boards'))).toEqual([]);
+    } else {
+      expect(await readJson<BoardDetail>(view)).toMatchObject({
+        lists: kind === 'card' ? [{ id: list.id, cards: [] }] : [],
+      });
+    }
+
+    expect((await restore(actor)).status).toBe(200);
+    const restored = await snapshot();
+    expect((await restore(actor)).status).toBe(404);
+    expect(await snapshot()).toEqual(restored);
+    expect(await search()).toMatchObject([{ id: card.id }]);
+    expect(await detail()).toMatchObject({ id: card.id, position: card.position, ...children });
+    const active = await readJson<BoardDetail>(await request(member, boardPath));
+    expect(active.lists).toMatchObject([{ id: list.id, position: list.position, cards: [
+      { id: card.id, position: card.position, badges: original.lists[0].cards[0].badges },
+    ] }]);
+    if (kind === 'card') expect((await request(member, cardPath, { method: 'DELETE' })).status).toBe(204);
+  });
+
   it('exports complete board details and independent archive states', async () => {
     const owner = 'owner@example.invalid';
     const board = await createBoard(owner, 'Export');
@@ -933,6 +1008,24 @@ describe('Card search, card details, and attachments', () => {
         }],
       });
     }
+    const restore = (resource: string) => request(owner, resource + '/restore', { method: 'POST' });
+    expect((await restore(path)).status).toBe(404);
+    expect((await restore(boardPath)).status).toBe(200);
+    expect(await readJson(await request(owner, boardPath))).toMatchObject({ lists: [] });
+    expect(await readJson(await request(owner, boardPath + '/archived'))).toMatchObject({
+      lists: [{ id: list.id }], cards: [{ id: card.id }],
+    });
+    // Restoring the card also reopens its list, including its active sibling.
+    expect((await restore(path)).status).toBe(200);
+    expect(await snapshot()).toMatchObject({
+      archived: false,
+      lists: [{ id: list.id, archived: false, cards: [
+        { ...details, archived: false }, { id: active.id, archived: false },
+      ] }],
+    });
+    expect(await readJson(await request(owner, boardPath + '/archived'))).toMatchObject({
+      lists: [], cards: [],
+    });
   });
 
   it('denies non-members the export even after archival', async () => {
