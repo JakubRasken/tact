@@ -71,7 +71,10 @@ Verified across every route module registered in `apps/api/src/index.ts` (`board
 
 ### 2.3 Admin Scripts & CLI Export Commands
 
-- **Repository scripts:** None. `package.json` defines no backup, export, dump, or restore scripts, and no `scripts/` directory or `Makefile` exists in the repository.
+From the repository root with dependencies installed, run `npm run verify:export -- "/path/to/board.json"` on a current **Export JSON** download. It reads one local file without writing to it or contacting any service. Success prints entity counts. A read, JSON, schema, reference, duplicate ID, badge count or archive error prints the first finding and exits nonzero.
+
+Board and list flags must match their own archive timestamps. Cards export only a boolean flag and may remain active inside archived lists. The check establishes internal consistency only. It cannot detect every omission from production, verify attachment bytes or prove that a restore will work.
+
 - **Manual CLI snippet (`README.md` `## Backups`):**
   ```bash
   umask 077
