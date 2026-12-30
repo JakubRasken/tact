@@ -18,6 +18,7 @@ import {
   type SearchPage,
 } from '@tact/shared';
 import type { Env } from '../apps/api/src/env';
+import { runExportVerifier } from './run-export-verifier';
 import app from '../apps/api/src/index';
 import { safeName } from '../apps/api/src/routes/attachments';
 
@@ -1024,20 +1025,23 @@ describe('Card search, card details, and attachments', () => {
 
   it('exports complete board details and independent archive states', async () => {
     const owner = 'owner@example.invalid';
-    const board = await createBoard(owner, 'Export');
-    const list = await createList(owner, board.id, 'Ideas');
-    const card = await createCard(owner, list.id, 'Draft');
+    const board = await createBoard(owner, 'Příprava vydání');
+    const list = await createList(owner, board.id, 'Nápady');
+    const card = await createCard(owner, list.id, 'Návrh', 'Žluťoučký kůň');
+    const empty = await createList(owner, board.id, 'Hotovo');
     const active = await createCard(owner, list.id, 'Active');
     const path = `/api/cards/${card.id}`;
     const boardPath = `/api/boards/${board.id}`;
     const post = (suffix: string, body: object) =>
       request(owner, path + suffix, jsonRequest('POST', body));
-    const comment = await readJson<Comment>(await post('/comments', { body: 'Keep me' }));
+    const comment = await readJson<Comment>(await post('/comments', { body: 'Příliš žluťoučký kůň úpěl.' }));
     const group = await readJson<ChecklistGroup>(await post('/checklists', { title: 'Review' }));
+    const items: ChecklistItem[] = [];
     for (const title of ['Read', 'Approve']) {
       const item = await readJson<ChecklistItem>(
         await post('/checklist', { title, checklistId: group.id }),
       );
+      items.push(item);
       if (title === 'Read') {
         await request(owner, `/api/checklist/${item.id}`, jsonRequest('PATCH', { completed: true }));
       }
@@ -1049,33 +1053,45 @@ describe('Card search, card details, and attachments', () => {
       owner, boardPath + '/labels', jsonRequest('POST', { name: 'Urgent', color: '#f87462' }),
     ));
     await request(owner, path + '/labels/' + label.id, { method: 'PUT' });
-    await request(owner, path, jsonRequest('PATCH', { assigneeId: comment.userId }));
+    const fields = {
+      assigneeId: comment.userId, startDate: '2026-12-01', dueDate: '2026-12-15',
+      completed: true, coverColor: '#355e4b',
+    };
+    expect((await request(owner, path, jsonRequest('PATCH', fields))).status).toBe(200);
     const original = await readJson<BoardDetail>(await request(owner, boardPath));
     const snapshot = async () => {
       const response = await request(owner, boardPath + '/export');
       expect(response.status).toBe(200);
       const text = await response.text();
       expect(text).not.toMatch(/objectKey|object_key|original bytes/);
+      const result = runExportVerifier(text);
+      expect(result.status, result.stderr).toBe(0);
+      expect(result.stdout).toContain('lists=2 cards=2 checklists=1 checklistItems=2 comments=1 attachments=1');
       return JSON.parse(text);
     };
     const first = await snapshot();
     expect(first).toMatchObject(original);
-    expect(first).toMatchObject({ archived: false, members: [{ email: owner, role: 'owner' }] });
+    expect(first).toMatchObject({
+      title: 'Příprava vydání', archived: false, availableLabels: [label],
+      members: [{ id: comment.userId, email: owner, role: 'owner' }],
+    });
     const details = {
-      id: card.id,
+      ...fields, id: card.id, listId: list.id, position: card.position,
+      title: 'Návrh', description: 'Žluťoučký kůň', assigneeIds: [comment.userId],
       badges: {
         comments: 1, attachments: 1, total: 2, done: 1,
-        labels: [{ id: label.id, name: 'Urgent' }],
+        labels: [label],
         assignees: [{ email: owner }],
       },
-      comments: [{ id: comment.id, body: 'Keep me', email: owner }],
-      checklists: [{ id: group.id, title: 'Review' }],
+      comments: [{ ...comment, body: 'Příliš žluťoučký kůň úpěl.', email: owner }],
+      checklists: [group],
       checklist: [
-        { checklistId: group.id, title: 'Read', completed: true },
-        { checklistId: group.id, title: 'Approve', completed: false },
+        { ...items[0], completed: true },
+        { ...items[1], completed: false },
       ],
       attachments: [{
-        id: file.id, filename: 'draft.txt', size: 14, url: `/api/attachments/${file.id}/download`,
+        ...file, filename: 'draft.txt', size: 14, contentType: 'text/plain',
+        url: `/api/attachments/${file.id}/download`,
       }],
     };
     expect(first.lists[0].cards[0]).toMatchObject({ ...details, archived: false });
@@ -1084,15 +1100,19 @@ describe('Card search, card details, and attachments', () => {
       expect(await snapshot()).toMatchObject({
         archived: resource === boardPath,
         lists: [{
-          id: list.id, archived: resource !== path,
-          cards: [{ ...details, archived: true }, { id: active.id, archived: false }],
-        }],
+          id: list.id, position: list.position, archived: resource !== path,
+          cards: [{ ...details, archived: true }, { id: active.id, position: active.position, archived: false }],
+        }, { id: empty.id, position: empty.position, archived: false, cards: [] }],
       });
     }
+    // With no importer, compare two reads of the unchanged archived board.
+    // Every JSON value (including IDs and timestamps) and array order must match.
+    const archivedExport = await snapshot();
+    expect(await snapshot()).toStrictEqual(archivedExport);
     const restore = (resource: string) => request(owner, resource + '/restore', { method: 'POST' });
     expect((await restore(path)).status).toBe(404);
     expect((await restore(boardPath)).status).toBe(200);
-    expect(await readJson(await request(owner, boardPath))).toMatchObject({ lists: [] });
+    expect(await readJson(await request(owner, boardPath))).toMatchObject({ lists: [{ id: empty.id }] });
     expect(await readJson(await request(owner, boardPath + '/archived'))).toMatchObject({
       lists: [{ id: list.id }], cards: [{ id: card.id }],
     });
@@ -1101,8 +1121,8 @@ describe('Card search, card details, and attachments', () => {
     expect(await snapshot()).toMatchObject({
       archived: false,
       lists: [{ id: list.id, archived: false, cards: [
-        { ...details, archived: false }, { id: active.id, archived: false },
-      ] }],
+        { ...details, archived: false }, { id: active.id, position: active.position, archived: false },
+      ] }, { id: empty.id, cards: [] }],
     });
     expect(await readJson(await request(owner, boardPath + '/archived'))).toMatchObject({
       lists: [], cards: [],
