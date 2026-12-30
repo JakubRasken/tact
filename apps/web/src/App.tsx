@@ -41,16 +41,12 @@ import {
   Users,
 } from 'lucide-react';
 import { AccessError, api, client } from './lib/api';
-import { Actions, Toast } from './components/Controls';
+import { Actions, Modal, Toast } from './components/Controls';
 import { Editor, type Edit } from './components/Editor';
 import { Share } from './components/Share';
 import { Search } from './components/Search';
 import { Sidebar, boardColor } from './components/Sidebar';
 import { Preferences } from './components/Preferences';
-import {
-  ArchiveDrawer,
-  ArchivedBoardsModal,
-} from './components/ArchiveDrawer';
 import { FilterMenu } from './board/FilterMenu';
 import { BoardCalendarView, BoardTableView } from './board/BoardViews';
 import {
@@ -61,6 +57,12 @@ import {
 } from './board/filters';
 import { Avatar } from './card/Badges';
 import { boardQueryKey } from './board/keys';
+const ArchiveDrawer = lazy(() =>
+  import('./components/ArchiveDrawer').then(m => ({ default: m.ArchiveDrawer })),
+);
+const ArchivedBoardsModal = lazy(() =>
+  import('./components/ArchiveDrawer').then(m => ({ default: m.ArchivedBoardsModal })),
+);
 const Agents = lazy(() => import('./Agents'));
 const CardDialog = lazy(() => import('./card/CardDialog'));
 const BoardCanvas = lazy(() => import('./board/BoardCanvas'));
@@ -640,15 +642,20 @@ function Workspace() {
       </main>
 
       {dialog === 'search' && <Search close={() => setDialog(undefined)} />}
-      {dialog === 'archive' && board && (
-        <ArchiveDrawer
-          boardId={board.id}
-          close={() => setDialog(undefined)}
-        />
-      )}
-      {dialog === 'archivedBoards' && (
-        <ArchivedBoardsModal exportBoard={exportBoard} close={() => setDialog(undefined)} />
-      )}
+      <Suspense
+        fallback={
+          <Modal name="Loading archive" close={() => setDialog(undefined)}>
+            <LoaderCircle className="spinner" role="status" aria-label="Loading archive" />
+          </Modal>
+        }
+      >
+        {dialog === 'archive' && board && (
+          <ArchiveDrawer boardId={board.id} close={() => setDialog(undefined)} />
+        )}
+        {dialog === 'archivedBoards' && (
+          <ArchivedBoardsModal exportBoard={exportBoard} close={() => setDialog(undefined)} />
+        )}
+      </Suspense>
       {dialog === 'share' && board && me.data && (
         <Share
           board={board}
