@@ -498,6 +498,49 @@ describe('Tact API', () => {
     }
   });
 
+  it('bounds JSON by UTF-8 bytes before parsing, including optional bodies', async () => {
+    const owner = 'owner@example.invalid';
+    const json = JSON.stringify({ title: 'Plan', extra: 'é'.repeat(65000) });
+    const body = json + ' '.repeat(128 * 1024 - Buffer.byteLength(json));
+    const init = { ...jsonRequest('POST', {}), body };
+    expect((await request(owner, '/api/boards', init)).status).toBe(201);
+    for (const path of ['/api/boards', '/api/cards/example/copy']) {
+      await expectError(await request(owner, path, { ...init, body: body + '{' }),
+        413, 'VALIDATION_ERROR', 'JSON body exceeds 128 KiB.');
+    }
+  });
+
+  it('rejects oversized arrays even in ignored metadata', async () => {
+    const res = await request('owner@example.invalid', '/api/boards',
+      jsonRequest('POST', { title: 'Plan', extra: { items: Array(101).fill(0) } }));
+    await expectError(res, 400, 'VALIDATION_ERROR', 'Arrays may contain at most 100 items.');
+  });
+
+  it('returns validation errors for oversized text and unexpected array inputs', async () => {
+    const owner = 'owner@example.invalid';
+    const board = await createBoard(owner, 'Projects');
+    const list = await createList(owner, board.id, 'Drafts');
+    const card = await createCard(owner, list.id, 'Plan');
+    for (const [path, data] of [
+      ['/api/boards', { title: 'x'.repeat(201) }],
+      ['/api/boards', { title: 'Plan', description: 'x'.repeat(20001) }],
+      ['/api/boards', [{ title: 'Plan' }]],
+      [`/api/cards/${card.id}/comments`, { body: 'x'.repeat(5001) }],
+    ] as const) {
+      const res = await request(owner, path, jsonRequest('POST', data));
+      expect(res.status).toBe(400);
+      expect(await res.json()).toMatchObject({ error: { code: 'VALIDATION_ERROR' } });
+    }
+  });
+
+  it.each(['/api/boards?', '/api/search?q=test&'])('bounds offsets for %s', async path => {
+    for (const offset of ['-1', '1.5', 'NaN', String(Number.MAX_SAFE_INTEGER)]) {
+      const res = await request('owner@example.invalid', path + 'offset=' + offset);
+      expect(res.status).toBe(400);
+      expect(await res.json()).toMatchObject({ error: { code: 'VALIDATION_ERROR' } });
+    }
+  });
+
   it('applies JSON validation to optional copy bodies', async () => {
     const owner = 'owner@example.invalid';
     const board = await createBoard(owner, 'Projects');
