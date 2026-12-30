@@ -20,6 +20,7 @@ import {
 import type { Env } from '../apps/api/src/env';
 import { runExportVerifier } from './run-export-verifier';
 import app from '../apps/api/src/index';
+import { emptyFilter, filterBoard } from '../apps/web/src/board/filters';
 import { safeName } from '../apps/api/src/routes/attachments';
 
 type SqlValue = string | number | bigint | null | Uint8Array;
@@ -1169,6 +1170,42 @@ describe('Card search, card details, and attachments', () => {
     expect(detail.comments).toMatchObject([{ id, body: 'Keep me' }]);
     expect(detail.attachments.map(item => item.id)).toEqual([file.id]);
     expect(await (await request(owner, download)).text()).toBe('original bytes');
+  });
+
+  it('keeps global and board search aligned on Czech spelling, card fields and archives', async () => {
+    const owner = 'owner@example.invalid';
+    const board = await createBoard(owner, 'Metadata board');
+    const boardPath = `/api/boards/${board.id}`;
+    const list = await createList(owner, board.id, 'Metadata list');
+    const accented = await createCard(owner, list.id, 'PŘÍLOHY');
+    const plain = await createCard(owner, list.id, 'Draft', 'See PRILOHY here');
+    const path = `/api/cards/${accented.id}`;
+    const label = await readJson<Label>(await request(owner, boardPath + '/labels',
+      jsonRequest('POST', { name: 'Metadata label', color: '#f87462' })));
+    expect((await request(owner, path + '/labels/' + label.id, { method: 'PUT' })).status).toBe(204);
+    expect((await request(owner, path + '/comments',
+      jsonRequest('POST', { body: 'Metadata comment' }))).status).toBe(201);
+    const group = await readJson<ChecklistGroup>(await request(owner, path + '/checklists',
+      jsonRequest('POST', { title: 'Metadata group' })));
+    expect((await request(owner, path + '/checklist',
+      jsonRequest('POST', { title: 'Metadata item', checklistId: group.id }))).status).toBe(201);
+    expect((await uploadAttachment(owner, accented.id, 'metadata.txt', 'hello', 'text/plain')).status).toBe(201);
+
+    async function expectMatches(keyword: string, ids: string[]) {
+      const page = await readJson<SearchPage>(await request(owner,
+        '/api/search?' + new URLSearchParams({ q: keyword })));
+      expect(page.results.map(card => card.id)).toEqual(ids);
+      const detail = await readJson<BoardDetail>(await request(owner, boardPath));
+      const filtered = filterBoard(detail, { ...emptyFilter, keyword });
+      expect(filtered.lists.flatMap(list => list.cards.map(card => card.id))).toEqual(ids);
+    }
+
+    await expectMatches(' přílohy ', [accented.id]);
+    await expectMatches('prilohy', [plain.id]);
+    await expectMatches('metadata', []);
+    expect((await request(owner, path, jsonRequest('PATCH', { archived: true }))).status).toBe(204);
+    await expectMatches('přílohy', []);
+    await expectMatches('prilohy', [plain.id]);
   });
 
   it('searches across accessible boards, paginates results, and validates queries', async () => {
