@@ -1,8 +1,5 @@
-import { spawnSync } from 'node:child_process';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
 import { expect, it } from 'vitest';
+import { runExportVerifier as run } from './run-export-verifier';
 
 const time = '2026-01-01T00:00:00.000Z';
 const member = { id: 'm', email: 'owner@example.invalid' };
@@ -28,20 +25,6 @@ const list = { id: 'l', boardId: 'b', title: 'List', position: 1,
 
 function file(overrides = {}) {
   return JSON.stringify({ ...board, lists: [{ ...list, cards: [{ ...card, ...overrides }] }] });
-}
-
-function run(source: string) {
-  const dir = mkdtempSync(join(tmpdir(), 'tact-verify-'));
-  const path = join(dir, 'synthetic board.json');
-  try {
-    writeFileSync(path, source);
-    const result = spawnSync(process.execPath, ['packages/shared/scripts/verify-export.mjs', path],
-      { encoding: 'utf8' });
-    expect(readFileSync(path, 'utf8')).toBe(source);
-    return result;
-  } finally {
-    rmSync(dir, { recursive: true });
-  }
 }
 
 it('accepts a minimal board', () => {
