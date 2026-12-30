@@ -1,6 +1,6 @@
 import { Hono } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
-import { and, eq, exists, inArray, isNull } from 'drizzle-orm';
+import { and, eq, exists, inArray, isNull, or } from 'drizzle-orm';
 import { MAX_ATTACHMENT_BYTES } from '@tact/shared';
 import {
   attachments,
@@ -245,7 +245,7 @@ attachmentRoutes.delete('/cards/:id', async (c) => {
   const { db, user } = await account(c);
   const id = c.req.param('id');
   // Allow permanent deletion of both active and archived cards on accessible boards.
-  const accessibleList = db
+  const accessibleList = (requireDeletePermission: boolean) => db
     .select({ id: lists.id })
     .from(lists)
     .innerJoin(boards, eq(boards.id, lists.boardId))
@@ -257,11 +257,22 @@ attachmentRoutes.delete('/cards/:id', async (c) => {
         isNull(boards.archivedAt),
       ),
     )
-    .where(and(eq(lists.id, cards.listId), isNull(lists.archivedAt)));
+    .where(and(
+      eq(lists.id, cards.listId),
+      isNull(lists.archivedAt),
+      requireDeletePermission
+        ? or(eq(boardMembers.role, 'owner'), eq(cards.authorId, user.id))
+        : undefined,
+    ));
   const [deleted] = await db.delete(cards)
-    .where(and(eq(cards.id, id), exists(accessibleList)))
+    .where(and(eq(cards.id, id), exists(accessibleList(true))))
     .returning({ id: cards.id });
-  if (!deleted) return missing(c);
+  if (!deleted) {
+    const [visible] = await db.select({ id: cards.id }).from(cards)
+      .where(and(eq(cards.id, id), exists(accessibleList(false))));
+    if (!visible) return missing(c);
+    return c.json(apiError('FORBIDDEN', 'Only a board owner or the card author can permanently delete this card.'), 403);
+  }
   await cleanup(db, c.env.ATTACHMENTS);
   return c.body(null, 204);
 });

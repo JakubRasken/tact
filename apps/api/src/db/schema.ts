@@ -92,6 +92,7 @@ export const cards = sqliteTable(
     createdAt: text('created_at').notNull(),
     updatedAt: text('updated_at').notNull(),
     archivedAt: text('archived_at'),
+    authorId: text('author_id').references(() => users.id, { onDelete: 'set null' }),
   },
   (table) => [
     index('cards_list_id_idx').on(

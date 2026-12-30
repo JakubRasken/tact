@@ -75,7 +75,7 @@ cardRoutes.post('/lists/:listId/cards', async (c) => {
     .select(sql`
       SELECT ${id}, ${listId}, ${parsed.data.title}, ${description},
              NULL, NULL, 0, NULL, NULL, NULL,
-             (${tail}) + ${POSITION_STEP}, ${now}, ${now}, NULL
+             (${tail}) + ${POSITION_STEP}, ${now}, ${now}, NULL, ${user.id}
       WHERE EXISTS ${visibleListQuery(db, listId, user.id)}
     `)
     .returning();
@@ -461,6 +461,7 @@ cardRoutes.post('/cards/:id/copy', async (c) => {
       .insert(cards)
       .values({
         id: newCardId,
+        authorId: user.id,
         listId: targetListId,
         title,
         description: found.card.description,
