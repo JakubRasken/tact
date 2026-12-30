@@ -1834,12 +1834,16 @@ describe('read page boundaries', () => {
     const hidden = await createBoard(outsider, 'A');
     const privateList = await createList(outsider, hidden.id, 'Private');
     await createCard(outsider, privateList.id, 'match');
+    const batch = vi.spyOn(database, 'batch');
     for (const offset of [0, 250]) {
+      batch.mockClear();
       const res = await request(owner, '/api/boards/' + board.id + '?offset=' + offset);
       expect(res.headers.get('X-Next-Offset')).toBe(count > offset + 250 ? '250' : null);
       const data = await readJson<{ lists: { cards: CardBody[] }[] }>(res);
       expect(keys(data.lists.flatMap(l => l.cards))).toEqual(ids(count).slice(offset, offset + 250));
       if (!offset) expect(data.lists).toHaveLength(1);
+      // Cards, labels and members share one batch even on a full page.
+      expect(batch.mock.calls.map(([queries]) => queries.length)).toEqual(count > offset ? [3] : []);
     }
     for (const offset of [0, 50]) {
       const res = await request(owner, '/api/search?q=match&offset=' + offset);
