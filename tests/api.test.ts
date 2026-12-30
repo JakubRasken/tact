@@ -1356,6 +1356,47 @@ describe('Tact API', () => {
     ]);
   });
 
+  it.each([
+    ['2026-03-29', '2026-03-29T22:00:00Z'],
+    ['2026-10-25', '2026-10-25T23:00:00Z'],
+  ])('preserves %s across Prague midnight, export and API replay', async (dueDate, midnight) => {
+    const owner = 'owner@example.invalid';
+    const board = await createBoard(owner, 'Dates');
+    const list = await createList(owner, board.id, 'Scheduled');
+    const card = await createCard(owner, list.id, 'Deadline');
+    const path = `/api/cards/${card.id}`;
+    const boardPath = `/api/boards/${board.id}`;
+    const readBoard = async (url: string) =>
+      readJson<{ lists: { cards: CardBody[] }[] }>(await request(owner, url));
+
+    try {
+      vi.stubEnv('TZ', 'Europe/Prague');
+      vi.setSystemTime(Date.parse(midnight) - 1);
+      const saved = await request(owner, path, jsonRequest('PATCH', { dueDate }));
+      expect(saved.status).toBe(200);
+      expect(sqlite.prepare('SELECT due_date FROM cards WHERE id = ?').get(card.id))
+        .toEqual({ due_date: dueDate });
+
+      vi.setSystemTime(new Date(midnight));
+      expect(await readJson(await request(owner, path))).toMatchObject({ dueDate });
+      expect((await readBoard(boardPath)).lists[0].cards[0].dueDate).toBe(dueDate);
+
+      vi.stubEnv('TZ', 'UTC');
+      const exported = (await readBoard(boardPath + '/export')).lists[0].cards[0];
+      expect(exported.dueDate).toBe(dueDate);
+
+      vi.stubEnv('TZ', 'America/Los_Angeles');
+      const copy = await createCard(owner, list.id, 'Replay');
+      const replay = await request(owner, `/api/cards/${copy.id}`,
+        jsonRequest('PATCH', { dueDate: exported.dueDate }));
+      expect(replay.status).toBe(200);
+      expect(await readJson(replay)).toMatchObject({ dueDate });
+    } finally {
+      vi.useRealTimers();
+      vi.unstubAllEnvs();
+    }
+  });
+
   it('supports list copy, sort, move-cards, archive-cards, and card copy', async () => {
     const owner = 'owner@example.invalid';
     const board = await createBoard(owner, 'Power Ops');
