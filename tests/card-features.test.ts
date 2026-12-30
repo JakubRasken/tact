@@ -384,6 +384,87 @@ describe('Card search, card details, and attachments', () => {
     sqlite.close();
   });
 
+  describe('attachment deletion recovery', () => {
+    const owner = 'owner@example.invalid';
+    const remove = (path: string) => request(owner, path, { method: 'DELETE' });
+    const archive = (path: string) =>
+      request(owner, path, jsonRequest('PATCH', { archived: true }));
+
+    async function fixture() {
+      const board = await createBoard(owner, 'Files');
+      const list = await createList(owner, board.id, 'Assets');
+      const card = await createCard(owner, list.id, 'Target');
+      return { board, list, card };
+    }
+
+    async function upload(cardId: string) {
+      const response = await uploadAttachment(owner, cardId, 'a.txt', 'a', 'text/plain');
+      expect(response.status).toBe(201);
+      const { id } = await readJson<Attachment>(response);
+      return { id, key: `cards/${cardId}/${id}` };
+    }
+
+    function checkStorage(live: string[], pending: string[], objects: string[]) {
+      const keys = (table: 'attachments' | 'pending_file_deletes') =>
+        sqlite.prepare(`SELECT object_key FROM ${table}`).all().map(row => row.object_key).sort();
+      expect(keys('attachments')).toEqual([...live].sort());
+      expect(keys('pending_file_deletes')).toEqual([...pending].sort());
+      expect([...bucket.objects.keys()].sort()).toEqual([...objects].sort());
+    }
+
+    it('retains archived files and drains a multi-batch card cascade without touching siblings', async () => {
+      const { board, list, card } = await fixture();
+      const sibling = await createCard(owner, list.id, 'Keep');
+      const keep = await upload(sibling.id);
+      const keys: string[] = [];
+      for (let i = 0; i < 81; i++) keys.push((await upload(card.id)).key);
+      const path = `/api/cards/${card.id}`;
+      const boardPath = `/api/boards/${board.id}`;
+      expect((await archive(path)).status).toBe(204);
+      expect((await archive(boardPath)).status).toBe(204);
+      expect((await remove(path)).status).toBe(404);
+      const all = [...keys, keep.key];
+      checkStorage(all, [], all);
+      const restored = await request(owner, boardPath + '/restore', { method: 'POST' });
+      expect(restored.status).toBe(200);
+      const deletion = vi.spyOn(bucket, 'delete');
+      expect((await remove(path)).status).toBe(204);
+      expect(deletion.mock.calls.map(([batch]) => batch.length)).toEqual([80, 1]);
+      checkStorage([keep.key], [], [keep.key]);
+    });
+
+    it('rolls back the card cascade if D1 cannot enqueue a key', async () => {
+      const { card } = await fixture();
+      const { key } = await upload(card.id);
+      sqlite.exec(`CREATE TRIGGER reject_queue BEFORE INSERT ON pending_file_deletes
+        BEGIN SELECT RAISE(ABORT, 'queue unavailable'); END`);
+      expect((await remove(`/api/cards/${card.id}`)).status).toBe(500);
+      expect(sqlite.prepare('SELECT id FROM cards WHERE id=?').get(card.id)).toBeDefined();
+      checkStorage([key], [], [key]);
+    });
+
+    it.each(['R2 delete', 'D1 acknowledgement'])('replays a failed %s on a later upload', async failure => {
+      const { card } = await fixture();
+      const { id, key } = await upload(card.id);
+      const deletion = vi.spyOn(bucket, 'delete');
+      bucket.failDelete = failure === 'R2 delete';
+      if (!bucket.failDelete) {
+        sqlite.exec(`CREATE TRIGGER reject_ack BEFORE DELETE ON pending_file_deletes
+          BEGIN SELECT RAISE(ABORT, 'ack unavailable'); END`);
+      }
+      const path = `/api/attachments/${id}`;
+      expect((await remove(path)).status).toBe(204);
+      checkStorage([], [key], bucket.failDelete ? [key] : []);
+      bucket.failDelete = false;
+      sqlite.exec('DROP TRIGGER IF EXISTS reject_ack');
+      expect((await remove(path)).status).toBe(404);
+      expect(deletion).toHaveBeenCalledTimes(1);
+      const next = await upload(card.id);
+      expect(deletion).toHaveBeenNthCalledWith(2, [key]);
+      checkStorage([next.key], [], [next.key]);
+    });
+  });
+
   describe('card comments', () => {
     const owner = 'owner@example.invalid';
     const member = 'member@example.invalid';
