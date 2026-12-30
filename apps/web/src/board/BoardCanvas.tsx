@@ -536,9 +536,20 @@ function Lane({
           ref={drag.setActivatorNodeRef}
           {...drag.attributes}
           {...drag.listeners}
-          aria-keyshortcuts="Alt+ArrowLeft Alt+ArrowRight"
+          aria-keyshortcuts="Alt+ArrowLeft Alt+ArrowRight N"
           aria-label={'Move ' + list.title}
-          onKeyDown={(e) => keyMove(e, item, list, 0)}
+          onKeyDown={(e) => {
+            if (
+              e.key.toLowerCase() === 'n' &&
+              !e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey &&
+              !e.repeat && !e.nativeEvent.isComposing
+            ) {
+              e.preventDefault();
+              add();
+              return;
+            }
+            keyMove(e, item, list, 0);
+          }}
         >
           <GripVertical aria-hidden="true" />
           <span className="truncate">{list.title}</span>
