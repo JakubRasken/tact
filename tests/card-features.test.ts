@@ -866,6 +866,78 @@ describe('Card search, card details, and attachments', () => {
     );
   });
 
+  describe('permanent deletion on a shared board', () => {
+    const owner = 'owner@example.invalid';
+    const member = 'member@example.invalid';
+    const outsider = 'outsider@example.invalid';
+    const remove = async (actor: string, path: string) =>
+      (await request(actor, path, { method: 'DELETE' })).status;
+
+    async function sharedCard() {
+      const board = await createBoard(owner, 'Shared');
+      await addMember(owner, board.id, member);
+      const list = await createList(owner, board.id, 'Ideas');
+      const card = await createCard(owner, list.id, 'Draft');
+      const path = `/api/cards/${card.id}`;
+      const post = async (suffix: string, body: object) => {
+        const response = await request(owner, path + suffix, jsonRequest('POST', body));
+        expect(response.status).toBe(201);
+        return readJson<{ id: string }>(response);
+      };
+      const file = await uploadAttachment(owner, card.id, 'draft.txt', 'draft', 'text/plain');
+      expect(file.status).toBe(201);
+      return { board, list, path, post, file: await readJson<Attachment>(file) };
+    }
+
+    it.each(['active', 'archived'])('allows a member to delete an %s owner-created card and its contents', async (state) => {
+      const { board, list, path, post } = await sharedCard();
+      const comment = await post('/comments', { body: 'Owner comment' });
+      const group = await post('/checklists', { title: 'Review' });
+      await post('/checklist', { title: 'Read', checklistId: group.id });
+      if (state === 'archived') {
+        expect((await request(owner, path, jsonRequest('PATCH', { archived: true }))).status).toBe(204);
+      }
+      expect(await remove(outsider, path)).toBe(404);
+      expect(bucket.objects.size).toBe(1);
+      expect(sqlite.prepare('SELECT id FROM comments').get()).toEqual({ id: comment.id });
+      expect(await remove(member, path)).toBe(204);
+      for (const table of ['cards', 'comments', 'checklists', 'checklist_items', 'attachments', 'pending_file_deletes']) {
+        expect(sqlite.prepare(`SELECT * FROM ${table}`).all(), table).toEqual([]);
+      }
+      expect(bucket.objects.size).toBe(0);
+      expect(sqlite.prepare('SELECT id FROM lists').get()).toEqual({ id: list.id });
+      expect(sqlite.prepare('SELECT id FROM boards').get()).toEqual({ id: board.id });
+    });
+
+    it('allows members to delete shared details but exposes no board or list DELETE', async () => {
+      const { board, list, path, post, file } = await sharedCard();
+      const boardPath = `/api/boards/${board.id}`;
+      for (const actor of [member, owner]) {
+        expect(await remove(actor, boardPath)).toBe(404);
+        expect(await remove(actor, `/api/lists/${list.id}`)).toBe(404);
+      }
+      const label = await readJson<Label>(await request(
+        owner, boardPath + '/labels', jsonRequest('POST', { name: 'Urgent', color: '#f87462' }),
+      ));
+      expect((await request(owner, path + '/labels/' + label.id, { method: 'PUT' })).status).toBe(204);
+      const group = await post('/checklists', { title: 'Review' });
+      const item = await post('/checklist', { title: 'Read', checklistId: group.id });
+      const sibling = await post('/checklist', { title: 'Approve', checklistId: group.id });
+      for (const target of [`attachments/${file.id}`, `labels/${label.id}`, `checklist/${item.id}`, `checklists/${group.id}`]) {
+        expect(await remove(outsider, '/api/' + target)).toBe(404);
+        expect(await remove(member, '/api/' + target)).toBe(204);
+        if (target.startsWith('checklist/')) {
+          expect(sqlite.prepare('SELECT id FROM checklist_items').all()).toEqual([{ id: sibling.id }]);
+        }
+      }
+      expect((await request(owner, path)).status).toBe(200);
+      expect(bucket.objects.size).toBe(0);
+      for (const table of ['labels', 'card_labels', 'checklists', 'checklist_items', 'attachments']) {
+        expect(sqlite.prepare(`SELECT * FROM ${table}`).all(), table).toEqual([]);
+      }
+    });
+  });
+
   it('exports complete board details and independent archive states', async () => {
     const owner = 'owner@example.invalid';
     const board = await createBoard(owner, 'Export');
