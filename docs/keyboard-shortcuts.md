@@ -1,6 +1,6 @@
 # Keyboard shortcuts
 
-This reference lists the keyboard shortcuts implemented in Tact's web app, grouped by context.
+This reference lists the keyboard shortcuts implemented in Tact's web app, grouped by context. Source paths are relative to [apps/web/src](../apps/web/src/).
 
 ## Platform notes
 
@@ -8,6 +8,8 @@ This reference lists the keyboard shortcuts implemented in Tact's web app, group
 - **Reordering (`Alt + Arrow` keys)**: The handler checks `altKey`, which is **Option** (`⌥`) on macOS and **Alt** on Windows and Linux.
 
 ## Global (Workspace)
+
+The window listener in `components/Sidebar.tsx` calls `App.tsx` onOpenSearch. The drawer uses a separate window listener in `App.tsx`.
 
 Active on Overview (`/`), board routes (`/boards/:boardId`), and card routes (`/boards/:boardId/cards/:cardId`) where the workspace sidebar is mounted. Not active on `/agents`.
 
@@ -18,10 +20,13 @@ Active on Overview (`/`), board routes (`/boards/:boardId`), and card routes (`/
 
 ## Board view
 
+In `board/BoardCanvas.tsx`, Lane handles list keys and Task handles card activation. Both delegate movement to keyMove. Composer handles Escape and native form submission. The view tablist in `App.tsx` handles Left / Right to cycle views and Home / End to select the first / last view.
+
 Active in the **Board** tab on a board. **Table** and **Calendar** views do not define custom keyboard shortcuts.
 
 | Keys | Context | Action |
 | --- | --- | --- |
+| `N` | List header handle focused, without modifiers, repeat or IME composition | Open Add card in that list and focus the title |
 | `Alt + ArrowLeft` / `Alt + ArrowRight` | List header handle focused | Move the list one column left or right |
 | `Alt + ArrowUp` / `Alt + ArrowDown` | Card focused | Move the card up or down one position within its list |
 | `Alt + ArrowLeft` / `Alt + ArrowRight` | Card focused | Move the card to the adjacent visible list on the left or right |
@@ -35,6 +40,8 @@ Active in the **Board** tab on a board. **Table** and **Calendar** views do not 
 
 ## Search dialog
 
+The Modal effect in `components/Controls.tsx` focuses and selects the first input. The input onKeyDown in `components/Search.tsx` targets the first matching link.
+
 | Keys | Context | Action |
 | --- | --- | --- |
 | `ArrowDown` | Search input (when results are shown; ignored during IME composition) | Move focus to the first search result |
@@ -42,6 +49,8 @@ Active in the **Board** tab on a board. **Table** and **Calendar** views do not 
 | `Escape` | Search dialog | Close the search dialog |
 
 ## Popover menus
+
+In `components/SmokedMenu.tsx`, onKeyDown captures Escape and handleKeyDown handles navigation. Tab and Shift+Tab wrap at the panel boundaries.
 
 Applies to board actions, list actions, the **Filter** menu, and card popovers (**Add**, **Labels**, **Dates**, **Checklist**, **Members**, **Cover**, **Attachment**, and **Card actions**).
 
@@ -58,6 +67,8 @@ Applies to board actions, list actions, the **Filter** menu, and card popovers (
 
 ## Modal dialogs
 
+Modal in `components/Controls.tsx` routes native dialog cancellation to close. In `components/ArchiveDrawer.tsx`, the tablist also handles Left / Right to switch tabs, Home for cards and End for lists.
+
 Applies to **Search cards**, **Create/Edit board**, **Rename/Archive list**, **Share board / Board members**, **Archived items**, **Archived boards**, and confirmation prompts.
 
 | Keys | Context | Action |
@@ -68,6 +79,8 @@ Applies to **Search cards**, **Create/Edit board**, **Rename/Archive list**, **S
 - In **Archived items**, pressing `Escape` during the permanent-delete confirmation step returns to the archived items list instead of closing the modal.
 
 ## Card dialog
+
+In `card/CardDialog.tsx`, native dialog onCancel calls exit and the title textarea handles Enter and Escape directly. ChecklistBlock in `card/Sections.tsx` handles checklist title cancellation and form submission.
 
 | Keys | Context | Action |
 | --- | --- | --- |
@@ -82,3 +95,16 @@ Applies to **Search cards**, **Create/Edit board**, **Rename/Archive list**, **S
 - **Multi-line text fields** (card description, new comment, edit comment, and board description) insert newlines on `Enter` and do not have a `Cmd/Ctrl + Enter` submit shortcut.
 - **Inline editors without field-level `Escape`**: Card description, comments, edit checklist item, and add checklist item do not intercept `Escape`, so pressing `Escape` inside them triggers the card dialog's close handler.
 - **Agents overview (`/agents`)**: No keyboard shortcuts are implemented on this page, including `Cmd/Ctrl + K`.
+
+**Existing conflicts.** The window search listener also runs in editors and can override browser search. Alt+Left / Right can overlap browser history navigation on focused cards and handles. The movement handler checks for Alt even with extra modifiers. Avoid extending these bindings globally.
+
+## Remaining gaps, in priority order
+
+These actions already have clickable controls. No extra keys are reserved.
+
+1. **Labels and Members in card detail.** Direct access would save repeated tabbing during triage. Reuse the panel buttons in `card/CardDialog.tsx` and preserve their focus return. Leave title, comment and other editors alone.
+2. **Search result navigation.** Down only works from the input. The result links in `components/Search.tsx` have no Up / Down traversal or Up back to the query. Tab and Shift+Tab work today.
+3. **Archive the open card.** The Archive row in `card/Picker.tsx` asks for confirmation. A shortcut should open the same confirmation, never remove immediately.
+4. **Rename or archive a list.** Both live in `board/BoardCanvas.tsx` ListMenu. Keep archive behind its existing review step and scope any future binding to the focused handle.
+
+The focused quick-add and cancellation behavior is covered in [tests/shortcuts.test.ts](../tests/shortcuts.test.ts).
