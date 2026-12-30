@@ -7,6 +7,17 @@ import { boardQueryKey } from '../board/keys';
 import { Modal, Toast } from './Controls';
 import s from './ArchiveDrawer.module.css';
 
+function ArchiveError({ retry }: { retry: () => void }) {
+  return (
+    <div className={s.empty}>
+      <p role="alert">Couldn’t load the archive.</p>
+      <button type="button" className="primary" onClick={retry}>
+        Retry
+      </button>
+    </div>
+  );
+}
+
 export function ArchiveDrawer({
   boardId,
   close,
@@ -125,7 +136,7 @@ export function ArchiveDrawer({
               className={s.tab}
               onClick={() => setTab('cards')}
             >
-              Cards <span className="tabular">{cards.length}</span>
+              Cards {archived.data && <span className="tabular">{cards.length}</span>}
             </button>
             <button
               ref={listsTabRef}
@@ -138,11 +149,13 @@ export function ArchiveDrawer({
               className={s.tab}
               onClick={() => setTab('lists')}
             >
-              Lists <span className="tabular">{lists.length}</span>
+              Lists {archived.data && <span className="tabular">{lists.length}</span>}
             </button>
           </div>
 
-          {archived.isPending ? (
+          {archived.isError ? (
+            <ArchiveError retry={() => void archived.refetch()} />
+          ) : archived.isPending ? (
             <LoaderCircle
               className="spinner"
               role="status"
@@ -229,9 +242,9 @@ export function ArchiveDrawer({
         </>
       )}
 
-      {(archived.error || action.error) && (
+      {action.error && (
         <Toast
-          message={(archived.error ?? action.error)?.message ?? ''}
+          message={action.error.message}
           close={() => action.reset()}
         />
       )}
@@ -263,9 +276,13 @@ export function ArchivedBoardsModal({ close, exportBoard }: {
   const list = archived.data ?? [];
 
   return (
-    <Modal name="Archived boards" close={close}>
+    <Modal name="Archived boards" close={() => {
+      if (!restore.isPending) close();
+    }}>
       <h2>Archived boards</h2>
-      {archived.isPending ? (
+      {archived.isError ? (
+        <ArchiveError retry={() => void archived.refetch()} />
+      ) : archived.isPending ? (
         <LoaderCircle
           className="spinner"
           role="status"
@@ -307,9 +324,9 @@ export function ArchivedBoardsModal({ close, exportBoard }: {
           )}
         </div>
       )}
-      {(archived.error || restore.error) && (
+      {restore.error && (
         <Toast
-          message={(archived.error ?? restore.error)?.message ?? ''}
+          message={restore.error.message}
           close={() => restore.reset()}
         />
       )}
