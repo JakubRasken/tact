@@ -75,14 +75,7 @@ From the repository root with dependencies installed, run `npm run verify:export
 
 Board and list flags must match their own archive timestamps. Cards export only a boolean flag and may remain active inside archived lists. The check establishes internal consistency only. It cannot detect every omission from production, verify attachment bytes or prove that a restore will work.
 
-- **Manual CLI snippet (`README.md` `## Backups`):**
-  ```bash
-  umask 077
-  mkdir -p ../tact-backups
-  backup="../tact-backups/tact-$(date +%Y%m%d-%H%M%S).sql"
-  npx wrangler d1 export DB --remote --config wrangler.local.jsonc --output "$backup"
-  test -s "$backup" && sqlite3 :memory: ".read $backup" 'PRAGMA integrity_check;'
-  ```
+- **[Manual Wrangler export and restore drill](restore.md)** via `scripts/backup-d1.mjs`.
   - **Includes:** The complete D1 SQLite schema, indexes, triggers, `d1_migrations`, and every row of all 13 application tables (active and archived boards/lists/cards, comments, checklists, labels, memberships, users, and `attachments` metadata including `object_key`).
   - **Excludes:** **All R2 attachment blobs** (`ATTACHMENTS`), Worker secrets (`HELICON_TOKEN`), gitignored `wrangler.local.jsonc`, and Cloudflare Access settings. `README.md` tells operators to back up R2 separately, but **provides no concrete R2 backup command, script, or tool**.
 
@@ -111,9 +104,9 @@ Stating only what files in this repository establish, without assuming Cloudflar
 - **No scheduled Worker exports / cron triggers:**
   - Neither `wrangler.jsonc` nor `wrangler.local.jsonc.example` contains a `triggers` / `crons` block or any backup-destination binding.
   - `apps/api/src/index.ts` exports `export default app;` (a Hono HTTP `fetch` app only) and defines **no `scheduled()` handler**. Even if `wrangler.local.jsonc` declared a cron trigger, the Worker has no code to execute it.
-- **No CI or repo-managed backup jobs:** There are no `.github/workflows/` backup workflows, no backup scripts in `package.json`, and no `scripts/` directory.
+- **No CI or repo-managed backup jobs:** There are no `.github/workflows/` backup workflows, and the [D1 backup script and restore drill](restore.md) are manual.
 - **Only manual backup instructions exist in docs:**
-  - `README.md` (`## Backups`) documents a manual `wrangler d1 export` command and notes that R2 must be backed up separately.
+  - `README.md` (`## Backups`) links to the manual export procedure and notes that R2 must be backed up separately.
   - `docs/deployment.md` (Section 2 Step 5 & Section 6) instructs taking a manual `wrangler d1 export` before pending migrations and noting the UTC timestamp for `wrangler d1 time-travel restore`.
 - **What the repository does NOT prove (unknown without inspecting Jakub's live environment):**
   - Whether any `wrangler d1 export` dump has actually been run, how fresh it is, where it is stored, or whether a restore has ever been tested.
@@ -185,9 +178,9 @@ The items below are ranked by **data-loss risk** to production boards, cards, co
 
 | Rank | Gap & Risk | Cheapest Mitigation (Proposal for Jakub) |
 | --- | --- | --- |
-| **1 (Critical)** | **No automated D1 backup or tested restore.** Repo proves only a manual `wrangler d1 export` command in `README.md`. Logical corruption, a bad migration, accidental mass deletion, or D1 loss could lose all 13 tables with no proven recovery point. | Schedule a lightweight off-repo dump job (e.g., macOS `launchd`/cron on Jakub's Mac or a backup host) running `wrangler d1 export DB --remote --config wrangler.local.jsonc`, checking `sqlite3 :memory: ".read ..." "PRAGMA integrity_check;"`, keeping dated encrypted/private copies, and syncing off-machine. Confirm the live Cloudflare D1 Time Travel retention window and run one restore drill against a scratch database. |
+| **1 (Critical)** | **No automated D1 backup or tested restore.** The manual script has no schedule or recorded recovery drill. Logical corruption, a bad migration, accidental mass deletion, or D1 loss could lose all 13 tables with no proven recovery point. | Schedule a lightweight off-repo dump job (e.g., macOS `launchd`/cron on Jakub's Mac or a backup host) running `wrangler d1 export DB --remote --config wrangler.local.jsonc`, checking `sqlite3 :memory: ".read ..." "PRAGMA integrity_check;"`, keeping dated encrypted/private copies, and syncing off-machine. Confirm the live Cloudflare D1 Time Travel retention window and run one restore drill against a scratch database. |
 | **2 (Critical)** | **Zero R2 (`ATTACHMENTS`) backup path + immediate R2 blob purge.** D1 exports contain zero attachment bytes, and `DELETE /api/cards/:id` / `DELETE /api/attachments/:id` purge R2 immediately. Bucket loss or accidental delete permanently destroys uploaded files even if D1 is restored. | Add a periodic `rclone copy` / `rclone sync --backup-dir` mirror of the private R2 bucket (via R2's S3-compatible endpoint) alongside the D1 dump job so D1 and R2 backups stay aligned. *(Optional follow-up if a soft-delete grace window is wanted: add a `delete_after` timestamp to `pending_file_deletes` instead of purging R2 immediately on card/attachment delete.)* |
 | **4 (Medium-High)** | **Any board `member` can immediately hard-delete cards, labels, checklists, and other users' attachments.** `DELETE /api/cards/:id`, `DELETE /api/labels/:id`, `DELETE /api/checklists/:id`, and `DELETE /api/attachments/:id` have no undo/trash window and are not restricted to `owner` (or uploader for attachments). | Decide on guardrails (either or both): (a) require cards to be archived before `DELETE /api/cards/:id` is permitted (removing direct hard-delete from active cards), and/or restrict permanent card/label/attachment deletion to `owner` (or uploader); (b) keep current permissions and rely on Ranks 1–2 backups for recovery. |
-| **5 (Medium)** | **No documented/tested D1 + R2 paired restore runbook (and no JSON importer).** Restoring a D1 dump + R2 mirror into fresh resources has sharp edges (e.g., clearing `pending_file_deletes` so an old snapshot does not purge newer R2 files, and verifying `d1_migrations`). | Add a short, dry-run-verified D1 + R2 disaster-recovery section (tested against a local Wrangler `--persist-to` state or disposable D1/R2 pair) covering restore order and `DELETE FROM pending_file_deletes;` safety. Defer building a JSON importer unless selective single-board restore or Trello import is needed. |
+| **5 (Medium)** | **No recorded D1 + R2 paired restore drill.** Restoring a D1 dump + R2 mirror into fresh resources has sharp edges (e.g., clearing `pending_file_deletes` so an old snapshot does not purge newer R2 files, and verifying `d1_migrations`). | Run the [recovery drill](restore.md) and record results. Defer building a JSON importer unless selective single-board restore or Trello import is needed. |
 | **6 (Medium-Low)** | **Silent last-write-wins card overwrites in the browser.** `PATCH /api/cards/:id` already supports `expectedUpdatedAt` conflict checks and `apps/web/src/lib/api.ts` already allowlists the `409` message, but `CardDialog.tsx` never sends `expectedUpdatedAt` and no edit history exists. | Pass `expectedUpdatedAt: card.updatedAt` on card patches in `apps/web/src/card/CardDialog.tsx` and surface the returned `current` card on `409`, preventing silent overwrites without adding a revision-history table. |
 | **7 (Low-Medium)** | **Production config & secrets (`wrangler.local.jsonc`, `HELICON_TOKEN`, Access AUD/policy) live only locally/in Cloudflare.** If the local machine is lost during a Cloudflare outage, redeploying requires manually reconstructing bindings and Access settings. | Store a copy of `wrangler.local.jsonc` and the `HELICON_TOKEN` / Cloudflare Access config values in Jakub's password manager or encrypted personal vault (never in git). |
