@@ -79,7 +79,8 @@ function greetingFor(email?: string) {
   return name ? `${part}, ${name}` : part;
 }
 
-function downloadBoardJson(board: BoardDetail) {
+async function downloadBoardJson(id: string) {
+  const board = await api<BoardDetail>(`/boards/${id}/export`);
   const blob = new Blob([JSON.stringify(board, null, 2)], {
     type: 'application/json',
   });
@@ -102,6 +103,9 @@ function Workspace() {
   >();
   const [edit, setEdit] = useState<Edit>();
   const [error, setError] = useState('');
+  function exportBoard(id: string) {
+    void downloadBoardJson(id).catch((err: Error) => setError(err.message));
+  }
   const [view, setView] = useState<ViewMode>('board');
   const [filter, setFilter] = useState<BoardFilter>(emptyFilter);
   const menuBtnRef = useRef<HTMLButtonElement>(null);
@@ -273,7 +277,7 @@ function Workspace() {
           {
             icon: <Download />,
             label: 'Export JSON',
-            onClick: () => downloadBoardJson(item),
+            onClick: () => exportBoard(item.id),
           },
         ]}
       />
@@ -643,7 +647,7 @@ function Workspace() {
         />
       )}
       {dialog === 'archivedBoards' && (
-        <ArchivedBoardsModal close={() => setDialog(undefined)} />
+        <ArchivedBoardsModal exportBoard={exportBoard} close={() => setDialog(undefined)} />
       )}
       {dialog === 'share' && board && me.data && (
         <Share

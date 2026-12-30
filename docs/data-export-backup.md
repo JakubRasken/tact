@@ -51,29 +51,15 @@ Tact persists user data across **two Cloudflare data stores** — D1 (`DB` bindi
 
 ### 2.1 UI Action: Board Actions Menu → "Export JSON"
 
-Implemented entirely client-side in `apps/web/src/App.tsx` (`downloadBoardJson()`, lines 86–95, wired in `boardHeaderActions()`, lines 269–273).
+Board members can use **Export JSON** on a board or in **Archived boards**. Each download reads one board from `GET /api/boards/:id/export`. The response preserves the board → lists → cards structure and existing badges. It includes board members and roles, available labels, and independent `archived` flags at all three levels. A card in an archived list may itself be active.
 
-- **Mechanism:** Serializes the in-memory `BoardDetail` object fetched from `GET /api/boards/:id` (auto-paginated across `X-Next-Offset` by `api()` in `apps/web/src/lib/api.ts`) via `JSON.stringify(board, null, 2)` and downloads `<slug>.json`. Because it passes the raw `board` query result rather than `visibleBoard`, active UI filters do **not** filter the downloaded file.
-- **Scope:** Single **active** board only. Archived boards cannot be opened to trigger it, and there is no workspace-wide export.
-- **Included** (verified against `GET /api/boards/:id` in `apps/api/src/routes/boards.ts` and `boardCards()` in `apps/api/src/db/details.ts`):
-  - Board: `id`, `title`, `description`, `role` (caller's role only), `starred` (caller's star flag only).
-  - Active lists (`lists.archived_at IS NULL`): `id`, `boardId`, `title`, `position`.
-  - Active cards (`cards.archived_at IS NULL` in active lists): `id`, `listId`, `title`, `description`, `completed`, `position`, `startDate`, `dueDate`, `assigneeId`, `assigneeIds`, `coverColor`, `coverAttachmentId`, `updatedAt`.
-  - Card `badges`: `labels` (only labels applied to active cards), `assigneeEmail`, `assignees` (`{ id, email }`), and **numeric counts only** for `total` (checklist items), `done` (completed items), `comments`, and `attachments`.
-- **Excluded (this export is NOT a restorable backup):**
-  - **Comments:** Zero comment text, authors, or timestamps (only the integer `badges.comments` count).
-  - **Checklists & checklist items:** Zero checklist group titles, item titles, completion booleans, or positions (only `badges.total` and `badges.done` counts).
-  - **Attachments:** Zero attachment filenames, MIME types, sizes, uploaders, `object_key`s, or R2 file bytes (only the integer `badges.attachments` count and any `coverAttachmentId` UUID).
-  - **Archived items:** All archived lists, archived cards, and archived boards.
-  - **Board members & roles:** Full `board_members` roster, other users' roles, unassigned members, and other users' `starred` flags.
-  - **Unused board labels:** Labels defined on the board that are not currently attached to at least one active card.
-  - **Timestamps & history:** `boards.created_at`/`updated_at`, `lists.created_at`/`updated_at`, `cards.created_at`, `archived_at` values, and any edit history.
+Each card includes `comments` with bodies and authors, `checklists` for groups, `checklist` for items with their group IDs and completion states, and `attachments` with public metadata and relative download URLs. Links require access to the original Tact instance and restoration of archived parents. The JSON contains no file bytes or storage keys. Tact has no JSON importer.
 
 ### 2.2 HTTP API Endpoints
 
 Verified across every route module registered in `apps/api/src/index.ts` (`boards.ts`, `lists.ts`, `cards.ts`, `details.ts`, `attachments.ts`, `members.ts`, `search.ts`, `agents.ts`):
 
-- **No export endpoint exists.** There is no `/api/export`, `/api/boards/:id/export`, or workspace dump route, and no import route (`README.md` lists Trello import only under `## Future implementation notes`).
+- The board export returns 404 for non-members and missing boards. It has no pagination.
 - **What an authenticated client can read across existing paginated endpoints** (`readPage()` in `apps/api/src/lib/page.ts` returns `X-Next-Offset`, 100 rows/page default, 250 slots/page on `GET /api/boards/:id`):
   - `GET /api/boards` and `GET /api/boards?archived=true` (`boards.ts`) — board summaries for the caller.
   - `GET /api/boards/:id` (`boards.ts`) — active lists, active cards, badges.
@@ -81,10 +67,7 @@ Verified across every route module registered in `apps/api/src/index.ts` (`board
   - `GET /api/boards/:id/archived` (`boards.ts`) — archived lists and bare archived cards on active boards (no comments, checklists, labels, multi-assignees, or attachments).
   - `GET /api/cards/:id` (`cards.ts`, `db/details.ts`) — full `CardDetail` including `availableLabels`, `labels`, `checklists`, `checklist`, `comments`, and `attachments` metadata (`objectKey` omitted) — **active cards in active lists on active boards only** (`visibleCard()` in `apps/api/src/db/access.ts`).
   - `GET /api/attachments/:id/download` (`attachments.ts`) — raw R2 bytes — **active cards only**.
-- **Unreachable through any HTTP route without unarchiving first:**
-  - All contents of any **archived board** (`visibleBoard()` returns `404`).
-  - Comments, checklists, labels, multi-member assignments, attachment metadata, and attachment downloads of any **archived card** or any card inside an **archived list** (`visibleCard()` returns `404`).
-  - Internal fields: `attachments.object_key`, `pending_file_deletes`, `boards`/`lists`/`cards` `created_at` & `archived_at`, and other users' `starred` flags.
+- Attachment downloads require an active board, list and card.
 
 ### 2.3 Admin Scripts & CLI Export Commands
 
@@ -104,15 +87,15 @@ Verified across every route module registered in `apps/api/src/index.ts` (`board
 
 | Data / Scope | UI "Export JSON" (`App.tsx`) | Scraping Existing `/api/*` | Manual `wrangler d1 export` (`README.md`) |
 | --- | --- | --- | --- |
-| All boards in one shot | No (1 active board) | Multi-request loop | **Yes** |
+| All boards in one shot | No (1 board) | Multi-request loop | **Yes** |
 | Active boards, lists, cards | Yes (no `created_at`) | Yes (no `created_at`) | **Yes** |
-| Archived boards | **No** | Summary only (contents `404`) | **Yes** |
-| Archived lists & archived cards | **No** | Bare card fields only (no children) | **Yes** |
-| Unused board labels | **No** | Only if ≥1 active card exists (`GET /cards/:id`) | **Yes** |
-| Full `board_members` & roles | **No** (caller + assignees only) | Active boards only | **Yes** |
-| Checklists & checklist items | **No** (counts only) | Active cards only (`GET /cards/:id`) | **Yes** |
-| Comments (text, author, timestamps) | **No** (count only) | Active cards only (`GET /cards/:id`) | **Yes** |
-| Attachment metadata | **No** (count + cover ID only) | Active cards only (no `object_key`) | **Yes** (with `object_key`) |
+| Archived boards | Yes | Yes via board export | **Yes** |
+| Archived lists & archived cards | Yes | Yes via board export | **Yes** |
+| Unused board labels | Yes | Yes via board export | **Yes** |
+| Full `board_members` & roles | Yes | Yes via board export | **Yes** |
+| Checklists & checklist items | Yes | Yes via board export | **Yes** |
+| Comments (text, author, timestamps) | Yes | Yes via board export | **Yes** |
+| Attachment metadata | Yes | Yes via board export | **Yes** (with `object_key`) |
 | Attachment binary files (R2) | **No** | Active cards only (1 request/file) | **No** |
 | Activity / edit history | N/A (not stored) | N/A (not stored) | N/A (not stored) |
 
@@ -140,7 +123,7 @@ Stating only what files in this repository establish, without assuming Cloudflar
 | --- | --- |
 | **Worker deployment deleted or broken** | **Recoverable from git** via `npm run deploy` (`package.json`, `docs/deployment.md`), provided gitignored `wrangler.local.jsonc` and Worker secret `HELICON_TOKEN` are available locally or reconstructed from Cloudflare/Helicon. |
 | **D1 logical corruption or accidental deletion** | **Not automated.** Depends entirely on whether an off-repo `wrangler d1 export` exists or whether Cloudflare D1 Time Travel covers the failure window (and restoring D1 does not recover deleted R2 objects). |
-| **D1 database deleted / lost** | **Unrecoverable from repo alone.** Depends 100% on an off-repo SQL export (or partial, lossy UI JSON exports that omit comments, checklists, attachments, and archives, with no importer). |
+| **D1 database deleted / lost** | **Unrecoverable from repo alone.** Full recovery requires an off-repo SQL backup. Board JSON preserves user content but excludes storage keys and has no importer. |
 | **R2 bucket (`ATTACHMENTS`) wiped or objects deleted** | **Unrecoverable from repo alone.** No R2 backup mechanism or command is configured or scripted anywhere in the repository. |
 
 ---
@@ -152,7 +135,7 @@ Stating only what files in this repository establish, without assuming Cloudflar
 | Entity | API / UI Delete Type | Who Can Trigger | Confirmation in UI? | Immediate Cascade / Side Effects | In-App Recovery? |
 | --- | --- | --- | --- | --- | --- |
 | `users` | **None** (no endpoint) | N/A | N/A | Direct SQL `DELETE` cascades to `board_members` & `card_members`, sets `cards.assignee_id = NULL`, and fails on `NO ACTION` FKs if `comments` or `attachments` exist (`0001`–`0005`). | N/A |
-| `boards` | **Soft delete (archive) only** (`PATCH /api/boards/:id` `{ archived: true }`, `apps/api/src/routes/boards.ts`) | Board `owner` | Yes (`Editor.tsx`) | Sets `boards.archived_at` only; child rows and R2 files stay intact but return `404`. **No `DELETE /api/boards/:id` route exists.** | **Yes** (`POST /api/boards/:id/restore`, owner-only). |
+| `boards` | **Soft delete (archive) only** (`PATCH /api/boards/:id` `{ archived: true }`, `apps/api/src/routes/boards.ts`) | Board `owner` | Yes (`Editor.tsx`) | Sets `boards.archived_at` only; child rows remain exportable and direct file downloads return `404`. **No `DELETE /api/boards/:id` route exists.** | **Yes** (`POST /api/boards/:id/restore`, owner-only). |
 | `board_members` | **Hard delete** (`DELETE /api/boards/:boardId/members/:userId`, `apps/api/src/routes/members.ts`) | Board `owner` or self (blocked with `409` for last owner by `keep_owner_on_leave`, `0004_sharing.sql`) | Yes (`Share.tsx`) | Triggers `clear_assignments` (`0003`) & `clear_card_members` (`0005`) permanently clear the user's card assignments across **active and archived** cards on that board; per-board `starred` is lost. `comments` and `attachments` authorship is **preserved**. | **No** (re-inviting does not restore prior card assignments or star state). |
 | `lists` | **Soft delete (archive) only** (`PATCH /api/lists/:id` `{ archived: true }`, `apps/api/src/routes/lists.ts`) | Any active board `member` or `owner` | Yes (`Editor.tsx`) | Sets `lists.archived_at` only; child cards and R2 files stay intact. (`POST /api/lists/:id/archive-cards` also soft-archives all active cards in a list.) **No `DELETE /api/lists/:id` route exists.** | **Yes** (`POST /api/lists/:id/restore`, any board member). |
 | `cards` | **Soft delete (archive) AND hard delete** (`PATCH /api/cards/:id` `{ archived: true }`, `cards.ts`; `DELETE /api/cards/:id`, `attachments.ts`) | Any active board `member` or `owner` | Yes (`Picker.tsx`, `ArchiveDrawer.tsx`) | Soft archive keeps all children and R2 files intact. **Hard delete (`DELETE /api/cards/:id`)** works on active and archived cards (when parent list & board are active; returns `404` if parent list is archived) and cascades to all card children + immediately purges R2 blobs via `queue_attachment_cleanup` + `await cleanup()`. | Archive: **Yes** (`POST /api/cards/:id/restore`, also restores archived parent list).<br>Hard delete: **No.** |
@@ -201,7 +184,6 @@ The items below are ranked by **data-loss risk** to production boards, cards, co
 | --- | --- | --- |
 | **1 (Critical)** | **No automated D1 backup or tested restore.** Repo proves only a manual `wrangler d1 export` command in `README.md`. Logical corruption, a bad migration, accidental mass deletion, or D1 loss could lose all 13 tables with no proven recovery point. | Schedule a lightweight off-repo dump job (e.g., macOS `launchd`/cron on Jakub's Mac or a backup host) running `wrangler d1 export DB --remote --config wrangler.local.jsonc`, checking `sqlite3 :memory: ".read ..." "PRAGMA integrity_check;"`, keeping dated encrypted/private copies, and syncing off-machine. Confirm the live Cloudflare D1 Time Travel retention window and run one restore drill against a scratch database. |
 | **2 (Critical)** | **Zero R2 (`ATTACHMENTS`) backup path + immediate R2 blob purge.** D1 exports contain zero attachment bytes, and `DELETE /api/cards/:id` / `DELETE /api/attachments/:id` purge R2 immediately. Bucket loss or accidental delete permanently destroys uploaded files even if D1 is restored. | Add a periodic `rclone copy` / `rclone sync --backup-dir` mirror of the private R2 bucket (via R2's S3-compatible endpoint) alongside the D1 dump job so D1 and R2 backups stay aligned. *(Optional follow-up if a soft-delete grace window is wanted: add a `delete_after` timestamp to `pending_file_deletes` instead of purging R2 immediately on card/attachment delete.)* |
-| **3 (High)** | **"Export JSON" UI action is silently lossy.** `downloadBoardJson()` (`apps/web/src/App.tsx`) looks like a board backup but drops **all** comment bodies, checklist groups/items, attachment metadata/files, archived lists/cards, unused labels, and member roles (exporting only counts for comments/checklists/attachments). | Add a dedicated read-only API endpoint (e.g., `GET /api/boards/:id/export`, plus an optional all-boards export if desired) that queries D1 for complete board data (including comments, checklists, unused labels, members, attachment metadata, and archived items) and wire the UI's **Export JSON** button to it — or relabel the existing UI button clearly as a summary export until a full endpoint is approved. |
 | **4 (Medium-High)** | **Any board `member` can immediately hard-delete cards, labels, checklists, and other users' attachments.** `DELETE /api/cards/:id`, `DELETE /api/labels/:id`, `DELETE /api/checklists/:id`, and `DELETE /api/attachments/:id` have no undo/trash window and are not restricted to `owner` (or uploader for attachments). | Decide on guardrails (either or both): (a) require cards to be archived before `DELETE /api/cards/:id` is permitted (removing direct hard-delete from active cards), and/or restrict permanent card/label/attachment deletion to `owner` (or uploader); (b) keep current permissions and rely on Ranks 1–2 backups for recovery. |
 | **5 (Medium)** | **No documented/tested D1 + R2 paired restore runbook (and no JSON importer).** Restoring a D1 dump + R2 mirror into fresh resources has sharp edges (e.g., clearing `pending_file_deletes` so an old snapshot does not purge newer R2 files, and verifying `d1_migrations`). | Add a short, dry-run-verified D1 + R2 disaster-recovery section (tested against a local Wrangler `--persist-to` state or disposable D1/R2 pair) covering restore order and `DELETE FROM pending_file_deletes;` safety. Defer building a JSON importer unless selective single-board restore or Trello import is needed. |
 | **6 (Medium-Low)** | **Silent last-write-wins card overwrites in the browser.** `PATCH /api/cards/:id` already supports `expectedUpdatedAt` conflict checks and `apps/web/src/lib/api.ts` already allowlists the `409` message, but `CardDialog.tsx` never sends `expectedUpdatedAt` and no edit history exists. | Pass `expectedUpdatedAt: card.updatedAt` on card patches in `apps/web/src/card/CardDialog.tsx` and surface the returned `current` card on `409`, preventing silent overwrites without adding a revision-history table. |
