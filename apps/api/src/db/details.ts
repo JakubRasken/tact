@@ -255,9 +255,14 @@ export async function boardExport(db: Db, boardId: string, userId: string) {
     .where(and(eq(boards.id, boardId), eq(boardMembers.userId, userId)));
   if (!board) return;
 
-  const cardIds = db.select({ id: cards.id }).from(cards)
-    .innerJoin(lists, eq(lists.id, cards.listId))
-    .where(eq(lists.boardId, boardId));
+  const rows = await boardCards(db, boardId, 'all');
+  // Reuse the authorized cards across all four detail queries. Bound the JSON
+  // parameter (1,000 UUIDs ≈ 39 KB) without truncating larger exports.
+  const cardIds = rows.length <= 1000
+    ? sql`(select value from json_each(${JSON.stringify(rows.map(card => card.id))}))`
+    : db.select({ id: cards.id }).from(cards)
+        .innerJoin(lists, eq(lists.id, cards.listId))
+        .where(eq(lists.boardId, boardId));
   const [columns, groups, items, discussion, files, availableLabels, members] = await db.batch([
     db.select().from(lists).where(eq(lists.boardId, boardId))
       .orderBy(asc(lists.position), asc(lists.id)),
@@ -284,7 +289,6 @@ export async function boardExport(db: Db, boardId: string, userId: string) {
     ...publicAttachment(file),
     url: `/api/attachments/${file.id}/download`,
   })));
-  const rows = await boardCards(db, boardId, 'all');
   const byList = new Map<string, typeof rows>();
   for (const row of rows) {
     const bucket = byList.get(row.listId) ?? [];
