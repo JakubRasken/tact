@@ -26,7 +26,8 @@ function hub(token: string, path: string, method: 'GET' | 'POST') {
   return fetch('https://helicon.jakubrasken.com' + path, {
     method,
     headers: { Authorization: 'Bearer ' + token },
-    redirect: 'error',
+    // This Workers compatibility date rejects 'error'. Callers reject 3xx via response.ok.
+    redirect: 'manual',
     signal: AbortSignal.timeout(10000),
   });
 }
