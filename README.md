@@ -195,17 +195,8 @@ For the full verified deploy sequence, D1 migration inventory and dependency mat
 
 ## Backups
 
-[Export D1](https://developers.cloudflare.com/d1/best-practices/import-export-data/) outside the repository. Treat the SQL file as private. On macOS or Linux, run these commands from the repository root. The optional SQLite check restores the export in memory and should print `ok`.
-
-```bash
-umask 077
-mkdir -p ../tact-backups
-backup="../tact-backups/tact-$(date +%Y%m%d-%H%M%S).sql"
-npx wrangler d1 export DB --remote --config wrangler.local.jsonc --output "$backup"
-test -s "$backup" && sqlite3 :memory: ".read $backup" 'PRAGMA integrity_check;'
-```
-
-Back up the private R2 bucket separately with your chosen object-storage backup tooling, so D1 data and attachment objects can be restored independently. Keep both backups private and test restores periodically.
+Follow the [D1 backup and restore runbook](docs/restore.md). Preview with
+`node scripts/backup-d1.mjs`. Back up private R2 attachment bytes separately.
 
 ## Future implementation notes
 
