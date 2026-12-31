@@ -402,14 +402,12 @@ describe('Tact API', () => {
     }
   });
 
-  it('keeps GET statement budgets on a populated 200-card board', async () => {
-    const email = 'reader@example.com';
-    const board = await createBoard(email, 'Budget');
+  function populateBoard(listCount: number, cardsPerList: number) {
     sqlite.exec(`
-      WITH RECURSIVE seq(n) AS (VALUES(1) UNION ALL SELECT n+1 FROM seq WHERE n<10)
+      WITH RECURSIVE seq(n) AS (VALUES(1) UNION ALL SELECT n+1 FROM seq WHERE n<${listCount})
       INSERT INTO lists(id,board_id,title,position,created_at,updated_at)
         SELECT 'l'||n,id,'List '||n,n,created_at,updated_at FROM boards,seq;
-      WITH RECURSIVE seq(n) AS (VALUES(1) UNION ALL SELECT n+1 FROM seq WHERE n<20)
+      WITH RECURSIVE seq(n) AS (VALUES(1) UNION ALL SELECT n+1 FROM seq WHERE n<${cardsPerList})
       INSERT INTO cards(id,list_id,title,description,position,created_at,updated_at)
         SELECT id||'-'||n,id,'Task '||n,'',n,created_at,updated_at FROM lists,seq;
       INSERT INTO labels SELECT 'tag',id,'Priority','red' FROM boards;
@@ -423,6 +421,81 @@ describe('Tact API', () => {
         SELECT cards.id||'-'||n,cards.id,users.id,'Note',cards.created_at
         FROM cards,users,(SELECT 1 n UNION ALL SELECT 2);
     `);
+  }
+
+  it('pages a 1,000-card board without losing cards or truncating the export', async () => {
+    const email = 'reader@example.com';
+    const board = await createBoard(email, 'Scale');
+    populateBoard(20, 50);
+    sqlite.exec(`
+      UPDATE cards SET archived_at = updated_at WHERE position > 44;
+      WITH RECURSIVE seq(n) AS (VALUES(1) UNION ALL SELECT n+1 FROM seq WHERE n<103)
+      INSERT INTO comments(id,card_id,user_id,body,created_at)
+        SELECT 'note'||n,'l1-1',id,'Discussion',created_at FROM users,seq;
+    `);
+    const path = '/api/boards/' + board.id;
+    const ids = (start: number, count: number) => Array.from({ length: 20 }, (_, i) =>
+      Array.from({ length: count }, (_, j) => `l${i + 1}-${start + j}`)).flat();
+    const active = ids(1, 44);
+    const statements = vi.spyOn(sqlite, 'prepare');
+    async function page<T>(url: string, budget: number, next: number | null) {
+      statements.mockClear();
+      const start = performance.now();
+      const response = await request(email, url);
+      const body = await response.text();
+      const ms = performance.now() - start;
+      const queries = statements.mock.calls.length;
+      if (process.env.TACT_SCALE_REPORT) {
+        console.info(url, { queries, bytes: Buffer.byteLength(body), ms });
+      }
+      expect(response.status, url).toBe(200);
+      expect(queries, url).toBeLessThanOrEqual(budget);
+      expect(response.headers.get('X-Next-Offset')).toBe(next?.toString() ?? null);
+      return JSON.parse(body) as T;
+    }
+
+    for (const offset of [0, 250, 500, 750]) {
+      const data = await page<BoardDetail>(path + '?offset=' + offset, 6, offset < 750 ? offset + 250 : null);
+      const cards = data.lists.flatMap(list => list.cards);
+      expect(cards.map(card => card.id)).toEqual(active.slice(offset, offset + 250));
+      expect(cards.every(card => card.badges?.total === 3 && card.badges.labels.length === 1)).toBe(true);
+    }
+    for (let offset = 0; offset < active.length; offset += 50) {
+      const data = await page<SearchBody>('/api/search?q=Task&offset=' + offset, 2, null);
+      expect(data.results.map(card => card.id)).toEqual(active.slice(offset, offset + 50));
+      expect(data.nextOffset).toBe(offset + 50 < active.length ? offset + 50 : null);
+    }
+
+    type Archive = { cards: { id: string }[] };
+    const archive = await page<Archive>(path + '/archived', 4, 100);
+    const tail = await page<Archive>(path + '/archived?offset=100', 4, null);
+    expect(archive.cards).toHaveLength(100);
+    expect([...archive.cards, ...tail.cards].map(card => card.id).sort()).toEqual(ids(45, 6).sort());
+    const first = await page<CardDetailBody>('/api/cards/l1-1', 9, 100);
+    const last = await page<CardDetailBody>('/api/cards/l1-1?offset=100', 9, null);
+    expect(first.comments).toHaveLength(100);
+    expect(new Set([...first.comments, ...last.comments].map(c => c.id)).size).toBe(105);
+
+    type Snapshot = NonNullable<Awaited<ReturnType<typeof boardExport>>>;
+    const snapshot = await page<Snapshot>(path + '/export', 12, null);
+    expect(snapshot.lists).toHaveLength(20);
+    const cards = snapshot.lists.flatMap(list => list.cards);
+    expect(cards.map(card => card.id)).toEqual(ids(1, 50));
+    expect(cards.filter(card => card.archived).map(card => card.id)).toEqual(ids(45, 6));
+    for (const card of cards) {
+      expect(card.badges.labels).toHaveLength(1);
+      expect(card.checklists).toHaveLength(1);
+      expect(card.checklist).toHaveLength(3);
+      expect(card.comments).toHaveLength(card.id === 'l1-1' ? 105 : 2);
+      expect(card.comments.every(comment => comment.cardId === card.id)).toBe(true);
+    }
+    statements.mockRestore();
+  });
+
+  it('keeps GET statement budgets on a populated 200-card board', async () => {
+    const email = 'reader@example.com';
+    const board = await createBoard(email, 'Budget');
+    populateBoard(10, 20);
 
     // Each execution prepares one SQLite statement, including each batch entry.
     const statements = vi.spyOn(sqlite, 'prepare');
