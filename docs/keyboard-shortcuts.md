@@ -4,14 +4,14 @@ This reference lists the keyboard shortcuts implemented in Tact's web app, group
 
 ## Platform notes
 
-- **Search (`Cmd/Ctrl + K`)**: The handler checks `metaKey || ctrlKey` with `key.toLowerCase() === 'k'`, so either **Cmd** (`⌘`) or **Ctrl** works on macOS, Windows, and Linux. The sidebar button and tooltip always display `⌘K`.
+- **Search (`Cmd/Ctrl + K`)**: The handler checks `metaKey || ctrlKey` with `key.toLowerCase() === 'k'` (without excluding `shiftKey`, `altKey`, `repeat`, or IME composition), so either **Cmd** (`⌘`) or **Ctrl** works on macOS, Windows, and Linux. The sidebar pill badge displays `⌘K`, and both sidebar search button tooltips show `⌘K / Ctrl+K`.
 - **Reordering (`Alt + Arrow` keys)**: The handler checks `altKey`, which is **Option** (`⌥`) on macOS and **Alt** on Windows and Linux.
 
 ## Global (Workspace)
 
 The window listener in `components/Sidebar.tsx` calls `App.tsx` onOpenSearch. The drawer uses a separate window listener in `App.tsx`.
 
-Active on Overview (`/`), board routes (`/boards/:boardId`), and card routes (`/boards/:boardId/cards/:cardId`) where the workspace sidebar is mounted. Not active on `/agents`.
+Active on Overview (`/`), board routes (`/boards/:boardId`), and card routes (`/boards/:boardId/cards/:cardId`) where the workspace sidebar is mounted. Not active on `/agents` or on the unauthenticated **Sign in** screen.
 
 | Keys | Context | Action |
 | --- | --- | --- |
@@ -22,20 +22,22 @@ Active on Overview (`/`), board routes (`/boards/:boardId`), and card routes (`/
 
 In `board/BoardCanvas.tsx`, Lane handles list keys and Task handles card activation. Both delegate movement to keyMove. Composer handles Escape and native form submission. The view tablist in `App.tsx` handles Left / Right to cycle views and Home / End to select the first / last view.
 
-Active in the **Board** tab on a board. **Table** and **Calendar** views do not define custom keyboard shortcuts.
+Active on a board. The view tab switcher works across **Board**, **Table**, and **Calendar** tabs; card/list reordering and quick-add shortcuts are active in the **Board** tab only. **Table** and **Calendar** content views do not define custom keyboard shortcuts (their card links/buttons use native browser activation).
 
 | Keys | Context | Action |
 | --- | --- | --- |
+| `ArrowLeft` / `ArrowRight` | Board view tab (`Board`, `Table`, `Calendar`) focused | Switch to the previous or next board view (wraps around) |
+| `Home` / `End` | Board view tab focused | Switch to the first (`Board`) or last (`Calendar`) view |
 | `N` | List header handle focused, without modifiers, repeat or IME composition | Open Add card in that list and focus the title |
 | `Alt + ArrowLeft` / `Alt + ArrowRight` | List header handle focused | Move the list one column left or right |
-| `Alt + ArrowUp` / `Alt + ArrowDown` | Card focused | Move the card up or down one position within its list |
-| `Alt + ArrowLeft` / `Alt + ArrowRight` | Card focused | Move the card to the adjacent visible list on the left or right |
+| `Alt + ArrowUp` / `Alt + ArrowDown` | Card tile (or its inner complete button) focused | Move the card up or down one position within its list |
+| `Alt + ArrowLeft` / `Alt + ArrowRight` | Card tile (or its inner complete button) focused | Move the card to the adjacent visible list on the left or right |
 | `Enter` or `Space` | Card tile focused (not its inner complete button) | Open the card details dialog |
 | `Enter` | Inline **Add card** or **Add list** input | Create the card or list |
-| `Escape` | Inline **Add card** or **Add list** composer | Cancel and close the composer |
+| `Escape` | Inline **Add card** or **Add list** composer | Cancel and close the composer (not blocked while a create request is pending) |
 
 - On macOS, use **Option** (`⌥`) for `Alt`.
-- `Alt + ArrowUp` and `Alt + ArrowDown` do not move lists.
+- `Alt + ArrowUp` and `Alt + ArrowDown` do not move lists (the handler still calls `preventDefault()`).
 - Keyboard reordering is blocked while another move request is in progress.
 
 ## Search dialog
@@ -60,6 +62,7 @@ Applies to board actions, list actions, the **Filter** menu, and card popovers (
 | `ArrowUp` | Top-level menu rows | Move focus to the previous enabled row (wraps to last) |
 | `Home` | Top-level menu rows | Move focus to the first enabled row |
 | `End` | Top-level menu rows | Move focus to the last enabled row |
+| `Tab` / `Shift + Tab` | Inside an open popover menu | Move focus forward/backward within the menu (wraps at panel boundaries) |
 | `Escape` | Anywhere while menu is open | Close the menu and return focus to its trigger button |
 
 - `ArrowDown`, `ArrowUp`, `Home`, and `End` are ignored when focus is inside an input, textarea, or expanded submenu body.
@@ -73,10 +76,13 @@ Applies to **Search cards**, **Create/Edit board**, **Rename/Archive list**, **S
 
 | Keys | Context | Action |
 | --- | --- | --- |
-| `Escape` | Open modal dialog | Close the modal (ignored while a save/action is pending in board/list editor, share/members, or archived items) |
+| `Escape` | Open modal dialog | Close the modal (ignored while a save/action is pending in board/list editor, share/members, archived items, or archived boards) |
+| `ArrowLeft` / `ArrowRight` | **Archived items** tab (`Cards` / `Lists`) focused | Switch between the `Cards` and `Lists` tabs |
+| `Home` / `End` | **Archived items** tab focused | Switch to `Cards` (`Home`) or `Lists` (`End`) |
 | `Enter` | Single-line form input (e.g. board/list title, member email) | Submit the form |
 
 - In **Archived items**, pressing `Escape` during the permanent-delete confirmation step returns to the archived items list instead of closing the modal.
+- In **Share board / Board members**, pressing `Escape` during the role-change, remove, or leave confirmation step closes the entire modal.
 
 ## Card dialog
 
@@ -84,19 +90,19 @@ In `card/CardDialog.tsx`, native dialog onCancel calls exit and the title textar
 
 | Keys | Context | Action |
 | --- | --- | --- |
-| `Escape` | Card dialog | Close the topmost layer: confirmation prompt → open card popover → card dialog (ignored while a mutation is pending) |
-| `Enter` | Editing card title (ignored during IME composition) | Save the card title and exit edit mode |
+| `Escape` | Card dialog | Close the topmost layer: inline card/checklist title edit → confirmation prompt → open card popover → card dialog (closing the card dialog itself is ignored while a mutation is pending; popovers and confirmation prompts still dismiss) |
+| `Enter` | Editing card title (ignored during IME composition; `Shift + Enter` also saves) | Save the card title and exit edit mode |
 | `Escape` | Editing card title | Discard unsaved title edits and exit edit mode |
-| `Enter` | Editing checklist title or other single-line inline forms (add/edit checklist item, add checklist, create/edit label, copy card) | Submit the form |
+| `Enter` | Editing checklist title or other single-line inline/popover forms (add/edit checklist item, add checklist, create/edit label, copy card, and dates) | Submit the form |
 | `Escape` | Editing checklist title | Discard unsaved checklist title edits and exit edit mode |
 
 ## Notes and limitations
 
 - **Multi-line text fields** (card description, new comment, edit comment, and board description) insert newlines on `Enter` and do not have a `Cmd/Ctrl + Enter` submit shortcut.
-- **Inline editors without field-level `Escape`**: Card description, comments, edit checklist item, and add checklist item do not intercept `Escape`, so pressing `Escape` inside them triggers the card dialog's close handler.
-- **Agents overview (`/agents`)**: No keyboard shortcuts are implemented on this page, including `Cmd/Ctrl + K`.
+- **Inline editors without field-level `Escape`**: Card description, comments, edit checklist item, and add checklist item do not intercept `Escape`, so pressing `Escape` inside them triggers the card dialog's close handler. Inside the **Labels** popover's create/edit label sub-form, `Escape` closes the entire popover rather than returning to the label list.
+- **Agents overview (`/agents`) and Sign in**: No custom keyboard shortcuts are implemented on `/agents` (including `Cmd/Ctrl + K`). The unauthenticated **Sign in** screen (`Login.tsx`) supports only native `Enter` submission on the password form.
 
-**Existing conflicts.** The window search listener also runs in editors and can override browser search. Alt+Left / Right can overlap browser history navigation on focused cards and handles. The movement handler checks for Alt even with extra modifiers. Avoid extending these bindings globally.
+**Existing conflicts.** The window search listener also runs in editors and can override browser search, and checks `metaKey || ctrlKey` even with extra modifiers. Alt+Left / Right can overlap browser history navigation on focused cards and handles. The movement handler checks for Alt even with extra modifiers. Avoid extending these bindings globally.
 
 ## Remaining gaps, in priority order
 
@@ -107,4 +113,4 @@ These actions already have clickable controls. No extra keys are reserved.
 3. **Archive the open card.** The Archive row in `card/Picker.tsx` asks for confirmation. A shortcut should open the same confirmation, never remove immediately.
 4. **Rename or archive a list.** Both live in `board/BoardCanvas.tsx` ListMenu. Keep archive behind its existing review step and scope any future binding to the focused handle.
 
-The focused quick-add and cancellation behavior is covered in [tests/shortcuts.test.ts](../tests/shortcuts.test.ts).
+The focused quick-add and cancellation behavior is covered in [tests/shortcuts.test.ts](../tests/shortcuts.test.ts). For the full handler-by-handler inventory and copy/docs consistency audit, see [docs/keyboard-shortcuts-audit.md](keyboard-shortcuts-audit.md).
