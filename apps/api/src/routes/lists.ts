@@ -38,7 +38,7 @@ import {
 import type { AppEnv } from '../env';
 import { apiError } from '../errors';
 import { missing, readJson, validationError } from '../lib/http';
-import { applyRebalance, computePlacement, planInsertion } from '../lib/order';
+import { applyRebalance, computePlacement, nextPositionSql, planInsertion } from '../lib/order';
 
 export const listRoutes = new Hono<AppEnv>();
 
@@ -61,8 +61,8 @@ listRoutes.post('/boards/:boardId/lists', async (c) => {
   if (!board) return c.json(apiError('NOT_FOUND', 'Board not found.'), 404);
 
   // Read the tail in the INSERT so simultaneous appends cannot pick the same slot.
-  const tail = db
-    .select({ value: sql<number>`coalesce(max(${lists.position}), 0)` })
+  const nextPosition = db
+    .select({ value: nextPositionSql(lists.position) })
     .from(lists)
     .where(and(eq(lists.boardId, boardId), isNull(lists.archivedAt)));
 
@@ -72,7 +72,7 @@ listRoutes.post('/boards/:boardId/lists', async (c) => {
   const [inserted] = await db
     .insert(lists)
     .select(sql`
-      SELECT ${id}, ${boardId}, ${parsed.data.title}, (${tail}) + ${POSITION_STEP},
+      SELECT ${id}, ${boardId}, ${parsed.data.title}, (${nextPosition}),
              ${now}, ${now}, NULL
       WHERE EXISTS ${visibleBoardQuery(db, boardId, user.id)}
     `)

@@ -4,7 +4,13 @@ export function positionBetween(
   previous: number | null,
   next: number | null,
 ): number {
-  if (next === null) return (previous ?? 0) + POSITION_STEP;
+  if (next === null) {
+    const tail = previous ?? 0;
+    const appended = tail + POSITION_STEP;
+    // At 2^63 the fixed step can round away. Keep in sync with nextPositionSql.
+    if (appended > tail) return appended;
+    return Math.min(Number.MAX_VALUE, tail + Math.abs(tail) * Number.EPSILON);
+  }
   if (previous === null) return next > 0 ? next / 2 : next - POSITION_STEP;
   return previous + (next - previous) / 2;
 }

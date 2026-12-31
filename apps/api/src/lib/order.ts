@@ -1,4 +1,13 @@
+import { sql, type SQLWrapper } from 'drizzle-orm';
 import { needsRebalance, positionBetween, POSITION_STEP } from '@tact/shared';
+
+// Mirror positionBetween(tail, null) without reading the tail outside INSERT.
+export function nextPositionSql(column: SQLWrapper) {
+  const tail = sql`coalesce(max(${column}), 0)`;
+  return sql<number>`CASE WHEN ${tail} + ${POSITION_STEP} > ${tail}
+    THEN ${tail} + ${POSITION_STEP}
+    ELSE min(${Number.MAX_VALUE}, ${tail} + abs(${tail}) * ${Number.EPSILON}) END`;
+}
 
 interface Sibling {
   id: string;
