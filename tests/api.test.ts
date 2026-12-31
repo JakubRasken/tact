@@ -1244,6 +1244,91 @@ describe('Tact API', () => {
     expect(restoredBoards.map((b) => b.id)).toContain(b1.id);
   });
 
+  it('keeps checklist progress consistent across edits, archive and restore', async () => {
+    const owner = 'owner@example.invalid';
+    const board = await createBoard(owner, 'Progress');
+    const active = await createList(owner, board.id, 'Active');
+    const other = await createList(owner, board.id, 'Other');
+    const empty = await createCard(owner, active.id, 'Probe empty');
+    const mixed = await createCard(owner, active.id, 'Probe mixed');
+    const complete = await createCard(owner, active.id, 'Probe complete');
+    const open = await createCard(owner, other.id, 'Probe open');
+
+    async function add(card: CardBody, kind: 'checklists' | 'checklist', checklistId?: string) {
+      const res = await request(owner, `/api/cards/${card.id}/${kind}`,
+        jsonRequest('POST', { title: kind === 'checklists' ? 'Tasks' : 'Task', checklistId }));
+      expect(res.status).toBe(201);
+      return (await readJson<{ id: string }>(res)).id;
+    }
+    async function patch(path: string, body: Row, status: number) {
+      expect((await request(owner, '/api/' + path, jsonRequest('PATCH', body))).status).toBe(status);
+    }
+    const emptyGroup = await add(empty, 'checklists');
+    const group = await add(mixed, 'checklists');
+    await add(mixed, 'checklist');
+    const finished = await add(complete, 'checklist');
+    await patch('checklist/' + finished, { completed: true }, 200);
+    await add(open, 'checklist', await add(open, 'checklists'));
+
+    type Items = { checklist: { completed: boolean }[] };
+    type Payload<T> = { lists: { cards: T[] }[] };
+    type Summary = { id: string; badges: { done: number; total: number } };
+    async function get<T>(path: string) {
+      const res = await request(owner, '/api/' + path);
+      expect(res.status).toBe(200);
+      return readJson<T>(res);
+    }
+    async function verify(done: number, total: number, archived = false) {
+      const expected = new Map([
+        [empty.id, { done: 0, total: 0 }],
+        [mixed.id, { done, total }],
+        [complete.id, { done: 1, total: 1 }],
+        [open.id, { done: 0, total: 1 }],
+      ]);
+      const visible = archived ? [empty.id, mixed.id] : [...expected.keys()];
+      const path = 'boards/' + board.id;
+      const cards = (await get<Payload<Summary>>(path)).lists.flatMap(l => l.cards);
+      const exported = (await get<Payload<Summary & Items>>(path + '/export')).lists.flatMap(l => l.cards);
+      const { results } = await get<SearchBody>('search?q=Probe');
+      expect(cards.map(c => c.id).sort()).toEqual([...visible].sort());
+      expect(results.map(c => c.id).sort()).toEqual([...visible].sort());
+      expect(exported.map(c => c.id).sort()).toEqual([...expected.keys()].sort());
+      for (const card of [...cards, ...exported])
+        expect(card.badges).toMatchObject(expected.get(card.id)!);
+
+      function checkItems(id: string, { checklist }: Items) {
+        expect({ done: checklist.filter(i => i.completed).length, total: checklist.length })
+          .toEqual(expected.get(id));
+      }
+      for (const card of exported) checkItems(card.id, card);
+      // Search links to detail and carries no checklist fields itself.
+      for (const { id } of results) {
+        const detail = await get<Items & { checklists: { id: string }[] }>('cards/' + id);
+        checkItems(id, detail);
+        if (id === empty.id) expect(detail.checklists.map(g => g.id)).toEqual([emptyGroup]);
+      }
+      if (archived) {
+        for (const { id } of [complete, open])
+          expect((await request(owner, '/api/cards/' + id)).status).toBe(404);
+      }
+    }
+
+    await verify(0, 1);
+    const item = 'checklist/' + await add(mixed, 'checklist', group);
+    await verify(0, 2);
+    await patch(item, { completed: true }, 200);
+    await verify(1, 2);
+    await patch('cards/' + complete.id, { archived: true }, 204);
+    await patch('lists/' + other.id, { archived: true }, 204);
+    await verify(1, 2, true);
+    for (const path of ['cards/' + complete.id, 'lists/' + other.id])
+      expect((await request(owner, '/api/' + path + '/restore', { method: 'POST' })).status).toBe(200);
+    await verify(1, 2);
+    expect((await request(owner, '/api/' + item, { method: 'DELETE' })).status).toBe(204);
+    await patch(item, { completed: false }, 404);
+    await verify(0, 1);
+  });
+
   it('uses a covering index for completed checklist badge counts', () => {
     const plan = sqlite.prepare(
       'EXPLAIN QUERY PLAN SELECT count(*) FROM checklist_items ci WHERE ci.card_id = ? AND ci.completed = 1',
