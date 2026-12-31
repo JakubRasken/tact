@@ -10,7 +10,7 @@ import {
   lists,
   pendingFileDeletes,
 } from '../db/schema';
-import { visibleCard } from '../db/access';
+import { visibleBoard, visibleCard } from '../db/access';
 import { publicAttachment } from '../db/details';
 import type { Db } from '../db/client';
 import type { AppEnv } from '../env';
@@ -180,8 +180,10 @@ async function authorizedAttachment(c: Ctx, id: string) {
     .select()
     .from(attachments)
     .where(eq(attachments.id, id));
-  if (!file || !(await visibleCard(db, file.cardId, user.id))) return;
-  return { db, file };
+  if (!file) return;
+  const card = await visibleCard(db, file.cardId, user.id);
+  if (!card) return;
+  return { db, file, user, boardId: card.boardId };
 }
 
 attachmentRoutes.get('/attachments/:id/download', async (c) => {
@@ -245,6 +247,12 @@ attachmentRoutes.get('/attachments/:id/preview', async (c) => {
 attachmentRoutes.delete('/attachments/:id', async (c) => {
   const found = await authorizedAttachment(c, c.req.param('id'));
   if (!found) return missing(c);
+  if (found.file.userId !== found.user.id) {
+    const board = await visibleBoard(found.db, found.boardId, found.user.id);
+    if (!board) return missing(c);
+    if (board.role !== 'owner')
+      return c.json(apiError('FORBIDDEN', 'Only the uploader or a board owner can delete this attachment.'), 403);
+  }
   await found.db.batch([
     found.db
       .update(cards)
