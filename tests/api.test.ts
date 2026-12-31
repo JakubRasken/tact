@@ -2339,6 +2339,35 @@ describe('read page boundaries', () => {
     }
   });
 
+  it('pages a legacy assignee exactly once across the 100-member boundary', async () => {
+    const board = await createBoard(owner, 'B');
+    const list = await createList(owner, board.id, 'L');
+    const card = await createCard(owner, list.id, 'C');
+    const path = '/api/cards/' + card.id;
+    const add = (key: string) => {
+      sqlite.prepare("INSERT INTO users VALUES (?,?,'t')").run(key, key + '@example.test');
+      sqlite.prepare("INSERT INTO board_members(board_id,user_id,role,created_at) VALUES (?,?,'member','t')").run(board.id, key);
+    };
+    add(id(100));
+    sqlite.prepare('UPDATE cards SET assignee_id=? WHERE id=?').run(id(100), card.id);
+    const read = async (suffix = '') => {
+      const res = await request(owner, path + suffix);
+      const data = await readJson<{ assigneeIds: string[] }>(res);
+      return data.assigneeIds;
+    };
+    expect(await read()).toEqual([id(100)]);
+    for (const key of ids(100).reverse()) {
+      add(key);
+      sqlite.prepare('INSERT INTO card_members VALUES (?,?)').run(card.id, key);
+    }
+    for (const dualWritten of [false, true]) {
+      if (dualWritten)
+        sqlite.prepare('INSERT INTO card_members VALUES (?,?)').run(card.id, id(100));
+      expect(await read()).toEqual(ids(100));
+      expect(await read('?offset=100')).toEqual([id(100)]);
+    }
+  });
+
   it.each([0, 99, 100, 101])('pages %i tied card detail rows without losing selections', async count => {
     const user = await me(owner);
     const board = await createBoard(owner, 'B');
