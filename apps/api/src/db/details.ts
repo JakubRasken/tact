@@ -71,6 +71,13 @@ export async function cardDetail(
   boardId: string,
   page: Page,
 ): Promise<CardDetail> {
+  // Include legacy-only assignments before paging, deduplicating dual writes.
+  const assignments = db.select({ userId: cardMembers.userId }).from(cardMembers)
+    .where(eq(cardMembers.cardId, row.id));
+  const assigned = row.assigneeId
+    ? assignments.union(db.select({ userId: users.id }).from(users)
+        .where(eq(users.id, row.assigneeId))).orderBy(sql`1`)
+    : assignments.orderBy(asc(cardMembers.userId));
   const [
     members,
     labelRows,
@@ -94,12 +101,7 @@ export async function cardDetail(
       .where(eq(labels.boardId, boardId))
       .orderBy(asc(labels.name), asc(labels.id))
       .limit(page.limit).offset(page.offset),
-    db
-      .select({ userId: cardMembers.userId })
-      .from(cardMembers)
-      .where(eq(cardMembers.cardId, row.id))
-      .orderBy(asc(cardMembers.userId))
-      .limit(page.limit).offset(page.offset),
+    assigned.limit(page.limit).offset(page.offset),
     db
       .select()
       .from(checklists)
@@ -128,13 +130,10 @@ export async function cardDetail(
   ]);
 
   const visibleLabels = page.take(labelRows);
-  const assigneeSet = new Set<string>(page.take(assignedRows).map((r) => r.userId));
-  if (!page.offset && row.assigneeId) assigneeSet.add(row.assigneeId);
-
   return {
     ...toCard(row),
     members: page.take(members),
-    assigneeIds: Array.from(assigneeSet),
+    assigneeIds: page.take(assignedRows).map((r) => r.userId),
     availableLabels: visibleLabels.map(({ label }) => label),
     labels: visibleLabels.filter(({ selected }) => selected !== null).map(({ label }) => label),
     checklists: page.take(checklistGroups),
@@ -162,10 +161,13 @@ export async function boardCards(db: Db, boardId: string, ids: string[] | 'all')
       .select({
         card: cards,
         assigneeEmail: users.email,
-        total: sql<number>`(select count(*) from checklist_items ci where ci.card_id = ${cards.id})`,
-        done: sql<number>`(select count(*) from checklist_items ci where ci.card_id = ${cards.id} and ci.completed = 1)`,
-        attachments: sql<number>`(select count(*) from attachments a where a.card_id = ${cards.id})`,
-        comments: sql<number>`(select count(*) from comments co where co.card_id = ${cards.id})`,
+        // Exports already load these collections. Avoid four extra scans per card.
+        ...(ids === 'all' ? {} : {
+          total: sql<number>`(select count(*) from checklist_items ci where ci.card_id = ${cards.id})`,
+          done: sql<number>`(select count(*) from checklist_items ci where ci.card_id = ${cards.id} and ci.completed = 1)`,
+          attachments: sql<number>`(select count(*) from attachments a where a.card_id = ${cards.id})`,
+          comments: sql<number>`(select count(*) from comments co where co.card_id = ${cards.id})`,
+        }),
       })
       .from(cards)
       .innerJoin(lists, eq(lists.id, cards.listId))
@@ -218,6 +220,10 @@ export async function boardCards(db: Db, boardId: string, ids: string[] | 'all')
       ...(ids === 'all' ? { archived: card.archivedAt !== null } : {}),
       assigneeIds: assignees.map((m) => m.id),
       badges: {
+        total: 0,
+        done: 0,
+        comments: 0,
+        attachments: 0,
         ...counts,
         labels: groupedLabels.get(card.id) ?? [],
         assignees,
@@ -293,13 +299,25 @@ export async function boardExport(db: Db, boardId: string, userId: string) {
     lists: columns.map(list => ({
       ...list,
       archived: list.archivedAt !== null,
-      cards: (byList.get(list.id) ?? []).map(card => ({
-        ...card,
-        checklists: checklistsByCard.get(card.id) ?? [],
-        checklist: itemsByCard.get(card.id) ?? [],
-        comments: commentsByCard.get(card.id) ?? [],
-        attachments: filesByCard.get(card.id) ?? [],
-      })),
+      cards: (byList.get(list.id) ?? []).map(card => {
+        const checklist = itemsByCard.get(card.id) ?? [];
+        const discussion = commentsByCard.get(card.id) ?? [];
+        const files = filesByCard.get(card.id) ?? [];
+        return {
+          ...card,
+          badges: {
+            ...card.badges,
+            total: checklist.length,
+            done: checklist.filter(item => item.completed).length,
+            comments: discussion.length,
+            attachments: files.length,
+          },
+          checklists: checklistsByCard.get(card.id) ?? [],
+          checklist,
+          comments: discussion,
+          attachments: files,
+        };
+      }),
     })),
   };
 }
