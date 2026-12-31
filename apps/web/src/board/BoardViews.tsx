@@ -1,3 +1,4 @@
+import { cardTitle } from '../board/description';
 import { calendarCards, tableRows } from './selectors';
 import { useMemo, useState } from 'react';
 import type { BoardDetail, Card } from '@tact/shared';
@@ -59,7 +60,7 @@ export function BoardTableView({
                         <button
                           type="button"
                           className={s.checkBtn}
-                          aria-label={`Mark ${card.title} complete`}
+                          aria-label={`Mark ${cardTitle(card)} complete`}
                           aria-pressed={card.completed}
                           onClick={(e) => {
                             e.stopPropagation();
@@ -89,7 +90,7 @@ export function BoardTableView({
                           onOpenCard(card.id);
                         }}
                       >
-                        {card.title}
+                        {cardTitle(card)}
                       </button>
                     </div>
                   </td>
@@ -242,7 +243,7 @@ export function BoardCalendarView({ board, onOpenCard }: ViewProps) {
                     }
                     onClick={() => onOpenCard(card.id)}
                   >
-                    <span className="truncate">{card.title}</span>
+                    <span className="truncate">{cardTitle(card)}</span>
                   </button>
                 ))}
               </div>

@@ -135,7 +135,7 @@ describe('Accessibility roles, labels, and focus styles', () => {
     expect(views).toContain('aria-label={`${board.title} cards`}');
     expect(views).toContain('<th scope="col">Card</th>');
     expect(views).toContain('className={`${s.cardTitleBtn} truncate`}');
-    expect(views).toContain('aria-label={`Mark ${card.title} complete`}');
+    expect(views).toContain('aria-label={`Mark ${cardTitle(card)} complete`}');
     expect(views).toContain('<h2 aria-live="polite">');
   });
 
@@ -192,12 +192,12 @@ describe('Accessibility roles, labels, and focus styles', () => {
     expect(agents).toContain('aria-valuenow={pct}');
     expect(agents).toContain('aria-valuemin={0}');
     expect(agents).toContain('aria-valuemax={100}');
-    expect(agents).toContain('<h4>{t.title}</h4>');
+    expect(agents).toContain('<h4>{title}</h4>');
     expect(agents).toContain('aria-label={r.name}');
     expect(agents).toContain('aria-label={label}');
-    expect(agents).toContain('aria-label={`Approve ${t.title}`}');
+    expect(agents).toContain('aria-label={`Approve ${title}`}');
     expect(agents).toContain(
-      'aria-label={`View PR for ${t.title} (opens in new tab)`}',
+      'aria-label={`View PR for ${title} (opens in new tab)`}',
     );
   });
 });

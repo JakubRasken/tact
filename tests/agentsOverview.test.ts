@@ -585,3 +585,23 @@ it('keeps reported diff counts including zero without inventing missing stats', 
   expect(tasks[1]).toMatchObject({ additions: 0, deletions: 7 });
   expect(tasks[2].additions).toBeUndefined();
 });
+
+it('shows task context and safe summary fallbacks in the board and details', () => {
+  const task = {
+    id: 'one', repo: 'team/project', agent: 'codex', risk: 'medium',
+    status: 'done', created_at: at, claimed_at: at, updated_at: at, completed_at: at,
+    pr_url: 'https://github.com/team/project/pull/42', prompt: 'private instructions',
+  };
+  const html = renderAgents(OverviewSchema.parse({
+    generated_at: at, runners: [],
+    tasks: [
+      { ...task, title: 'Restore queue', description: 'Keep pending tasks' },
+      { ...task, id: 'two', title: ' ', prompt_summary: 'Check approval flow' },
+      { ...task, id: 'three' },
+    ],
+  }));
+  for (const value of ['Restore queue', 'Keep pending tasks', 'Check approval flow',
+    'Task three', 'team/project', 'codex', 'medium', 'done', 'Created', 'Updated',
+    'Claimed', 'Completed', at, task.pr_url]) expect(html).toContain(value);
+  expect(html).not.toContain('private instructions');
+});
