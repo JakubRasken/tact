@@ -5,6 +5,8 @@ import { fileURLToPath } from 'node:url';
 import { getTableConfig } from 'drizzle-orm/sqlite-core';
 import * as schema from '../apps/api/src/db/schema';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { BoardDetail } from '@tact/shared';
+import type { boardExport } from '../apps/api/src/db/details';
 import type { Env } from '../apps/api/src/env';
 import app from '../apps/api/src/index';
 
@@ -378,6 +380,102 @@ describe('Tact API', () => {
   afterEach(() => {
     beforeCardUpdate = undefined;
     sqlite.close();
+  });
+
+  it('proxies the agents overview without D1 statements', async () => {
+    const statements = vi.spyOn(sqlite, 'prepare');
+    const email = 'owner@example.com';
+    const hub = vi.spyOn(globalThis, 'fetch').mockResolvedValue(Response.json({
+      tasks: [], runners: [], generated_at: new Date().toISOString(),
+    }));
+    try {
+      const response = await app.request('http://localhost/api/agents/overview', {}, {
+        ...developmentEnv(email), HELICON_OWNER_EMAIL: email, HELICON_TOKEN: 'fixture',
+      });
+      expect(response.status).toBe(200);
+      expect(hub).toHaveBeenCalledOnce();
+      expect(statements).not.toHaveBeenCalled();
+    } finally {
+      hub.mockRestore();
+      statements.mockRestore();
+    }
+  });
+
+  it('keeps GET statement budgets on a populated 200-card board', async () => {
+    const email = 'reader@example.com';
+    const board = await createBoard(email, 'Budget');
+    sqlite.exec(`
+      WITH RECURSIVE seq(n) AS (VALUES(1) UNION ALL SELECT n+1 FROM seq WHERE n<10)
+      INSERT INTO lists(id,board_id,title,position,created_at,updated_at)
+        SELECT 'l'||n,id,'List '||n,n,created_at,updated_at FROM boards,seq;
+      WITH RECURSIVE seq(n) AS (VALUES(1) UNION ALL SELECT n+1 FROM seq WHERE n<20)
+      INSERT INTO cards(id,list_id,title,description,position,created_at,updated_at)
+        SELECT id||'-'||n,id,'Task '||n,'',n,created_at,updated_at FROM lists,seq;
+      INSERT INTO labels SELECT 'tag',id,'Priority','red' FROM boards;
+      INSERT INTO card_labels SELECT id,'tag' FROM cards;
+      INSERT INTO card_members SELECT cards.id,users.id FROM cards,users;
+      INSERT INTO checklists SELECT 'g'||id,id,'Steps',1 FROM cards;
+      INSERT INTO checklist_items(id,card_id,title,position,completed,checklist_id)
+        SELECT card_id||'-'||n,card_id,'Step',n,n=1,id FROM checklists,
+          (SELECT 1 n UNION ALL SELECT 2 UNION ALL SELECT 3);
+      INSERT INTO comments(id,card_id,user_id,body,created_at)
+        SELECT cards.id||'-'||n,cards.id,users.id,'Note',cards.created_at
+        FROM cards,users,(SELECT 1 n UNION ALL SELECT 2);
+    `);
+
+    // Each execution prepares one SQLite statement, including each batch entry.
+    const statements = vi.spyOn(sqlite, 'prepare');
+    type Snapshot = NonNullable<Awaited<ReturnType<typeof boardExport>>>;
+    async function get<T>(path: string, budget: number) {
+      statements.mockClear();
+      const response = await request(email, '/api/' + path);
+      expect(response.status, path).toBe(200);
+      expect.soft(statements.mock.calls.length, path).toBeLessThanOrEqual(budget);
+      return readJson<T>(response);
+    }
+
+    expect(await get<BoardBody[]>('boards', 2)).toHaveLength(1);
+    const path = 'boards/' + board.id;
+    const load = await get<BoardDetail>(path, 6);
+    expect(load.lists).toHaveLength(10);
+    for (const list of load.lists) {
+      expect(list.cards).toHaveLength(20);
+      for (const card of list.cards) {
+        expect(card.badges).toMatchObject({ total: 3, done: 1, comments: 2 });
+      }
+    }
+    expect((await get<SearchBody>('search?q=Task', 2)).results).toHaveLength(50);
+    expect((await get<CardDetailBody>('cards/l1-1', 9)).comments).toHaveLength(2);
+    const exported = await get<Snapshot>(path + '/export', 12);
+    expect(exported.lists).toHaveLength(10);
+    // Statement count alone misses repeated scans inside IN subqueries.
+    expect(statements.mock.calls.filter(([sql]) => sql.includes('json_each'))).toHaveLength(4);
+    for (const list of exported.lists) {
+      expect(list.cards).toHaveLength(20);
+      for (const card of list.cards) {
+        expect(card.checklists).toHaveLength(1);
+        expect(card.checklist).toHaveLength(3);
+        expect(card.comments).toHaveLength(2);
+        expect(card.comments.every((comment: CommentBody) => comment.cardId === card.id)).toBe(true);
+      }
+    }
+
+    // Above the JSON threshold, keep the full export including archived cards.
+    sqlite.exec(`
+      WITH RECURSIVE seq(n) AS (VALUES(1) UNION ALL SELECT n+1 FROM seq WHERE n<801)
+      INSERT INTO cards(id,list_id,title,description,position,created_at,updated_at,archived_at)
+        SELECT 'extra'||n,id,'Old','',20+n,created_at,updated_at,updated_at
+        FROM lists,seq WHERE id='l1';
+      INSERT INTO comments(id,card_id,user_id,body,created_at)
+        SELECT 'last','extra801',id,'Archived note',created_at FROM users;
+    `);
+    const large = await get<Snapshot>(path + '/export', 12);
+    expect(statements.mock.calls.some(([sql]) => sql.includes('json_each'))).toBe(false);
+    expect(large.lists[0].cards).toHaveLength(821);
+    expect(large.lists[0].cards.at(-1)).toMatchObject({
+      id: 'extra801', archived: true, comments: [{ body: 'Archived note' }],
+    });
+    statements.mockRestore();
   });
 
   // docs/roles-and-permissions.md §2.1–2.9. Paths follow apps/api/src/routes/*.ts.
