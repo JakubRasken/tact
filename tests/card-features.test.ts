@@ -1085,6 +1085,7 @@ describe('Card search, card details, and attachments', () => {
       const timestamps = (table: 'boards' | 'lists' | 'cards', id: string) =>
         sqlite.prepare(`SELECT created_at AS createdAt, updated_at AS updatedAt, archived_at AS archivedAt
           FROM ${table} WHERE id=?`).get(id)!;
+      expect(data.formatVersion).toBe(1);
       expect(data.omissions).toEqual({
         attachmentBytes: expect.any(String),
         otherMemberStars: expect.any(String),
@@ -1146,6 +1147,15 @@ describe('Card search, card details, and attachments', () => {
     // With no importer, compare two reads of the unchanged archived board.
     // Every JSON value (including IDs and timestamps) and array order must match.
     const archivedExport = await snapshot();
+    // Pin the wire shape independently of generated IDs and timestamps.
+    // This fixture includes both archived and active rows, plus an empty list.
+    function shape(value: unknown): unknown {
+      if (value === null) return null;
+      if (Array.isArray(value)) return value.map(shape);
+      if (typeof value !== 'object') return typeof value;
+      return Object.fromEntries(Object.entries(value).map(([key, child]) => [key, shape(child)]));
+    }
+    expect(shape(archivedExport)).toMatchSnapshot('board JSON v1');
     expect(await snapshot()).toStrictEqual(archivedExport);
     const restore = (resource: string) => request(owner, resource + '/restore', { method: 'POST' });
     expect((await restore(path)).status).toBe(404);

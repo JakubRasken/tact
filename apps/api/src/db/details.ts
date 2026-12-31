@@ -307,6 +307,7 @@ export async function boardExport(db: Db, boardId: string, userId: string) {
   }
   return {
     ...board,
+    formatVersion: 1,
     omissions: {
       attachmentBytes: 'Metadata only. Download files separately.',
       otherMemberStars: 'Only the requesting member’s star is included.',
