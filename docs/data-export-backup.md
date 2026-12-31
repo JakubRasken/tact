@@ -53,7 +53,7 @@ Tact persists user data across **two Cloudflare data stores** — D1 (`DB` bindi
 
 Board members can use **Export JSON** on a board or in **Archived boards**. Each download reads one board from `GET /api/boards/:id/export`. The response preserves the board → lists → cards structure and existing badges. It includes board members and roles, available labels, and independent `archived` flags at all three levels. A card in an archived list may itself be active.
 
-Each card includes `comments` with bodies and authors, `checklists` for groups, `checklist` for items with their group IDs and completion states, and `attachments` with public metadata and relative download URLs. Links require access to the original Tact instance and restoration of archived parents. The JSON contains no file bytes or storage keys. Tact has no JSON importer.
+Each card includes `comments` with bodies and authors, `checklists` for groups, `checklist` for items with their group IDs and completion states, and `attachments` with metadata, stored R2 `objectKey` values and relative download URLs. Links require access to the original Tact instance and restoration of archived parents. The export preserves board, list and card timestamps and membership creation times. Each card’s `cardMemberIds` records the exact assignment links before merging the legacy `assigneeId` into `assigneeIds`. The top-level `omissions` identifies excluded data, including file bytes. Tact has no JSON importer.
 
 ### 2.2 HTTP API Endpoints
 
@@ -126,7 +126,7 @@ Stating only what files in this repository establish, without assuming Cloudflar
 | --- | --- |
 | **Worker deployment deleted or broken** | **Recoverable from git** via `npm run deploy` (`package.json`, `docs/deployment.md`), provided gitignored `wrangler.local.jsonc` and Worker secret `HELICON_TOKEN` are available locally or reconstructed from Cloudflare/Helicon. |
 | **D1 logical corruption or accidental deletion** | **Not automated.** Depends entirely on whether an off-repo `wrangler d1 export` exists or whether Cloudflare D1 Time Travel covers the failure window (and restoring D1 does not recover deleted R2 objects). |
-| **D1 database deleted / lost** | **Unrecoverable from repo alone.** Full recovery requires an off-repo SQL backup. Board JSON preserves user content but excludes storage keys and has no importer. |
+| **D1 database deleted / lost** | **Unrecoverable from repo alone.** Full recovery requires an off-repo SQL backup. Board JSON preserves user content but excludes file bytes and has no importer. |
 | **R2 bucket (`ATTACHMENTS`) wiped or objects deleted** | **Unrecoverable from repo alone.** No R2 backup mechanism or command is configured or scripted anywhere in the repository. |
 
 ---

@@ -46,7 +46,7 @@ Implemented in `apps/api/src/routes/attachments.ts`:
 | --- | --- | --- | --- |
 | Attachment ID (`id`) | `attachments.id` (`TEXT PK`, UUID v4) | Embedded in key suffix (`cards/<cardId>/<id>`) | Returned in `Attachment.id`; used in `/api/attachments/:id/*` URLs |
 | Parent card (`cardId`) | `attachments.card_id` (`FK -> cards(id) ON DELETE CASCADE`) | Embedded in key prefix (`cards/<cardId>/<id>`) | Returned in `Attachment.cardId` |
-| Object key (`objectKey`) | `attachments.object_key` (`TEXT NOT NULL UNIQUE`) | Is the R2 object key | **Never returned** (`publicAttachment()` in `apps/api/src/db/details.ts` strips it) |
+| Object key (`objectKey`) | `attachments.object_key` (`TEXT NOT NULL UNIQUE`) | Is the R2 object key | Only returned in the board JSON export |
 | Filename (`filename`) | `attachments.filename` (sanitized; original raw name discarded) | **No** | Returned in `Attachment.filename`, used in `Content-Disposition`, rendered in `apps/web/src/card/Sections.tsx` |
 | Content / MIME type (`contentType`) | `attachments.content_type` (normalized & image-verified) | `customMetadata.verifiedType` = verified MIME; `httpMetadata.contentType` = always `'application/octet-stream'` | Returned in `Attachment.contentType`; gates `/preview` and cover eligibility (`SAFE_IMAGE_TYPES`) |
 | Byte size (`size`) | `attachments.size` (`INTEGER`, from uploaded `File.size`) | Native R2 `object.size` (used for `Content-Length` on serve) | Returned in `Attachment.size`; formatted as KB/MB in `apps/web/src/card/Sections.tsx` |

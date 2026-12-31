@@ -56,10 +56,10 @@ Implemented in `apps/api/src/routes/boards.ts` → `boardExport()` and `boardCar
 
 - Accessible to any current board `owner` or `member` for **both active and archived boards** (`404` for non-members/missing boards); unpaginated.
 - **No export wrapper/versioning:** returns a bare board object with no `formatVersion` or `exportedAt` field. No `BoardExportSchema` exists in `packages/shared/src/index.ts` (`apps/web/src/App.tsx` currently types the fetch loosely as `BoardDetail`).
-- **Silent export omissions already lost before import even begins:**
-  1. **Attachment file bytes and R2 `objectKey`:** Only public metadata + relative `url` (`/api/attachments/<id>/download`) are exported. Fetching that URL requires live auth to the original Tact instance **and** active (unarchived) board, list, and card ([docs/attachment-lifecycle.md](attachment-lifecycle.md#14-serving-authorization--url-expiry)).
+- **Export boundaries:**
+  1. **Attachment file bytes:** The export includes the stored R2 `objectKey` and relative `url` (`/api/attachments/<id>/download`) are exported. Fetching that URL requires live auth to the original Tact instance **and** active (unarchived) board, list, and card ([docs/attachment-lifecycle.md](attachment-lifecycle.md#14-serving-authorization--url-expiry)).
   2. **Attachment uploader `email`:** `attachments[]` exports `userId` (UUID) without joining `users`. If the uploader is no longer in `members[]` (and did not comment on a card), their email cannot be recovered from the export JSON.
-  3. **Omitted timestamps:** `boards.createdAt`, `boards.updatedAt`, `board_members.createdAt`, `cards.createdAt` (used by `POST /api/lists/:id/sort` `{ by: "newest" | "oldest" }`), and `cards.archivedAt` (used to order `GET /api/boards/:id/archived`) are not selected/returned by `boardExport()` / `toCard()`.
+  3. **Preserved timestamps:** `boards.createdAt`, `boards.updatedAt`, `board_members.createdAt`, `cards.createdAt` (used by `POST /api/lists/:id/sort` `{ by: "newest" | "oldest" }`), and `cards.archivedAt` (used to order `GET /api/boards/:id/archived`) are included in the export.
   4. **Other members' `starred` flags:** Only the exporting user's `board_members.starred` boolean is exported.
 
 ### 2.2 Field-by-Field Round-Trip Matrix
@@ -97,7 +97,7 @@ Columns below evaluate **replaying an export JSON through Tact's current REST AP
 | `position` | `cards.position` (float64) | **Relative order only** | Remapped to `1024, 2048, ...` when created in exported `(position ASC, id ASC)` order. |
 | `assigneeId`, `assigneeIds` | `cards.assigneeId`, `card_members` | **Yes** (members only) | Remapped via `oldUserId -> newUserId` and replayed with `PUT /api/cards/:cardId/members/:userId` (auto-syncs legacy `assigneeId`). Fails with `400` if user is not in `board_members`. |
 | `coverAttachmentId` | `cards.coverAttachmentId` | **Only if image bytes re-uploaded** | Remapped to new attachment UUID and set via `PATCH /api/cards/:id` **only after** uploading verified image bytes. Lost (`null`) on metadata-only replay. |
-| `updatedAt` | `cards.updatedAt` | **No** | Overwritten with server `now` (and bumped on each subsequent patch). *(Note: `cards.createdAt` and `cards.archivedAt` are not in the export at all.)* |
+| `createdAt`, `updatedAt`, `archivedAt` | `cards.*` | **No** | Overwritten with server `now` (and bumped on each subsequent patch). |
 | `archived` | `card.archivedAt !== null` | **Yes** (after card children) | Replayable via final `PATCH /api/cards/:id` `{ archived: true }` after labels, assignees, checklists, comments, and attachments are populated. |
 | `badges` (`labels`, `assigneeEmail`, `assignees`, `total`, `done`, `comments`, `attachments`) | Computed in `boardCards()` | **Derived / read-only** | `badges.labels[].id` is the **only** place in the export JSON that records which labels are attached to a card (cards have no top-level `labelIds` array!). Importer must read `card.badges.labels` and call `PUT /api/cards/:cardId/labels/:newLabelId`. All count fields and `assignees` mirror other exported structures. |
 | **Checklist groups (`checklists[]`)** | `boardExport()` | | |
