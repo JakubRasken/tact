@@ -10,14 +10,14 @@ For full HTTP request/response shapes and validation rules, see [docs/api-refere
 
 Tact enforces authorization in two layers:
 
-1. **Authentication gate (`authMiddleware`)** — Mounted on every `/api/*` route in `apps/api/src/index.ts` and implemented in `apps/api/src/auth.ts`. Production and non-loopback requests require a verified Cloudflare Access RS256 JWT (`Cf-Access-Jwt-Assertion`) matching `ACCESS_TEAM_DOMAIN`, `ACCESS_AUD`, and `Cf-Access-Authenticated-User-Email`. Local development (`APP_ENV=development` on a loopback host: `localhost`, `127.0.0.1`, `::1`, or `0:0:0:0:0:0:0:1`) uses `DEV_USER_EMAIL` exclusively and ignores client identity headers. Any failure returns `401 UNAUTHORIZED`.
+1. **Authentication gate (`authMiddleware`)** — Mounted on every `/api/*` route except `POST /api/auth/login` in `apps/api/src/index.ts`, and implemented in `apps/api/src/auth.ts` and `apps/api/src/session.ts`. Production and non-loopback requests require a valid `__Host-tact` session cookie matching an unexpired digest in D1 `owner_sessions`, bound to the single configured `OWNER_EMAIL` and `OWNER_PASSWORD_HASH` (fixed 12-hour lifetime; rotating either binding invalidates existing sessions). Cloudflare Access headers are ignored. Local development (`APP_ENV=development` on a loopback host: `localhost`, `127.0.0.1`, `::1`, or `0:0:0:0:0:0:0:1`) uses `DEV_USER_EMAIL` exclusively and ignores client identity headers. Any failure returns `401 UNAUTHORIZED`.
 2. **Resource & role authorization** — Enforced per route in `apps/api/src/routes/*.ts` using visibility helpers in `apps/api/src/db/access.ts`, board-role checks (`board_members.role`), actor-identity checks (`comments.user_id`, `user.id === userId`), environment-identity checks (`HELICON_OWNER_EMAIL`), and SQLite triggers (`apps/api/migrations/0004_sharing.sql`).
 
 ### Defined Roles & Principals
 
 | Principal | Where Defined / Checked | Scope & Semantics |
 | --- | --- | --- |
-| **Unauthenticated** | `apps/api/src/auth.ts`, `apps/api/src/index.ts` | Rejected with `401 UNAUTHORIZED` on every `/api/*` route. Static SPA assets (`/`, `/boards/*`, `/agents`) are served by Workers Static Assets (`wrangler.jsonc`) and gated externally by Cloudflare Access in production. |
+| **Unauthenticated** | `apps/api/src/auth.ts`, `apps/api/src/session.ts`, `apps/api/src/index.ts` | Rejected with `401 UNAUTHORIZED` on every `/api/*` route except `POST /api/auth/login` (which accepts the owner password on same-origin JSON requests to establish a 12-hour `__Host-tact` session). Static SPA assets (`/`, `/boards/*`, `/agents`) are served publicly by Workers Static Assets (`wrangler.jsonc`); on any `401` from `/api/*`, the SPA renders the **Sign in** screen (`apps/web/src/Login.tsx`). |
 | **Authenticated non-member (Outsider)** | `apps/api/src/db/access.ts` (no row in `board_members` for target `board_id`) | Signed-in user (`users` row auto-provisioned via `getOrCreateUser` in `apps/api/src/db/users.ts`). Can access self-scoped endpoints (`/api/me`, `/api/boards`, `/api/search`) and create new boards. Any request targeting a foreign board or its descendants fails closed with **`404 NOT_FOUND`** (never `403`) to prevent ID probing. |
 | **Board `member`** | `RoleSchema` (`packages/shared/src/index.ts`), `boardMembers.role` (`apps/api/src/db/schema.ts`) | Collaborator on a specific board. Has full read/write/destructive access to lists, cards, assignments, labels, checklists, attachments (direct deletion limited to own uploads), comments (posting, plus editing/deleting own), archived items, per-board star preference, viewing the member list, and leaving the board. Cannot edit/archive/restore the board or manage other members (`403 FORBIDDEN`). |
 | **Board `owner`** | `RoleSchema` (`packages/shared/src/index.ts`), `boardMembers.role` (`apps/api/src/db/schema.ts`), `apps/api/migrations/0004_sharing.sql` | Administrator of a specific board (board creators start as `owner`; multiple co-owners are supported). Has all `member` capabilities plus editing/archiving/restoring the board and adding/promoting/demoting/removing members. Subject to DB triggers preventing removal or demotion of the board's last owner (`409 CONFLICT`). **Does not** have override permission to edit or delete another user's comment (`403 FORBIDDEN`). |
@@ -26,7 +26,9 @@ Tact enforces authorization in two layers:
 
 ### Status-Code Conventions for Authorization
 
-- **`401 UNAUTHORIZED`** — Missing or invalid identity in `authMiddleware` (`apps/api/src/auth.ts`).
+> **Single-owner production sign-in:** Tact's app login (`apps/api/src/session.ts`) authenticates only the single configured `OWNER_EMAIL`. The board-level `owner`, `member`, and outsider roles below remain enforced in the API and D1 schema (and are exercised in tests and local `DEV_USER_EMAIL` dev), even though other invited emails cannot sign in independently in production.
+
+- **`401 UNAUTHORIZED`** — Missing, invalid, or expired session in `authMiddleware` (`apps/api/src/auth.ts`, `apps/api/src/session.ts`), or wrong password on `POST /api/auth/login`.
 - **`403 FORBIDDEN`** — Caller is authenticated and (for board/comment routes) has visibility of the resource, but lacks the required role or identity: non-owner board edit/archive/restore or member admin, non-author comment edit/delete, or non-`HELICON_OWNER_EMAIL` `/api/agents/*` access (also used by `POST /api/agents/tasks/:id/approve` when `Content-Type` is not `application/json`).
 - **`404 NOT_FOUND`** — Resource does not exist, caller is not a member of its board, or the resource / an ancestor (board or list) is archived when an active ancestor is required.
 - **`409 CONFLICT`** — Last-owner protection triggered on demotion or leave (`keep_owner_on_role_change` / `keep_owner_on_leave` in `apps/api/migrations/0004_sharing.sql`), duplicate membership, or cross-board move/copy.
@@ -40,7 +42,7 @@ Legend: **Allow** = permitted by API (success HTTP status shown); **401 / 403 / 
 
 ### Mutation audit against main at `069fd65`
 
-Each mutation row cites the handler for all signed-in columns. Every unauthenticated cell follows `apps/api/src/index.ts:35-36,48-55` and `apps/api/src/auth.ts:97-111`. For visibility checks, combine the row with `apps/api/src/db/access.ts:7-32` (board), `:34-51` (list) or `:53-71` (card). These require membership and active ancestors, with no role distinction. Restore and permanent card deletion use the inline joins cited below. Only `owner` and `member` exist (`packages/shared/src/index.ts:33`, `apps/api/src/db/schema.ts:38`). There is no viewer or guest. Last-owner restrictions come from `apps/api/migrations/0004_sharing.sql:6-27`.
+Each mutation row cites the handler for all signed-in columns. Every unauthenticated cell (except `POST /api/auth/login`, mounted before `authMiddleware`) follows `apps/api/src/index.ts` (`app.use('/api/*', authMiddleware)`) and `apps/api/src/auth.ts` (`authMiddleware`). For visibility checks, combine the row with `apps/api/src/db/access.ts:7-32` (board), `:34-51` (list) or `:53-71` (card). These require membership and active ancestors, with no role distinction. Restore and permanent card deletion use the inline joins cited below. Only `owner` and `member` exist (`packages/shared/src/index.ts:33`, `apps/api/src/db/schema.ts:38`). There is no viewer or guest. Last-owner restrictions come from `apps/api/migrations/0004_sharing.sql:6-27`.
 
 **Permanent deletion compared with owner-or-author policy**
 
@@ -55,6 +57,8 @@ Each mutation row cites the handler for all signed-in columns. Every unauthentic
 
 | Action | Endpoint | Unauth | Outsider (Signed-in) | Board `member` | Board `owner` | Enforcing File(s) |
 | --- | --- | --- | --- | --- | --- | --- |
+| Sign in as configured owner | `POST /api/auth/login` | Allow (`204` with owner password + same-origin JSON; `401` wrong password; `403` bad origin/`Content-Type`; `429` rate limit; `503` unconfigured) | Allow (`204` with owner password) | Allow (`204` with owner password) | Allow (`204` with owner password) | `apps/api/src/index.ts`, `apps/api/src/session.ts` |
+| Sign out (revoke session & expire cookie) | `POST /api/auth/logout` | `401` | Allow (`204`; `403` bad origin) | Allow (`204`; `403` bad origin) | Allow (`204`; `403` bad origin) | `apps/api/src/index.ts`, `apps/api/src/auth.ts`, `apps/api/src/session.ts` |
 | Load own account (auto-provisions `users` row) | `GET /api/me` | `401` | Allow (`200`) | Allow (`200`) | Allow (`200`) | `apps/api/src/auth.ts`, `apps/api/src/index.ts`, `apps/api/src/db/users.ts` |
 | List own active boards | `GET /api/boards` | `401` | Own boards only (`200`) | Includes board (`200`) | Includes board (`200`) | `apps/api/src/routes/boards.ts` |
 | List own archived boards | `GET /api/boards?archived=true` | `401` | Own archived boards (`200`) | Includes archived board with `role: "member"` (`200`) | Includes archived board with `role: "owner"` (`200`) | `apps/api/src/routes/boards.ts` |

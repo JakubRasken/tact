@@ -1,6 +1,6 @@
 # Tact HTTP API Reference
 
-This reference documents every HTTP route served by the Tact Worker (`apps/api/src/index.ts`) under `/api`, along with authentication requirements, request/response shapes, validation limits, and error contracts verified directly against the route handlers (`apps/api/src/routes/*`), auth middleware (`apps/api/src/auth.ts`), HTTP helpers (`apps/api/src/lib/http.ts`), and shared Zod schemas (`packages/shared/src/*`).
+This reference documents every HTTP route served by the Tact Worker (`apps/api/src/index.ts`) under `/api`, along with authentication requirements, request/response shapes, validation limits, and error contracts verified directly against the route handlers (`apps/api/src/routes/*`), auth middleware (`apps/api/src/auth.ts`), session handlers (`apps/api/src/session.ts`), HTTP helpers (`apps/api/src/lib/http.ts`), and shared Zod schemas (`packages/shared/src/*`).
 
 For database schema, triggers, and persistence invariants, see [docs/data-model.md](data-model.md). For the complete role-by-action authorization matrix and UI-vs-API discrepancies, see [docs/roles-and-permissions.md](roles-and-permissions.md).
 
@@ -33,9 +33,10 @@ Applied by global middleware in `apps/api/src/index.ts` (and echoed on raw `Resp
   - Wrong or missing `Content-Type` returns **`415`** `{ "error": { "code": "VALIDATION_ERROR", "message": "Expected application/json." } }`.
   - Malformed JSON returns **`400`** `{ "error": { "code": "VALIDATION_ERROR", "message": "Invalid JSON body." } }`.
   - **Exception — optional empty body:** `POST /api/lists/:id/copy` and `POST /api/cards/:id/copy` call `readJson(c, true)`. An empty body (`""`) is accepted as `{}` without requiring a `Content-Type` header; a non-empty body still requires `application/json`.
+  - **Exception — owner login:** `POST /api/auth/login` checks exact same-origin `Origin` and `Content-Type: application/json` manually (returning **`403`** `FORBIDDEN` `"Invalid request."` on mismatch) and caps the request body at `4096` bytes (`limitLogin` in `apps/api/src/session.ts`).
   - **Exception — agents approval:** `POST /api/agents/tasks/:id/approve` checks `Content-Type: application/json` manually and returns **`403`** `FORBIDDEN` (`"Invalid approval request."`) on mismatch, without parsing the request body.
 - **Multipart upload endpoint:** `POST /api/cards/:id/attachments` expects `multipart/form-data` with a single `file` field.
-- **Bodyless POST endpoints:** `POST /api/boards/:id/restore`, `POST /api/lists/:id/restore`, `POST /api/lists/:id/archive-cards`, and `POST /api/cards/:id/restore` ignore the request body and do not require `Content-Type`.
+- **Bodyless POST endpoints:** `POST /api/auth/logout` (requires same-origin `Origin`), `POST /api/boards/:id/restore`, `POST /api/lists/:id/restore`, `POST /api/lists/:id/archive-cards`, and `POST /api/cards/:id/restore` ignore the request body and do not require `Content-Type`.
 
 ### Standard Error Shape & Codes
 
@@ -60,18 +61,20 @@ Defined `ApiErrorCode` values (`apps/api/src/errors.ts`):
 
 | Code | HTTP Status(es) | Typical Usage |
 | --- | --- | --- |
-| `UNAUTHORIZED` | `401` | Missing/invalid owner session or local `DEV_USER_EMAIL` |
-| `FORBIDDEN` | `403` | Non-owner board/member action, non-author comment edit/delete, non-owner `/api/agents/*`, or invalid `Content-Type` on `/api/agents/tasks/:id/approve` |
+| `UNAUTHORIZED` | `401` | Missing/invalid/expired owner session, wrong owner password on `POST /api/auth/login`, or invalid local `DEV_USER_EMAIL` |
+| `FORBIDDEN` | `403` | Non-owner board/member action, non-author comment edit/delete, non-owner `/api/agents/*`, cross-origin or non-JSON `POST /api/auth/login`, cross-origin `POST /api/auth/logout`, or invalid `Content-Type` on `/api/agents/tasks/:id/approve` |
 | `NOT_FOUND` | `404` | Missing, unauthorized, or archived resource (fail-closed visibility) |
-| `VALIDATION_ERROR` | `400`, `415` | Zod schema failure (`400`, with `fields`), malformed JSON (`400`), domain validation (`400`, no `fields`), or wrong `Content-Type` (`415`, no `fields`) |
+| `VALIDATION_ERROR` | `400`, `415` | Zod schema failure (`400`, with `fields`), malformed JSON (`400`), domain validation (`400`, no `fields`), missing/oversized login password (`400`), or wrong `Content-Type` (`415`, no `fields`) |
 | `CONFLICT` | `409` | Optimistic card version mismatch, concurrent list/card move or sort conflict, cross-board move/copy, duplicate member invite, last-owner guard, or non-queued Helicon task |
 | `FILE_TOO_LARGE` | `413` | Attachment upload exceeding `10 MiB` (`10,485,760` bytes) or body limit (`10 MiB + 32 KiB`) |
 | `STORAGE_ERROR` | `503` | Missing `ATTACHMENTS` R2 binding or R2 read/write failure |
-| `INTERNAL_ERROR` | `500`, `502`, `503` | Unhandled server error (`500`), `/api/me` DB error (`500`), Helicon upstream failure (`502`), or Helicon bindings unconfigured (`503`) |
+| `INTERNAL_ERROR` | `500`, `502`, `503` | Unhandled server error (`500`), `/api/me` DB error (`500`), Helicon upstream failure (`502`), or unconfigured owner login / Helicon bindings (`503`) |
+
+*(Additionally, `POST /api/auth/login` emits **`429`** `{ "error": { "code": "RATE_LIMITED", "message": "Try again later." } }` inline in `apps/api/src/session.ts` with `Retry-After: 900`, outside the `ApiErrorCode` union in `apps/api/src/errors.ts`.)*
 
 ### Authorization & Visibility Model
 
-- Every `/api/*` route runs `authMiddleware` first (`401` on failure).
+- Every `/api/*` route except `POST /api/auth/login` runs `authMiddleware` first (`401` on failure).
 - Board-scoped and child-scoped routes check membership in `board_members` and active archive status (`boards.archived_at IS NULL`, `lists.archived_at IS NULL`, `cards.archived_at IS NULL` via `apps/api/src/db/access.ts`), unless the endpoint explicitly operates on archived items (`GET /api/boards?archived=true`, `GET /api/boards/:id/archived`, `*/restore`, `DELETE /api/cards/:id`).
 - Both nonexistent and inaccessible/archived resources return **`404`** so non-members cannot probe resource IDs.
 - Roles on a board are `'owner'` and `'member'`:
@@ -84,7 +87,9 @@ Defined `ApiErrorCode` values (`apps/api/src/errors.ts`):
 
 | Group | Method & Path | Auth / Role | Success |
 | --- | --- | --- | --- |
-| **Auth** | `GET /api/me` | Authenticated | `200` |
+| **Auth** | `POST /api/auth/login` | Public (same-origin JSON; owner password) | `204` |
+| | `POST /api/auth/logout` | Authenticated (same-origin) | `204` |
+| | `GET /api/me` | Authenticated | `200` |
 | **Boards** | `GET /api/boards` | Authenticated | `200` |
 | | `POST /api/boards` | Authenticated | `201` |
 | | `GET /api/boards/:id` | Active board member | `200` |
@@ -139,25 +144,63 @@ Defined `ApiErrorCode` values (`apps/api/src/errors.ts`):
 
 ## 2. Auth
 
-Implemented in `apps/api/src/auth.ts` and `apps/api/src/index.ts`.
+Implemented in `apps/api/src/auth.ts`, `apps/api/src/session.ts`, and `apps/api/src/index.ts`.
 
 ### Authentication Mechanism (`authMiddleware`)
 
-Applied to all `/api/*` routes except `POST /api/auth/login`. Login requires same-origin JSON `{"password":"…"}` and returns 204 with a 12-hour Secure, HttpOnly, SameSite=Strict cookie. Limits are five attempts per IP and 30 total per 15 minutes (429). Same-origin `POST /api/auth/logout` revokes the session and expires the cookie (204).
+Applied to all `/api/*` routes except `POST /api/auth/login`. Static SPA assets (`/`, `/boards/*`, `/agents`) are served publicly by Workers Static Assets; the SPA triggers the **Sign in** screen when any `/api/*` request returns `401`.
 
 1. **Local development mode:** Active **only** when `env.APP_ENV === 'development'` **and** the request URL hostname (with IPv6 brackets stripped) is one of `localhost`, `127.0.0.1`, `::1`, or `0:0:0:0:0:0:0:1`.
    - Reads `env.DEV_USER_EMAIL` (trimmed). All client-supplied identity headers are ignored.
    - Fails with `401` if `DEV_USER_EMAIL` is missing or empty.
 2. **Production / non-loopback mode (fail-closed):**
-   - Requires a live D1 session bound to `OWNER_EMAIL` and `OWNER_PASSWORD_HASH`. Access headers cannot supply the identity.
+   - Calls `sessionEmail()` (`apps/api/src/session.ts`), which requires a valid `__Host-tact` cookie (64 lowercase hex characters) whose SHA-256 digest of `JSON.stringify([OWNER_EMAIL, OWNER_PASSWORD_HASH, token])` matches an unexpired row (`expires > now`) in D1 `owner_sessions`.
+   - Sessions have a fixed 12-hour (`43200` s) lifetime with no sliding renewal. Changing `OWNER_EMAIL` or rotating `OWNER_PASSWORD_HASH` immediately invalidates all existing sessions.
+   - Cloudflare Access headers are not read and cannot supply an identity.
 3. **Email normalization & validation:** The resolved email is trimmed, lowercased, and validated with `UserSchema.shape.email` (`z.string().email()`).
-4. **Failure response:** Any failure at steps 1–3 returns **`401`** `{ "error": { "code": "UNAUTHORIZED", "message": "Authentication required." } }`.
+4. **Failure response:** Any failure at steps 1–3 returns **`401`** `{ "error": { "code": "UNAUTHORIZED", "message": "Authentication required." } }` with `Cache-Control: private, no-store` and no `Set-Cookie`.
 
 > Most route handlers call `getOrCreateUser(db, email)` (`apps/api/src/db/users.ts`), which auto-provisions a row in `users` on first use. `/api/agents/*` does not query D1 or create a `users` row.
 
+### `POST /api/auth/login`
+
+Authenticates the single configured owner (`OWNER_EMAIL`) against `OWNER_PASSWORD_HASH` (PBKDF2-SHA256, 100,000 iterations + HMAC-SHA256 over `"tact-owner-v1"`) and issues a 12-hour D1-backed session cookie. Mounted before `authMiddleware`.
+
+- **Auth:** Public (unauthenticated).
+- **Headers & limits:**
+  - Request body capped at `4096` bytes (`limitLogin`).
+  - `Origin` header must exactly equal the request URL origin, and `Content-Type` must be `application/json` (optional `;` parameters allowed, case-insensitive) → else `403`.
+- **Rate limits (`login_limits` in D1, 15-minute / `900` s window):**
+  - Maximum `5` attempts per `CF-Connecting-IP` (or `'unknown'`) and `30` attempts globally (`owner` bucket). Expired buckets are pruned before reserving an attempt.
+- **Request body:**
+  ```json
+  { "password": "your-owner-password" }
+  ```
+  - `password` (string, required) — non-empty, max `512` characters.
+- **Response `204 No Content`:** Empty body; sets `Set-Cookie: __Host-tact=<64-hex-token>; Max-Age=43200; Path=/; HttpOnly; Secure; SameSite=Strict` and stores the session digest in `owner_sessions` (pruning expired sessions first).
+- **Errors:**
+  - `400 VALIDATION_ERROR` — `"Enter a password."` (missing, non-string, empty, or >512 chars, or invalid JSON)
+  - `401 UNAUTHORIZED` — `"Invalid password."`
+  - `403 FORBIDDEN` — `"Invalid request."` (origin or `Content-Type` mismatch)
+  - `413` — Request body exceeds `4096` bytes (Hono `bodyLimit`)
+  - `429 RATE_LIMITED` — `"Try again later."` with header `Retry-After: 900`
+  - `503 INTERNAL_ERROR` — `"Login unavailable."` (`OWNER_EMAIL` or `OWNER_PASSWORD_HASH` missing or malformed)
+
+### `POST /api/auth/logout`
+
+Revokes the current session in D1 `owner_sessions` and expires the `__Host-tact` cookie. Mounted after `authMiddleware`.
+
+- **Auth:** Authenticated.
+- **Headers:** `Origin` header must exactly equal the request URL origin → else `403`.
+- **Request body:** None (ignored).
+- **Response `204 No Content`:** Empty body; sets `Set-Cookie: __Host-tact=; Max-Age=0; Path=/; HttpOnly; Secure; SameSite=Strict`.
+- **Errors:**
+  - `401 UNAUTHORIZED` — `"Authentication required."`
+  - `403 FORBIDDEN` — `"Invalid request."` (origin mismatch)
+
 ### `GET /api/me`
 
-Returns (and auto-provisions if needed) the caller's user record.
+Returns (and auto-provisions if needed) the caller's user record. When unauthenticated (including after logout or 12-hour session expiry), returns `401 UNAUTHORIZED` with `Cache-Control: private, no-store` and no `Set-Cookie`.
 
 - **Auth:** Any authenticated user.
 - **Response `200 OK`:** `User` (`UserSchema`):
@@ -1068,10 +1111,11 @@ Proxies `POST https://helicon.jakubrasken.com/tasks/:id/approve` to approve a qu
 
 ## 8. Validation Limits Summary
 
-All limits from `packages/shared/src/index.ts`, `packages/shared/src/constants.ts`, `apps/api/src/routes/attachments.ts`, and `apps/api/src/routes/agents.ts`:
+All limits from `packages/shared/src/index.ts`, `packages/shared/src/constants.ts`, `apps/api/src/session.ts`, `apps/api/src/routes/attachments.ts`, and `apps/api/src/routes/agents.ts`:
 
 | Field / Parameter | Limit / Rule | Source |
 | --- | --- | --- |
+| `password` (`POST /api/auth/login`) | Non-empty string, max 512 chars; HTTP body cap `4,096` bytes (`limitLogin`) | `apps/api/src/session.ts` |
 | `title` (boards, lists, cards, checklists, checklist items) | Trimmed, 1–200 chars | `TitleSchema` |
 | `q` (`GET /api/search`) | Trimmed, 1–200 chars (`TitleSchema`) | `SearchQuerySchema` |
 | `offset` (`GET /api/search`) | Coerced integer `>= 0`, default `0`; page size `50` | `SearchQuerySchema`, `search.ts` |
@@ -1098,8 +1142,8 @@ All limits from `packages/shared/src/index.ts`, `packages/shared/src/constants.t
 The following behaviors are intentional or incidental quirks present in the current codebase (documented as implemented rather than normalized):
 
 1. **Non-standard `409` payload on `PATCH /api/cards/:id`:** Returns `{ error: { ... }, current: Card }` with a top-level `current` property outside `ApiErrorSchema`. Every other error response returns `{ error: { ... } }` only.
-2. **Inconsistent `Content-Type` rejection status & code:** `readJson()` returns **`415` `VALIDATION_ERROR`** (`"Expected application/json."`), whereas `POST /api/agents/tasks/:id/approve` returns **`403` `FORBIDDEN`** (`"Invalid approval request."`) and does not parse the body at all.
-3. **`INTERNAL_ERROR` reused across `500`, `502`, and `503`:** `/api/agents/*` uses `error.code = "INTERNAL_ERROR"` for both `503` (unconfigured) and `502` (upstream failure), whereas `/api/attachments/*` uses `"STORAGE_ERROR"` for `503`.
+2. **Inconsistent `Content-Type` rejection status & code:** `readJson()` returns **`415` `VALIDATION_ERROR`** (`"Expected application/json."`), whereas `POST /api/auth/login` (`"Invalid request."`) and `POST /api/agents/tasks/:id/approve` (`"Invalid approval request."`) return **`403` `FORBIDDEN`**.
+3. **`INTERNAL_ERROR` reused across `500`, `502`, and `503`, and inline `RATE_LIMITED`:** `/api/agents/*` uses `error.code = "INTERNAL_ERROR"` for both `503` (unconfigured) and `502` (upstream failure), and `POST /api/auth/login` uses `"INTERNAL_ERROR"` for `503` (unconfigured owner bindings), whereas `/api/attachments/*` uses `"STORAGE_ERROR"` for `503`. `POST /api/auth/login` also emits `code: "RATE_LIMITED"` (`429`) inline in `apps/api/src/session.ts` without declaring it in `ApiErrorCode` (`apps/api/src/errors.ts`).
 4. **Inconsistent `400 VALIDATION_ERROR` `fields` presence & empty-object messages:** Zod schema errors include `error.fields`, while manual `400` checks omit `fields`. Empty-object patches emit custom `fields._` messages on boards/lists/cards, but Zod's generic `"Invalid input"` on `PATCH /api/labels/:id` and `PATCH /api/checklist/:id`.
 5. **Misleading `GET /api/search` validation messages:** `SearchQuerySchema` reuses `TitleSchema` for `q`, so empty or >200-char search queries return `fields.q: ["Title is required."]` / `["Title must be 200 characters or fewer."]`.
 6. **Inconsistent `404` error messages:** `boards.ts`, `lists.ts`, `cards.ts`, and `agents.ts` return resource-specific messages (`"Board not found."`, `"List not found."`, `"Target list not found."`, `"Card not found."`, `"Task not found."`), while `details.ts`, `attachments.ts`, `members.ts`, and concurrent-race fallbacks in `boards.ts` return `"Not found."`.

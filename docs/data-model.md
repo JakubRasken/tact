@@ -7,7 +7,7 @@ This reference documents Tact's persisted schema, relations, storage conventions
 ## 1. Storage Architecture & Scope
 
 - **Relational store:** Cloudflare D1 (SQLite), accessed through Drizzle ORM (`apps/api/src/db/client.ts`, `apps/api/src/db/schema.ts`) and raw D1 prepared statements where SQLite features like `UPDATE ... FROM json_each(...)` or multi-statement atomic batches are needed.
-- **Schema migrations:** Ordered SQL files in `apps/api/migrations/` (`0001_users.sql` through `0007_read_order.sql`), configured in `wrangler.jsonc` (`migrations_dir`) and `apps/api/drizzle.config.ts`. Foreign key enforcement (`PRAGMA foreign_keys = ON`) is assumed by cascading deletes and tested in `tests/api.test.ts` and `tests/card-features.test.ts`. See [docs/deployment.md](deployment.md) for deployment and migration operational details.
+- **Schema migrations:** Ordered SQL files in `apps/api/migrations/` (`0001_users.sql` through `0008_owner_login.sql`), configured in `wrangler.jsonc` (`migrations_dir`) and `apps/api/drizzle.config.ts`. Foreign key enforcement (`PRAGMA foreign_keys = ON`) is assumed by cascading deletes and tested in `tests/api.test.ts` and `tests/card-features.test.ts`. See [docs/deployment.md](deployment.md) for deployment and migration operational details.
 - **Blob store:** Cloudflare R2 (`ATTACHMENTS` binding in `apps/api/src/env.ts` and `wrangler.jsonc`) holds attachment file bytes under key `cards/<card_id>/<attachment_id>`, coordinated with D1 via the `pending_file_deletes` outbox table (`apps/api/src/routes/attachments.ts`).
 - **Project / workspace model:** Tact has **no** `projects`, `workspaces`, or `organizations` table. `boards` is the top-level container, forming a three-level hierarchy (`boards` → `lists` → `cards`) with board-scoped membership (`board_members`) and labels (`labels`), plus card-scoped child records.
 - **Agents / quota tables:** Tact has **no** D1 tables for agents, runners, tasks, or quotas. The `/agents` UI (`apps/web/src/Agents.tsx`) and `/api/agents/*` endpoints (`apps/api/src/routes/agents.ts`) act as a stateless authenticated proxy to an external Helicon hub (`https://helicon.jakubrasken.com`), validated and stripped through `OverviewSchema` (`packages/shared/src/agents.ts`) using `HELICON_TOKEN` and `HELICON_OWNER_EMAIL` Worker bindings.
@@ -36,13 +36,13 @@ erDiagram
     users ||--o{ attachments : "uploaded"
 ```
 
-*(Standalone outbox table `pending_file_deletes` has no foreign keys; it is populated by the `queue_attachment_cleanup` trigger on `attachments` and by upload-rollback error handling in `apps/api/src/routes/attachments.ts`.)*
+*(Standalone tables without foreign keys: `pending_file_deletes` outbox populated by `queue_attachment_cleanup` and upload-rollback handling in `apps/api/src/routes/attachments.ts`; `owner_sessions` and `login_limits` added in `0008_owner_login.sql` for single-owner login sessions and rate limiting in `apps/api/src/session.ts`.)*
 
 ---
 
 ## 2. Tables & Migrations Summary
 
-All **13 tables** in D1:
+All **15 tables** in D1:
 
 | Table | Introduced / Altered | Primary Key | Purpose |
 | --- | --- | --- | --- |
@@ -59,6 +59,8 @@ All **13 tables** in D1:
 | `comments` | `0003`, `0005`, `0007` | `id` | Card discussion entries |
 | `attachments` | `0003` | `id` | Metadata for card files stored in R2 |
 | `pending_file_deletes` | `0003` | `object_key` | Transactional outbox of R2 keys awaiting deletion |
+| `owner_sessions` | `0008` | `digest` | Active single-owner login sessions with expiry |
+| `login_limits` | `0008` | `bucket` | 15-minute login attempt rate-limit counters |
 
 ### Migration Sequence
 
@@ -69,6 +71,7 @@ All **13 tables** in D1:
 5. `apps/api/migrations/0005_trello_parity.sql` — Adds `boards.description`, `board_members.starred`, `cards.start_date`, `cards.cover_color`, `cards.cover_attachment_id`, `comments.updated_at`; creates `card_members` (backfilled from `cards.assignee_id`) and trigger `clear_card_members`; creates `checklists` and adds nullable `checklist_items.checklist_id`.
 6. `apps/api/migrations/0006_checklist_completed.sql` — Adds covering index `checklist_completed_idx(card_id, completed)` on `checklist_items`.
 7. `apps/api/migrations/0007_read_order.sql` — Recreates `lists_board_id_idx(board_id, archived_at, position, id)`, `cards_list_id_idx(list_id, archived_at, position, id)`, and `comments_card_idx(card_id, created_at, id)` with trailing `id` tie-breakers for deterministic paginated reads.
+8. `apps/api/migrations/0008_owner_login.sql` — Creates `owner_sessions` and `login_limits` for single-owner app login.
 
 ---
 
@@ -387,13 +390,46 @@ Notation used below:
 
 ---
 
+### 3.14 `owner_sessions`
+
+**Purpose:** Server-side session store for Tact's single-owner production login (`0008_owner_login.sql`).
+
+| Column | SQLite Type & Constraints | Drizzle Property | Notes |
+| --- | --- | --- | --- |
+| `digest` | `TEXT PRIMARY KEY NOT NULL` | `digest` | Hex SHA-256 of `JSON.stringify([OWNER_EMAIL, OWNER_PASSWORD_HASH, token])` |
+| `expires` | `INTEGER NOT NULL` | `expires` | Unix epoch seconds (`now + 43200`, fixed 12-hour lifetime) |
+
+- **Indexes:** Primary key index on `digest` (`0008_owner_login.sql`).
+- **Readers / Writers:** `apps/api/src/session.ts` (`sessionEmail`, `login`, `logout`).
+- **Invariants:**
+  - **[App: `apps/api/src/session.ts`]** Raw session tokens (`__Host-tact` cookie) are never stored in D1; digests bind `OWNER_EMAIL` and `OWNER_PASSWORD_HASH` so rotating either invalidates existing sessions. Expired rows are ignored (`expires > now`) and pruned on successful login; `POST /api/auth/logout` deletes the caller's row.
+
+---
+
+### 3.15 `login_limits`
+
+**Purpose:** Atomic rate-limit counters for `POST /api/auth/login` (`0008_owner_login.sql`).
+
+| Column | SQLite Type & Constraints | Drizzle Property | Notes |
+| --- | --- | --- | --- |
+| `bucket` | `TEXT PRIMARY KEY NOT NULL` | `bucket` | `'ip:' + CF-Connecting-IP` (or `'ip:unknown'`) or `'owner'` |
+| `attempts` | `INTEGER NOT NULL` | `attempts` | Attempt count within the active 15-minute window |
+| `expires` | `INTEGER NOT NULL` | `expires` | Unix epoch seconds (`now + 900`) |
+
+- **Indexes:** Primary key index on `bucket` (`0008_owner_login.sql`).
+- **Readers / Writers:** `apps/api/src/session.ts` (`reserve`, `login`).
+- **Invariants:**
+  - **[App: `apps/api/src/session.ts`]** Expired buckets (`expires <= now`) are pruned before reserving an attempt via atomic conditional upsert (`ON CONFLICT(bucket) DO UPDATE SET attempts = attempts + 1 WHERE attempts < ? RETURNING attempts`), enforcing 5 attempts per IP and 30 attempts globally (`owner`) per 15-minute window.
+
+---
+
 ## 4. Cross-Cutting Invariants
 
 ### 4.1 Authorization & Visibility Model
 
 *(For the complete role-by-action permissions matrix and UI-vs-API comparison, see [docs/roles-and-permissions.md](roles-and-permissions.md).)*
 
-- **Authentication (`apps/api/src/auth.ts`):** Every `/api/*` request passes `authMiddleware`. Production/non-loopback requests require a valid RS256 Cloudflare Access JWT (`Cf-Access-Jwt-Assertion`) matching `ACCESS_TEAM_DOMAIN`, `ACCESS_AUD`, and `Cf-Access-Authenticated-User-Email`. Local dev fallback (`DEV_USER_EMAIL`) activates only when `APP_ENV === 'development'` and the request host is loopback.
+- **Authentication (`apps/api/src/auth.ts`, `apps/api/src/session.ts`):** Every `/api/*` request except `POST /api/auth/login` passes `authMiddleware`. Production/non-loopback requests require a valid `__Host-tact` session cookie matching an unexpired digest in D1 `owner_sessions` (bound to `OWNER_EMAIL` and `OWNER_PASSWORD_HASH`, fixed 12-hour lifetime). Cloudflare Access headers are ignored. Local dev fallback (`DEV_USER_EMAIL`) activates only when `APP_ENV === 'development'` and the request host is loopback.
 - **Visibility helpers (`apps/api/src/db/access.ts`):** `visibleBoard`, `visibleList`, `visibleCard`, and `visibleCardQuery` enforce membership (`board_members.user_id = user.id`) and active ancestor status (`boards.archived_at IS NULL`, `lists.archived_at IS NULL`, `cards.archived_at IS NULL`). Unauthorized and archived targets both return `404` so non-members cannot probe resource existence.
 - **Atomic vs non-atomic authorization checks:**
   - **Re-checked inside the write statement (race-safe):** `PATCH /api/boards/:id` and `POST /api/boards/:id/restore` (`writableBoard` in `boards.ts`), `POST/PATCH/DELETE /api/boards/:boardId/members*` (`isOwner` in `members.ts`), `POST /api/cards/:id/comments` (`visibleCardQuery` in `details.ts`), `DELETE /api/cards/:id` (`accessibleList` in `attachments.ts`), `PATCH /api/cards/:id` assignee check and `PUT /api/cards/:cardId/members/:userId` (`cards.ts`).
@@ -485,7 +521,7 @@ Tact uses two distinct positioning schemes:
 
 ## 5. Legacy, Dual-Written, and Low-Usage Elements
 
-All 13 tables are actively used at runtime (no unused tables exist). The following columns and indexes are legacy, partially redundant, or write-only:
+All 15 tables are actively used at runtime (no unused tables exist). The following columns and indexes are legacy, partially redundant, or write-only:
 
 1. **`cards.assignee_id` (legacy single-assignee column — dual-written with `card_members`):**
    - **Evidence:** Added in `0003_card_details.sql` before multi-member `card_members` was introduced and backfilled in `0005_trello_parity.sql`. The web SPA (`apps/web/src/card/Picker.tsx`) only mutates assignments via `PUT`/`DELETE /api/cards/:cardId/members/:userId`, never sending `assigneeId` in `PATCH /api/cards/:id`. However, `cards.assignee_id` is still maintained for compatibility:

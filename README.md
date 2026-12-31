@@ -15,7 +15,7 @@ One Worker serves the frontend and the API.
 
 - Node.js 22.19+ on the 22.x line, Node.js 24 LTS or Node.js 26, with npm.
 - `npx wrangler login` for remote D1/R2 access and deploys.
-- A Cloudflare account with D1, R2 and Cloudflare Access for production deploys.
+- A Cloudflare account with D1 and R2 for production deploys.
 
 ## Local setup
 
@@ -64,6 +64,14 @@ Use the paperclip or drop a file on the card details to attach up to 10 MiB per 
 Drag list headers or cards to reorder them. On touchscreens, press and hold before dragging. With a card or list header focused, use **Alt + arrow keys**. The server verifies the destination and stores a decimal position between the neighbors. A rejected move rolls back and shows an error.
 
 On phones, drag toward either edge to reveal the next list. Move back toward the center before dragging to another edge. Tap the comments icon to jump to the discussion.
+
+### Sign in and sign out
+
+In production, Tact's static SPA assets (`/`, `/boards/*`, `/agents`) are served publicly by Workers Static Assets, while every `/api/*` route except `POST /api/auth/login` requires an authenticated owner session (unauthenticated requests, including `GET /api/me`, return `401`). Cloudflare Access is not used to protect Tact.
+
+- **Sign in** — When an API request returns `401`, Tact displays the **Sign in** screen for the single configured owner (`OWNER_EMAIL`). Enter the owner password to post to `POST /api/auth/login`. A valid login sets a 12-hour `HttpOnly`, `Secure`, `SameSite=Strict` cookie (`__Host-tact`) backed by D1 (`owner_sessions`) and reloads the workspace. Failed logins are rate-limited to 5 attempts per IP and 30 attempts total per 15 minutes (`429`).
+- **Session expiry** — Sessions expire after a fixed 12 hours (no sliding renewal) and are immediately invalidated if `OWNER_EMAIL` or `OWNER_PASSWORD_HASH` changes. When a session expires, the next API request returns `401` and shows the **Sign in** screen.
+- **Sign out** — Select **Sign out** in the sidebar below **Preferences**. Tact calls `POST /api/auth/logout`, revokes the session in D1, expires the cookie, clears the client cache, and returns to the sign-in screen.
 
 ### Search and board filters
 
@@ -166,23 +174,23 @@ For the full verified deploy sequence, D1 migration inventory and dependency mat
 
    Keep the R2 bucket private and bind it as `ATTACHMENTS` in the production config. Downloads go through the Worker so it can check board membership. Note that the D1 database is bound as `DB` in both `wrangler.jsonc` (local `database_name`: `tact`) and `wrangler.local.jsonc` (production `database_name`: `tact-db`), so Wrangler migration and export commands target `DB`.
 
-2. Configure [Cloudflare Access](https://developers.cloudflare.com/cloudflare-one/access-controls/applications/http-apps/self-hosted-public-app/) before connecting the hostname.
-
-   - In **Zero Trust → Access controls → Applications**, add a self-hosted application. Set the public hostname to the whole subdomain, such as `tact.example.com`, with no path.
-   - Add an **Allow** policy with **Include → Emails** and the exact addresses that may sign in. Enable [One-time PIN](https://developers.cloudflare.com/cloudflare-one/integrations/identity-providers/one-time-pin/) as a login method and select it for the application.
-   - Save the team domain from Zero Trust settings and the application’s audience tag (AUD) from its overview.
-
-3. Create the gitignored production config from the example. Skip the copy if you already have this file.
+2. Create the gitignored production config from the example. Skip the copy if you already have this file.
 
    ```bash
    cp wrangler.local.jsonc.example wrangler.local.jsonc
    ```
 
-   Fill in `routes[].pattern` (the custom domain), the production D1 `database_id`/`database_name` (`tact-db`), the R2 bucket name, and the production variables. Keep `APP_ENV=production`, set `ACCESS_TEAM_DOMAIN` to the bare team hostname without a scheme or path, and set `ACCESS_AUD` to the audience tag. Leave `custom_domain` enabled and both `workers_dev` and `preview_urls` disabled. Cloudflare provisions the [custom domain's DNS record and certificate](https://developers.cloudflare.com/workers/configuration/routing/custom-domains/). To enable `/agents` in production, also set `HELICON_OWNER_EMAIL` and store `HELICON_TOKEN` as a Worker secret (see [Configuration and access](#configuration-and-access)).
+   Fill in `routes[].pattern` (the custom domain), the production D1 `database_id`/`database_name` (`tact-db`), the R2 bucket name, and the production variables. Keep `APP_ENV=production` and set `OWNER_EMAIL` to the exact owner email address (`ACCESS_TEAM_DOMAIN` and `ACCESS_AUD` in the example file are unused by the current Worker and are only needed if rolling back to a pre-#109 Worker). Leave `custom_domain` enabled and both `workers_dev` and `preview_urls` disabled. Cloudflare provisions the [custom domain's DNS record and certificate](https://developers.cloudflare.com/workers/configuration/routing/custom-domains/). To enable `/agents` in production, also set `HELICON_OWNER_EMAIL` and store `HELICON_TOKEN` as a Worker secret (see [Configuration and access](#configuration-and-access)).
 
-   Set `OWNER_EMAIL` to the exact existing owner email. In a private terminal run `python3 scripts/owner-password.py` and enter a unique password generated by a password manager twice (at least 20 characters). Input is hidden. Store only the printed verifier as the encrypted Worker secret `OWNER_PASSWORD_HASH`. Rotating it invalidates existing sessions. Keep Access in place until the Worker is verified.
+   In a private terminal run `python3 scripts/owner-password.py` and enter a unique password generated by a password manager twice (at least 20 characters and at most 512 UTF-8 bytes). Input is hidden. Store only the printed verifier as the encrypted Worker secret `OWNER_PASSWORD_HASH`:
 
-4. Run the local verification gates, inspect live pending D1 migrations, apply any pending migrations, and deploy using `wrangler.local.jsonc`:
+   ```bash
+   npx wrangler secret put OWNER_PASSWORD_HASH --config wrangler.local.jsonc
+   ```
+
+   Rotating `OWNER_PASSWORD_HASH` or changing `OWNER_EMAIL` immediately invalidates existing sessions.
+
+3. Run the local verification gates, inspect live pending D1 migrations, apply any pending migrations (including `0008_owner_login.sql`), and deploy using `wrangler.local.jsonc`:
 
    ```bash
    npm test && npm run typecheck
@@ -193,7 +201,13 @@ For the full verified deploy sequence, D1 migration inventory and dependency mat
 
    Live applied-vs-pending migration status cannot be determined from the repository; always inspect `d1 migrations list` (and take a D1 backup before applying schema/data migrations). `npm run deploy` runs `npm run build` (writing `apps/web/dist`) and deploys using `wrangler.local.jsonc`. The base `wrangler.jsonc` is for local development only — never deploy it. See [docs/deployment.md](docs/deployment.md) for rollback steps and safe migration ordering.
 
-5. Behind Access, verify that an anonymous app request to `/api/me` returns 401. Sign in, verify the existing boards and email, then sign out and confirm 401. Only after verification, scope an Access Bypass policy to the dedicated Tact hostname if direct sign-in is desired. Repeat the checks in a private window. Restore the Access gate before any rollback.
+4. Verify in a private browser window:
+
+   - An unauthenticated request to `/api/me` returns `401`, and opening `/` displays the **Sign in** screen.
+   - Sign in with the owner password and confirm the existing boards and owner email load.
+   - Select **Sign out** in the sidebar and confirm `/api/me` returns `401` again.
+
+   **Rollback warning:** Pre-#109 Workers relied on Cloudflare Access at the edge instead of Tact's own app login. Before rolling back to a pre-#109 Worker, restore the Cloudflare Access gate on the Tact hostname (and ensure `ACCESS_TEAM_DOMAIN` and `ACCESS_AUD` are configured in `wrangler.local.jsonc`) first — otherwise the API would be exposed.
 
 ## Backups
 
@@ -214,9 +228,9 @@ Back up the private R2 bucket separately with your chosen object-storage backup 
 - **Automation** — Store board-scoped triggers and actions in D1 and evaluate them in the Worker on card create, move and update events. Prefer a constrained action model over arbitrary code, enforce permissions of the acting user, make side effects idempotent, and record runs for auditing.
 - **Power-Ups** — Integrate external services per board through a manifest with declared capabilities. Keep third-party tokens in Worker secrets or encrypted storage, proxy requests server-side, scope access to board membership and clean up remote state when a Power-Up is removed.
 - **Email** — Send notifications through a transactional email provider from an async Worker path with per-user preferences, rate limits and unsubscribe handling. Avoid leaking board content in messages. Any inbound email-to-card path needs sender verification, allowlisting and attachment size checks.
-- **WebSockets** — Use Durable Objects for board-level fan-out after authenticating Access identity and board membership during the upgrade. Broadcast only after D1 commits, include a version for reconnect/resync, fall back to polling, and never rely on the socket for authorization.
-- **Native mobile** — Reuse the REST API and `packages/shared` schemas, but plan an explicit token/OIDC flow compatible with Access for installed apps. Store tokens in platform secure storage, cache boards offline with conflict handling, and keep fractional ordering semantics consistent.
-- **Trello import** — Provide an idempotent one-time importer for an exported board into a new Tact board. Map lists, cards, labels and positions, queue attachment imports through R2 within existing size limits, report skipped files, and require imported member emails to be permitted by Access separately.
+- **WebSockets** — Use Durable Objects for board-level fan-out after authenticating the session and board membership during the upgrade. Broadcast only after D1 commits, include a version for reconnect/resync, fall back to polling, and never rely on the socket for authorization.
+- **Native mobile** — Reuse the REST API and `packages/shared` schemas, with an explicit token or OIDC authentication flow for installed apps. Store tokens in platform secure storage, cache boards offline with conflict handling, and keep fractional ordering semantics consistent.
+- **Trello import** — Provide an idempotent one-time importer for an exported board into a new Tact board. Map lists, cards, labels and positions, queue attachment imports through R2 within existing size limits, report skipped files, and note that Tact's single-owner login only signs in the configured owner unless multi-user authentication is added.
 
 ## License
 
