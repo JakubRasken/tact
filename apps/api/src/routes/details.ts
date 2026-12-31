@@ -1,3 +1,4 @@
+import { createId } from '../lib/createId';
 import { Hono } from 'hono';
 import { and, eq, exists, sql } from 'drizzle-orm';
 import {
@@ -27,13 +28,21 @@ detailRoutes.post('/boards/:boardId/labels', async (c) => {
   if (!(await visibleBoard(db, boardId, user.id))) return missing(c);
   const data = await input(c, LabelInputSchema);
   if (!data.ok) return data.response;
-  const [label] = await db
+  const id = await createId(c, user.id, data.value);
+  const [created] = await db
     .insert(labels)
     .select(sql`
-      SELECT ${crypto.randomUUID()}, ${boardId}, ${data.value.name}, ${data.value.color}
+      SELECT ${id}, ${boardId}, ${data.value.name}, ${data.value.color}
       WHERE EXISTS ${visibleBoardQuery(db, boardId, user.id)}
     `)
+    .onConflictDoNothing({ target: labels.id })
     .returning();
+  const label = created ?? (await db.select().from(labels)
+    .where(and(
+      eq(labels.id, id),
+      eq(labels.boardId, boardId),
+      exists(visibleBoardQuery(db, boardId, user.id)),
+    )))[0];
   if (!label) return missing(c);
   return c.json(label, 201);
 });
@@ -96,15 +105,24 @@ detailRoutes.post('/cards/:id/checklists', async (c) => {
   if (!(await visibleCard(db, cardId, user.id))) return missing(c);
   const data = await input(c, ChecklistGroupInputSchema);
   if (!data.ok) return data.response;
-  const [group] = await db
+  const id = await createId(c, user.id, data.value);
+  const [created] = await db
     .insert(checklists)
     .values({
-      id: crypto.randomUUID(),
+      id,
       cardId,
       title: data.value.title,
       position: sql`(SELECT coalesce(max(position),0)+1 FROM checklists WHERE card_id=${cardId})`,
     })
+    .onConflictDoNothing({ target: checklists.id })
     .returning();
+  const group = created ?? (await db.select().from(checklists)
+    .where(and(
+      eq(checklists.id, id),
+      eq(checklists.cardId, cardId),
+      exists(visibleCardQuery(db, cardId, user.id)),
+    )))[0];
+  if (!group) return missing(c);
   return c.json(group, 201);
 });
 
@@ -142,16 +160,25 @@ detailRoutes.post('/cards/:id/checklist', async (c) => {
       .where(and(eq(checklists.id, checklistId), eq(checklists.cardId, cardId)));
     if (!group) return missing(c);
   }
-  const [item] = await db
+  const id = await createId(c, user.id, data.value);
+  const [created] = await db
     .insert(checklistItems)
     .values({
-      id: crypto.randomUUID(),
+      id,
       cardId,
       checklistId,
       title: data.value.title,
       position: sql`(SELECT coalesce(max(position),0)+1 FROM checklist_items WHERE card_id=${cardId})`,
     })
+    .onConflictDoNothing({ target: checklistItems.id })
     .returning();
+  const item = created ?? (await db.select().from(checklistItems)
+    .where(and(
+      eq(checklistItems.id, id),
+      eq(checklistItems.cardId, cardId),
+      exists(visibleCardQuery(db, cardId, user.id)),
+    )))[0];
+  if (!item) return missing(c);
   return c.json(item, 201);
 });
 
@@ -181,14 +208,22 @@ detailRoutes.post('/cards/:id/comments', async (c) => {
   if (!(await visibleCard(db, cardId, user.id))) return missing(c);
   const data = await input(c, CommentInputSchema);
   if (!data.ok) return data.response;
-  const [comment] = await db
+  const id = await createId(c, user.id, data.value);
+  const [created] = await db
     .insert(comments)
     .select(sql`
-      SELECT ${crypto.randomUUID()}, ${cardId}, ${user.id}, ${data.value.body},
+      SELECT ${id}, ${cardId}, ${user.id}, ${data.value.body},
              ${new Date().toISOString()}, NULL
       WHERE EXISTS ${visibleCardQuery(db, cardId, user.id)}
     `)
+    .onConflictDoNothing({ target: comments.id })
     .returning();
+  const comment = created ?? (await db.select().from(comments)
+    .where(and(
+      eq(comments.id, id),
+      eq(comments.cardId, cardId),
+      exists(visibleCardQuery(db, cardId, user.id)),
+    )))[0];
   if (!comment) return missing(c);
   return c.json({ ...comment, email: user.email }, 201);
 });

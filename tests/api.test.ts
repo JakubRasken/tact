@@ -380,6 +380,96 @@ describe('Tact API', () => {
     sqlite.close();
   });
 
+  it.each(['cards', 'comments', 'lists', 'labels', 'checklists', 'checklist'])(
+    'deduplicates concurrent and sequential keyed creates for %s',
+    async resource => {
+      const email = 'owner@example.com';
+      const board = await createBoard(email, 'Board');
+      const list = await createList(email, board.id, 'List');
+      const card = await createCard(email, list.id, 'Card');
+      const parent = resource === 'cards' ? 'lists/' + list.id
+        : ['lists', 'labels'].includes(resource) ? 'boards/' + board.id
+        : 'cards/' + card.id;
+      const body = resource === 'comments' ? { body: 'Hello' }
+        : resource === 'labels' ? { name: 'Hello', color: '#123456' }
+        : { title: 'Hello' };
+      const table = resource === 'checklist' ? 'checklist_items' : resource;
+      const count = () => Number(sqlite.prepare('SELECT count(*) AS n FROM ' + table).get()?.n);
+      const before = count();
+      const submit = async (key: string) => {
+        const response = await request(email, '/api/' + parent + '/' + resource, {
+          ...jsonRequest('POST', body),
+          headers: { 'Content-Type': 'application/json', 'Idempotency-Key': key },
+        });
+        expect(response.status).toBe(201);
+        return readJson<{ id: string }>(response);
+      };
+      const [first, second] = await Promise.all([submit('one'), submit('one')]);
+      expect(count()).toBe(before + 1);
+      expect(second).toEqual(first);
+      expect(await submit('one')).toEqual(first);
+      expect((await submit('two')).id).not.toBe(first.id);
+      expect(count()).toBe(before + 2);
+    },
+  );
+
+  it('keeps one membership, assignment and label link after repeated writes', async () => {
+    const owner = 'owner@example.com';
+    const email = 'member@example.com';
+    const board = await createBoard(owner, 'Board');
+    const member = await addMember(owner, board.id, email);
+    const repeat = await request(owner, '/api/boards/' + board.id + '/members',
+      jsonRequest('POST', { email }));
+    expect(repeat.status).toBe(409);
+    const list = await createList(owner, board.id, 'List');
+    const card = await createCard(owner, list.id, 'Card');
+    const label = await readJson<{ id: string }>(await request(owner,
+      '/api/boards/' + board.id + '/labels',
+      jsonRequest('POST', { name: 'Test', color: '#123456' })));
+    for (const suffix of ['members/' + member.id, 'labels/' + label.id]) {
+      const put = () => request(owner, '/api/cards/' + card.id + '/' + suffix, { method: 'PUT' });
+      expect((await put()).status).toBe(204);
+      expect((await put()).status).toBe(204);
+    }
+    expect(sqlite.prepare('SELECT * FROM board_members').all()).toHaveLength(2);
+    expect(sqlite.prepare('SELECT * FROM card_members').all()).toHaveLength(1);
+    expect(sqlite.prepare('SELECT * FROM card_labels').all()).toHaveLength(1);
+  });
+
+  // Audit the remaining multi-write routes. Without a key, identical payloads
+  // are independent creates, so callers must not automatically retry them.
+  it.each(['boards', 'card copy', 'list copy', 'attachments'])(
+    'accepts two identical unkeyed creates for %s',
+    async resource => {
+      const email = 'owner@example.com';
+      const board = await createBoard(email, 'Board');
+      const list = await createList(email, board.id, 'List');
+      const card = await createCard(email, list.id, 'Card');
+      const path = resource === 'boards' ? '/boards'
+        : resource === 'card copy' ? '/cards/' + card.id + '/copy'
+        : resource === 'list copy' ? '/lists/' + list.id + '/copy'
+        : '/cards/' + card.id + '/attachments';
+      const env = developmentEnv(email);
+      const put = vi.fn();
+      env.ATTACHMENTS = { put, delete: vi.fn() } as unknown as Env['ATTACHMENTS'];
+      const submit = async () => {
+        let init = jsonRequest('POST', { title: 'Again' });
+        if (resource === 'attachments') {
+          const body = new FormData();
+          body.append('file', new File(['x'], 'test.txt'));
+          init = { method: 'POST', body };
+        }
+        const response = await app.request('http://localhost/api' + path, init, env);
+        expect(response.status).toBe(201);
+        const row = await readJson<{ id: string }>(response);
+        expect(row.id).toBeTruthy();
+        return row.id;
+      };
+      expect(await submit()).not.toBe(await submit());
+      if (resource === 'attachments') expect(put).toHaveBeenCalledTimes(2);
+    },
+  );
+
   // docs/roles-and-permissions.md §2.1–2.9. Paths follow apps/api/src/routes/*.ts.
   describe('mutation permissions', () => {
     const roles = ['anonymous', 'outsider', 'member', 'owner'] as const;
