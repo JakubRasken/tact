@@ -18,6 +18,7 @@
     "db:migrate:remote": "wrangler d1 migrations apply DB --remote --config wrangler.local.jsonc",
     "deploy:dry-run": "npm run build && wrangler deploy --dry-run",
     "deploy": "npm run build && wrangler deploy --config wrangler.local.jsonc",
+    "backup:d1": "node scripts/backup-d1.mjs",
     "verify:export": "node packages/shared/scripts/verify-export.mjs",
     "test": "vitest run"
   },

@@ -75,16 +75,13 @@ From the repository root with dependencies installed, run `npm run verify:export
 
 Board and list flags must match their own archive timestamps. Cards export only a boolean flag and may remain active inside archived lists. The check establishes internal consistency only. It cannot detect every omission from production, verify attachment bytes or prove that a restore will work.
 
-- **Manual CLI snippet (`README.md` `## Backups`):**
+- **Guarded D1 backup & scratch-restore CLI (`scripts/backup-d1.mjs`, documented in [docs/d1-backup-restore.md](d1-backup-restore.md)):**
   ```bash
-  umask 077
-  mkdir -p ../tact-backups
   backup="../tact-backups/tact-$(date +%Y%m%d-%H%M%S).sql"
-  npx wrangler d1 export DB --remote --config wrangler.local.jsonc --output "$backup"
-  test -s "$backup" && sqlite3 :memory: ".read $backup" 'PRAGMA integrity_check;'
+  npm run backup:d1 -- backup --remote --output "$backup"
   ```
-  - **Includes:** The complete D1 SQLite schema, indexes, triggers, `d1_migrations`, and every row of all 13 application tables (active and archived boards/lists/cards, comments, checklists, labels, memberships, users, and `attachments` metadata including `object_key`).
-  - **Excludes:** **All R2 attachment blobs** (`ATTACHMENTS`), Worker secrets (`HELICON_TOKEN`), gitignored `wrangler.local.jsonc`, and Cloudflare Access settings. `README.md` tells operators to back up R2 separately, but **provides no concrete R2 backup command, script, or tool**.
+  - **Includes:** The complete D1 SQLite schema, indexes, triggers, `d1_migrations`, and every row of all application tables (active and archived boards/lists/cards, comments, checklists, labels, memberships, users, `attachments` metadata including `object_key`, `pending_file_deletes`, `owner_sessions`, and `login_limits`). Automatically verifies the exported SQL by restoring it into an in-memory SQLite database (`PRAGMA integrity_check`, `PRAGMA foreign_key_check`, and core table checks). Also supports offline `verify`, `restore-sqlite`, and throwaway `restore-local` drills (with optional `--clear-pending-deletes`).
+  - **Excludes:** **All R2 attachment blobs** (`ATTACHMENTS`), Worker secrets (`HELICON_TOKEN`, `OWNER_PASSWORD_HASH`), gitignored `wrangler.local.jsonc`, and Cloudflare Access settings. Does **not** run on a schedule and does **not** perform remote restores. `README.md` and `docs/d1-backup-restore.md` note that R2 must be backed up separately.
 
 ### 2.4 Export Coverage Matrix
 
@@ -111,10 +108,10 @@ Stating only what files in this repository establish, without assuming Cloudflar
 - **No scheduled Worker exports / cron triggers:**
   - Neither `wrangler.jsonc` nor `wrangler.local.jsonc.example` contains a `triggers` / `crons` block or any backup-destination binding.
   - `apps/api/src/index.ts` exports `export default app;` (a Hono HTTP `fetch` app only) and defines **no `scheduled()` handler**. Even if `wrangler.local.jsonc` declared a cron trigger, the Worker has no code to execute it.
-- **No CI or repo-managed backup jobs:** There are no `.github/workflows/` backup workflows, no backup scripts in `package.json`, and no `scripts/` directory.
-- **Only manual backup instructions exist in docs:**
-  - `README.md` (`## Backups`) documents a manual `wrangler d1 export` command and notes that R2 must be backed up separately.
-  - `docs/deployment.md` (Section 2 Step 5 & Section 6) instructs taking a manual `wrangler d1 export` before pending migrations and noting the UTC timestamp for `wrangler d1 time-travel restore`.
+- **No CI or scheduled repo-managed backup jobs:** There are no `.github/workflows/` backup workflows. The repository provides a manual guarded CLI (`scripts/backup-d1.mjs`, `npm run backup:d1`) and local restore-verification tests (`tests/backup-d1.test.ts`), not automatic scheduled remote backups.
+- **Manual backup & scratch-recovery runbook:**
+  - [docs/d1-backup-restore.md](d1-backup-restore.md) and `README.md` (`## Backups`) document guarded `npm run backup:d1` exports, offline SQL verification, throwaway local restores (`restore-sqlite` / `restore-local`), and `--clear-pending-deletes`, and note that R2 must be backed up separately.
+  - `docs/deployment.md` (Section 2 Step 5 & Section 6) instructs taking a D1 backup before pending migrations and noting the UTC timestamp for `wrangler d1 time-travel restore`.
 - **What the repository does NOT prove (unknown without inspecting Jakub's live environment):**
   - Whether any `wrangler d1 export` dump has actually been run, how fresh it is, where it is stored, or whether a restore has ever been tested.
   - Whether any external backup automation (e.g., macOS `launchd`/cron, `rclone` R2 sync, or another host) runs outside this repo.

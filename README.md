@@ -211,17 +211,14 @@ For the full verified deploy sequence, D1 migration inventory and dependency mat
 
 ## Backups
 
-[Export D1](https://developers.cloudflare.com/d1/best-practices/import-export-data/) outside the repository. Treat the SQL file as private. On macOS or Linux, run these commands from the repository root. The optional SQLite check restores the export in memory and should print `ok`.
+[Export D1](https://developers.cloudflare.com/d1/best-practices/import-export-data/) outside the repository and verify the dump before relying on it. Treat the SQL file as private. Use the guarded backup CLI (`scripts/backup-d1.mjs`, which refuses dev `wrangler.jsonc` on `--remote`, refuses writing inside the repo, sets `0600` permissions, and runs an in-memory SQLite restore + integrity/FK check automatically) or see [docs/d1-backup-restore.md](docs/d1-backup-restore.md) for the full backup and scratch-recovery runbook:
 
 ```bash
-umask 077
-mkdir -p ../tact-backups
 backup="../tact-backups/tact-$(date +%Y%m%d-%H%M%S).sql"
-npx wrangler d1 export DB --remote --config wrangler.local.jsonc --output "$backup"
-test -s "$backup" && sqlite3 :memory: ".read $backup" 'PRAGMA integrity_check;'
+npm run backup:d1 -- backup --remote --output "$backup"
 ```
 
-Back up the private R2 bucket separately with your chosen object-storage backup tooling, so D1 data and attachment objects can be restored independently. Keep both backups private and test restores periodically.
+Back up the private R2 bucket separately with your chosen object-storage backup tooling, so D1 data and attachment objects can be restored independently. `scripts/backup-d1.mjs` does not run on a schedule, does not back up R2 blobs, and does not perform remote restores. Keep both backups private and test restores periodically.
 
 ## Future implementation notes
 
