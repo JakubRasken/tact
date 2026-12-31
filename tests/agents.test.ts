@@ -88,7 +88,7 @@ it('matches owner email case-insensitively and trims token config', async () => 
     'https://helicon.jakubrasken.com/overview',
     expect.objectContaining({
       method: 'GET',
-      redirect: 'error',
+      redirect: 'manual',
       headers: { Authorization: 'Bearer fixture' },
     }),
   );
@@ -273,7 +273,7 @@ it('validates task IDs, content types, and fixed routes on approve', async () =>
     'https://helicon.jakubrasken.com/tasks/task_1-a/approve',
     expect.objectContaining({
       method: 'POST',
-      redirect: 'error',
+      redirect: 'manual',
       headers: { Authorization: 'Bearer fixture' },
     }),
   );
@@ -302,6 +302,15 @@ it('validates task IDs, content types, and fixed routes on approve', async () =>
   const errored = await request('tasks/task_1-a/approve', 'POST');
   expect(errored.status).toBe(502);
   expect(fetch).toHaveBeenCalledTimes(5);
+});
+
+it('rejects hub redirects without forwarding the token or replaying approval', async () => {
+  const fetch = vi.fn(async () => Response.redirect('https://example.invalid/', 307));
+  vi.stubGlobal('fetch', fetch);
+
+  expect((await request('overview')).status).toBe(502);
+  expect((await request('tasks/task_1-a/approve', 'POST')).status).toBe(502);
+  expect(fetch).toHaveBeenCalledTimes(2);
 });
 
 it('keeps upstream overview errors and malformed payloads private', async () => {
