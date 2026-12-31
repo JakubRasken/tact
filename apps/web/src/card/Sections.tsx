@@ -636,6 +636,7 @@ function CommentItem({ comment }: { comment: Comment }) {
 export function Comments({ hide }: { hide: () => void }) {
   const { card, write, pending } = useCard();
   const saving = useRef(false);
+  const [requestId, setRequestId] = useState(() => crypto.randomUUID());
   const [body, setBody] = useState('');
   useRecoveryDraft('Comment', body);
   const [focused, setFocused] = useState(false);
@@ -663,11 +664,14 @@ export function Comments({ hide }: { hide: () => void }) {
             () => write({
               path: '/cards/' + card.id + '/comments',
               method: 'POST',
-              body: { body },
+              body: { body, requestId },
             }),
             setBody,
           );
-          if (saved) setFocused(false);
+          if (saved) {
+            setRequestId(crypto.randomUUID());
+            setFocused(false);
+          }
         }}
       >
         <textarea

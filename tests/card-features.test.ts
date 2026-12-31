@@ -386,6 +386,46 @@ describe('Card search, card details, and attachments', () => {
     sqlite.close();
   });
 
+  it.each(['lists', 'cards', 'comments'] as const)(
+    'deduplicates concurrent and delayed %s retries without merging distinct submissions',
+    async kind => {
+      const owner = 'owner@example.invalid';
+      const board = await createBoard(owner, 'Board');
+      const list = await createList(owner, board.id, 'List');
+      const card = await createCard(owner, list.id, 'Card');
+      const path = {
+        lists: `/api/boards/${board.id}/lists`,
+        cards: `/api/lists/${list.id}/cards`,
+        comments: `/api/cards/${card.id}/comments`,
+      }[kind];
+      const field = kind === 'comments' ? 'body' : 'title';
+      const key = crypto.randomUUID();
+      async function submit(requestId?: string, text = 'Repeat') {
+        const response = await request(owner, path, jsonRequest('POST', {
+          [field]: text, requestId,
+        }));
+        expect(response.status).toBe(201);
+        return readJson<{ id: string }>(response);
+      }
+      const count = () => sqlite.prepare(`SELECT id FROM ${kind}`).all().length;
+      const before = count();
+      const [first, concurrent] = await Promise.all([submit(key), submit(key)]);
+      expect(concurrent).toEqual(first);
+      expect(await submit(key)).toEqual(first);
+      expect(count()).toBe(before + 1);
+      expect((await submit(key, 'Changed')).id).not.toBe(first.id);
+      expect((await submit(crypto.randomUUID())).id).not.toBe(first.id);
+      expect((await submit()).id).not.toBe((await submit()).id);
+      expect(count()).toBe(before + 5);
+      const exported = await request(owner, `/api/boards/${board.id}/export`);
+      const text = await exported.text();
+      expect(text).toContain(first.id);
+      expect(text).not.toContain(key);
+      const result = runExportVerifier(text);
+      expect(result.status, result.stderr).toBe(0);
+    },
+  );
+
   describe('attachment deletion recovery', () => {
     const owner = 'owner@example.invalid';
     const remove = (path: string) => request(owner, path, { method: 'DELETE' });

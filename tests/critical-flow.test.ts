@@ -120,12 +120,35 @@ it('renders lists and ordered cards from the board response', () => {
   expect(order()).toEqual(['a', 'b2', 'c']);
 });
 
+it('reuses the card request ID when the first response is lost', async () => {
+  const send = fetch;
+  let lost = false;
+  vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
+    const response = await send(url, init);
+    if (!lost && url === '/api/lists/todo/cards' && init?.method === 'POST') {
+      lost = true;
+      throw new TypeError('Connection lost');
+    }
+    return response;
+  });
+  get('[aria-label="Add card to To do"]').click();
+  const field = await type('Card title', 'Retry');
+  field.closest('form')!.requestSubmit();
+  await vi.waitFor(() => {
+    expect(lost).toBe(true);
+    expect(field.hasAttribute('disabled')).toBe(false);
+  });
+  field.closest('form')!.requestSubmit();
+  await vi.waitFor(() => expect(writes).toHaveLength(2));
+  expect(writes[1]).toEqual(writes[0]);
+});
+
 it('creates a card and shows the persisted card', async () => {
   get('[aria-label="Add card to To do"]').click();
   const field = await type('Card title', 'Ship');
   field.closest('form')!.requestSubmit();
   await vi.waitFor(() => expect(get('[data-card="new"]').textContent).toContain('Ship'));
-  expect(writes).toEqual([['POST /api/lists/todo/cards', { title: 'Ship' }]]);
+  expect(writes).toEqual([['POST /api/lists/todo/cards', { title: 'Ship', requestId: expect.any(String) }]]);
 });
 
 it('moves down between stable neighboring card IDs with Alt+ArrowDown', async () => {
@@ -145,7 +168,7 @@ it('posts a comment and renders the refreshed discussion', async () => {
   const field = await type('Write a comment', 'Ready for review');
   field.closest('form')!.requestSubmit();
   await vi.waitFor(() => expect(Array.from(document.querySelectorAll('dialog p'), p => p.textContent)).toContain('Ready for review'));
-  expect(writes).toEqual([['POST /api/cards/a/comments', { body: 'Ready for review' }]]);
+  expect(writes).toEqual([['POST /api/cards/a/comments', { body: 'Ready for review', requestId: expect.any(String) }]]);
 });
 
 it('filters board cards by case-insensitive Czech text', async () => {

@@ -120,6 +120,10 @@ export const CommentInputSchema = z
   .object({ body: z.string().trim().min(1).max(5000) })
   .strict();
 
+export const CreateCommentInputSchema = CommentInputSchema.extend({
+  requestId: z.uuid().optional(),
+});
+
 export type ChecklistItem = {
   id: string;
   cardId: string;
@@ -222,6 +226,7 @@ export const UpdateBoardInputSchema = z
   );
 
 export const CreateListInputSchema = z.object({
+  requestId: z.uuid().optional(),
   title: TitleSchema,
 });
 
@@ -262,6 +267,7 @@ export const MoveListCardsInputSchema = z
 
 export const CreateCardInputSchema = z
   .object({
+    requestId: z.uuid().optional(),
     title: TitleSchema,
     description: DescriptionSchema.optional(),
   })

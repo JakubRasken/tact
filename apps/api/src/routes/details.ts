@@ -1,3 +1,4 @@
+import { createId } from '../lib/createId';
 import { Hono } from 'hono';
 import { and, eq, exists, sql } from 'drizzle-orm';
 import {
@@ -5,6 +6,7 @@ import {
   ChecklistInputSchema,
   ChecklistUpdateSchema,
   CommentInputSchema,
+  CreateCommentInputSchema,
   LabelInputSchema,
 } from '@tact/shared';
 import { visibleBoard, visibleBoardQuery, visibleCard, visibleCardQuery } from '../db/access';
@@ -179,16 +181,28 @@ detailRoutes.post('/cards/:id/comments', async (c) => {
   const { db, user } = await account(c);
   const cardId = c.req.param('id');
   if (!(await visibleCard(db, cardId, user.id))) return missing(c);
-  const data = await input(c, CommentInputSchema);
+  const data = await input(c, CreateCommentInputSchema);
   if (!data.ok) return data.response;
-  const [comment] = await db
+  const id = await createId('comments', user.id, cardId, data.value);
+  let [comment] = await db
     .insert(comments)
     .select(sql`
-      SELECT ${crypto.randomUUID()}, ${cardId}, ${user.id}, ${data.value.body},
+      SELECT ${id}, ${cardId}, ${user.id}, ${data.value.body},
              ${new Date().toISOString()}, NULL
       WHERE EXISTS ${visibleCardQuery(db, cardId, user.id)}
     `)
+    .onConflictDoNothing({ target: comments.id })
     .returning();
+  if (!comment && data.value.requestId) {
+    [comment] = await db
+      .select()
+      .from(comments)
+      .where(and(
+        eq(comments.id, id),
+        eq(comments.cardId, cardId),
+        exists(visibleCardQuery(db, cardId, user.id)),
+      ));
+  }
   if (!comment) return missing(c);
   return c.json({ ...comment, email: user.email }, 201);
 });
