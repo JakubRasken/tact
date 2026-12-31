@@ -38,7 +38,11 @@ export const OverviewSchema = z.object({
     z.object({
       id: z.string(),
       repo: z.string(),
-      title: z.string(),
+      title: z.string().nullish().transform((v) => v?.trim() || ''),
+      description: z.string().trim().nullish().catch(undefined),
+      prompt_summary: z.string().trim().nullish().catch(undefined),
+      created_at: timestamp.nullish().catch(undefined),
+      completed_at: timestamp.nullish().catch(undefined),
       agent: z.string(),
       profile: z.string().nullish(),
       risk: z.string(),

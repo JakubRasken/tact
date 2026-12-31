@@ -188,3 +188,22 @@
     font-size: 28px;
   }
 }
+
+.column article {
+  overflow-wrap: anywhere;
+}
+.summary {
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.details {
+  margin: 8px 0;
+}
+.details summary {
+  cursor: pointer;
+}
+.details p {
+  white-space: pre-wrap;
+}

@@ -135,60 +135,83 @@ export default function Agents() {
                       <span>{tasks.length}</span>
                     </div>
                     {!tasks.length && <p className={s.empty}>No tasks</p>}
-                    {tasks.map((t) => (
-                      <article key={t.id}>
-                        <span>{t.repo}</span>
-                        <h4>{t.title}</h4>
-                        <p>
-                          {[t.agent, t.profile].filter(Boolean).join(' / ')}
-                        </p>
-                        <span>
-                          <strong className={s.status} data-status={t.status}>{t.status}</strong>
-                          {' · '}{t.risk} risk ·{' '}
-                          {t.claimed_at
-                            ? duration(
-                                (t.status === 'running' ? now : Date.parse(t.updated_at)) -
-                                  Date.parse(t.claimed_at),
-                              )
-                            : 'Not started'}
-                        </span>
-                        {(t.additions != null || t.deletions != null) && (
-                          <p className={s.diff}>
-                            {t.additions != null && <span>+{t.additions}</span>}
-                            {t.deletions != null && <span className={s.deletions}>−{t.deletions}</span>}
-                          </p>
-                        )}
-                        {t.pr_url && /^https:\/\//i.test(t.pr_url) && (
+                    {tasks.map((t) => {
+                      const summary = t.description || t.prompt_summary;
+                      const title = t.title || summary?.split('\n')[0].slice(0, 90) || 'Task ' + t.id;
+                      return (
+                        <article key={t.id}>
+                          <span>{t.repo}</span>
+                          <h4>{title}</h4>
+                          {summary && summary !== title && (
+                            <p className={s.summary}>{summary}</p>
+                          )}
                           <p>
-                            <a
-                              href={t.pr_url}
-                              target="_blank"
-                              rel="noreferrer"
-                              aria-label={`View PR for ${t.title} (opens in new tab)`}
-                            >
-                              View PR ↗
-                            </a>
+                            {[t.agent, t.profile].filter(Boolean).join(' / ')}
                           </p>
-                        )}
-                        {t.status === 'queued' && (
-                          <button
-                            type="button"
-                            aria-label={`Approve ${t.title}`}
-                            disabled={offline || approve.isPending}
-                            onClick={() => {
-                              if (
-                                confirm(
-                                  'Approve “' + t.title + '” for execution?',
+                          <span>
+                            <strong className={s.status} data-status={t.status}>{t.status}</strong>
+                            {' · '}{t.risk} risk ·{' '}
+                            {t.claimed_at
+                              ? duration(
+                                  (t.status === 'running' ? now : Date.parse(t.updated_at)) -
+                                    Date.parse(t.claimed_at),
                                 )
-                              )
-                                approve.mutate(t.id);
-                            }}
-                          >
-                            Approve
-                          </button>
-                        )}
-                      </article>
-                    ))}
+                              : 'Not started'}
+                          </span>
+                          <details className={s.details}>
+                            <summary>Task details</summary>
+                            {t.description && <p>{t.description}</p>}
+                            {t.prompt_summary && t.prompt_summary !== t.description && (
+                              <p>Prompt summary · {t.prompt_summary}</p>
+                            )}
+                            <p>Task ID · {t.id}</p>
+                            {Object.entries({
+                              Created: t.created_at,
+                              Claimed: t.claimed_at,
+                              Completed: t.completed_at,
+                            }).map(([label, date]) => date && (
+                              <div key={label}>{label} <time dateTime={date}>{new Date(date).toLocaleString()}</time></div>
+                            ))}
+                          </details>
+                          <small>Updated <time dateTime={t.updated_at}>{new Date(t.updated_at).toLocaleString()}</time></small>
+                          {(t.additions != null || t.deletions != null) && (
+                            <p className={s.diff}>
+                              {t.additions != null && <span>+{t.additions}</span>}
+                              {t.deletions != null && <span className={s.deletions}>−{t.deletions}</span>}
+                            </p>
+                          )}
+                          {t.pr_url && /^https:\/\//i.test(t.pr_url) && (
+                            <p>
+                              <a
+                                href={t.pr_url}
+                                target="_blank"
+                                rel="noreferrer"
+                                aria-label={`View PR for ${title} (opens in new tab)`}
+                              >
+                                View PR ↗
+                              </a>
+                            </p>
+                          )}
+                          {t.status === 'queued' && (
+                            <button
+                              type="button"
+                              aria-label={`Approve ${title}`}
+                              disabled={offline || approve.isPending}
+                              onClick={() => {
+                                if (
+                                  confirm(
+                                    'Approve “' + title + '” for execution?',
+                                  )
+                                )
+                                  approve.mutate(t.id);
+                              }}
+                            >
+                              Approve
+                            </button>
+                          )}
+                        </article>
+                      );
+                    })}
                   </section>
                 );
               })}

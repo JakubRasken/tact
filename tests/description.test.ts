@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { stripMarkdown } from '../apps/web/src/board/description';
+import { cardPreview, cardTitle, stripMarkdown } from '../apps/web/src/board/description';
 
 describe('stripMarkdown', () => {
   it('returns an empty string for empty, whitespace-only, or markup-only inputs', () => {
@@ -205,4 +205,11 @@ describe('stripMarkdown', () => {
     expect(preview).toBe(preview.trim());
     expect(/\s{2,}|\n/.test(preview)).toBe(false);
   });
+});
+
+it('keeps content visible on cards with blank titles or Markdown-only previews', () => {
+  expect(cardTitle({ title: ' ', description: '  **Restore queue**' })).toBe('Restore queue');
+  expect(cardTitle({ title: '', description: '' })).toBe('Untitled card');
+  expect(cardPreview(' '.repeat(510) + 'Next steps')).toBe('Next steps');
+  expect(cardPreview('```ts\nrun()\n```')).toContain('run()');
 });

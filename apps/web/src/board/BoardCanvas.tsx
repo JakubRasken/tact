@@ -33,7 +33,7 @@ import {
   SmokedSubmenu,
 } from '../components/SmokedMenu';
 import type { Edit } from '../components/Editor';
-import { stripMarkdown } from './description';
+import { cardPreview, cardTitle } from './description';
 import { boardMove } from './move';
 import { boardQueryKey } from './keys';
 import { useEdgeScroll } from './useEdgeScroll';
@@ -623,7 +623,7 @@ function Task({
       {...drag.listeners}
       role="button"
       tabIndex={0}
-      aria-label={card.title}
+      aria-label={cardTitle(card)}
       aria-keyshortcuts="Alt+ArrowLeft Alt+ArrowRight Alt+ArrowUp Alt+ArrowDown"
       data-card={card.id}
       data-before={before}
@@ -659,7 +659,7 @@ function CardFace({
   card: Card;
   onToggleComplete?: () => void;
 }) {
-  const description = stripMarkdown(card.description.slice(0, 500));
+  const description = cardPreview(card.description);
   const hasCover = !!(card.coverAttachmentId || card.coverColor);
   return (
     <span className={s.face} data-cover={hasCover || undefined}>
@@ -692,7 +692,7 @@ function CardFace({
               type="button"
               className={s.quickCheck}
               data-done={card.completed || undefined}
-              aria-label={`Mark ${card.title} complete`}
+              aria-label={`Mark ${cardTitle(card)} complete`}
               aria-pressed={card.completed}
               onPointerDown={(e) => e.stopPropagation()}
               onClick={(e) => {
@@ -707,7 +707,7 @@ function CardFace({
               )}
             </button>
           )}
-          <span className={s.titleText}>{card.title}</span>
+          <span className={s.titleText}>{cardTitle(card)}</span>
           <Pencil className={s.editHint} aria-hidden="true" />
         </span>
         {description && <span className={s.preview}>{description}</span>}

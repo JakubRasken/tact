@@ -1,3 +1,4 @@
+import { cardTitle } from '../board/description';
 import { useRecoveryDraft } from '../Recovery';
 import { useEffect, useRef, useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
@@ -105,7 +106,7 @@ function Title() {
             type="button"
             onClick={() => setDraft(card.title)}
           >
-            {card.title}
+            {cardTitle(card)}
           </button>
         </h2>
       )}
@@ -532,6 +533,10 @@ export default function CardDialog({
                 }}
               >
                 <Title />
+                <small>
+                  {card?.completed ? 'Complete' : 'Open'}
+                  {card?.updatedAt && <> · Updated <time dateTime={card.updatedAt}>{new Date(card.updatedAt).toLocaleString()}</time></>}
+                </small>
                 <Properties />
                 <Description />
                 <Files />
