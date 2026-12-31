@@ -1,3 +1,5 @@
+import { cardIds, discussion, owner as scaleOwner, seedLargeBoard } from './largeBoard';
+import type { BoardDetail, CardDetail } from '@tact/shared';
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
@@ -2399,6 +2401,102 @@ describe('read page boundaries', () => {
         expect(keys(rows)).toEqual(expected);
       for (const rows of [data.comments, data.attachments])
         expect(keys(rows)).toEqual(ids(count).reverse().slice(offset, offset + 100));
+    }
+  });
+});
+
+describe('large board', () => {
+  const active = cardIds.filter((_, i) => i < 950 && i % 50 !== 49);
+  const keys = (rows: { id: string }[]) => rows.map(row => row.id);
+
+  beforeEach(() => {
+    sqlite = createSqlite();
+    database = new TestD1Database(sqlite) as unknown as D1Database;
+    seedLargeBoard(sqlite);
+  });
+  afterEach(() => sqlite.close());
+
+  // The adapter prepares once per execution, including each statement inside batch().
+  async function measured<T>(path: string, bytes: number, queries: number, init?: RequestInit) {
+    const spy = vi.spyOn(sqlite, 'prepare');
+    try {
+      const response = await request(scaleOwner, '/api/' + path, init);
+      const body = await response.text();
+      expect(response.status, body.slice(0, 150)).toBe(200);
+      expect(Buffer.byteLength(body)).toBeLessThanOrEqual(bytes);
+      expect(spy.mock.calls.length).toBeGreaterThan(0);
+      expect(spy.mock.calls.length).toBeLessThanOrEqual(queries);
+      return { data: JSON.parse(body) as T, next: response.headers.get('X-Next-Offset') };
+    } finally {
+      spy.mockRestore();
+    }
+  }
+
+  it('loads every active card once across split lists', async () => {
+    for (let offset = 0; offset < active.length; offset += 250) {
+      const { data, next } = await measured<BoardDetail>('boards/b?offset=' + offset, 125_000, 8);
+      const expected = active.slice(offset, offset + 250);
+      expect(next).toBe(offset + 250 < active.length ? String(offset + 250) : null);
+      expect(keys(data.lists)).toEqual([...new Set(expected.map(id => 'l' + Math.floor(Number(id.slice(1)) / 50)))]);
+      for (const list of data.lists) {
+        expect(list.cards.every(card => card.listId === list.id)).toBe(true);
+      }
+      const cards = data.lists.flatMap(list => list.cards);
+      expect(keys(cards)).toEqual(expected);
+      expect(cards.every(card => card.badges?.total === 1 && card.badges.done === 1 &&
+        card.badges.attachments === 1 && card.badges.labels.length === 1 &&
+        card.badges.comments === (card.id === 'c000' ? 121 : 1))).toBe(true);
+    }
+  });
+
+  it('pages only matching active search hits in board order', async () => {
+    const hits = active.filter(id => Number(id.slice(1)) % 7 === 0);
+    for (let offset = 0; offset < hits.length; offset += 50) {
+      const { data } = await measured<SearchBody>('search?q=needle&offset=' + offset, 6_000, 3);
+      expect(keys(data.results)).toEqual(hits.slice(offset, offset + 50));
+      expect(data.nextOffset).toBe(offset + 50 < hits.length ? offset + 50 : null);
+    }
+  });
+
+  it('pages card discussion newest first with tied timestamps', async () => {
+    for (const offset of [0, 100]) {
+      const { data, next } = await measured<CardDetail>('cards/c000?offset=' + offset, 18_000, 11);
+      expect(keys(data.comments)).toEqual(discussion.slice(offset, offset + 100));
+      expect(next).toBe(offset ? null : '100');
+    }
+  });
+
+  it('exports archived and active cards with all related records', async () => {
+    type ExportCard = CardDetail & { archived: boolean };
+    type Export = { lists: { id: string; archived: boolean; cards: ExportCard[] }[] };
+    const { data } = await measured<Export>('boards/b/export', 1_200_000, 14);
+    expect(keys(data.lists)).toEqual(Array.from({ length: 20 }, (_, i) => 'l' + i));
+    for (const [i, list] of data.lists.entries()) {
+      expect(list.archived).toBe(i === 19);
+      expect(keys(list.cards)).toEqual(cardIds.slice(i * 50, i * 50 + 50));
+      expect(list.cards.map(card => [
+        card.archived, keys(card.comments), keys(card.checklists), keys(card.checklist),
+        keys(card.attachments), card.attachments[0]?.filename, keys(card.badges!.labels),
+      ])).toEqual(list.cards.map(({ id }, index) => [
+        index === 49, id === 'c000' ? discussion : ['comment' + id], ['group' + id],
+        ['item' + id], ['file' + id], id + '.txt', [index % 2 ? 'red' : 'blue'],
+      ]));
+    }
+  });
+
+  it('persists cross-list movement and reorder with unique positions', async () => {
+    const target = cardIds.slice(50, 99);
+    for (const index of [20, 2]) {
+      const { data } = await measured<CardBody>('cards/c000/move', 512, 7, jsonRequest('PATCH', {
+        listId: 'l1', previousCardId: target[index - 1], nextCardId: target[index],
+      }));
+      expect(data.listId).toBe('l1');
+      const { data: board } = await measured<BoardDetail>('boards/b', 125_000, 8);
+      const [source, destination] = board.lists;
+      expect(keys(source.cards)).toEqual(cardIds.slice(1, 49));
+      expect(keys(destination.cards)).toEqual([...target.slice(0, index), 'c000', ...target.slice(index)]);
+      for (const { cards } of [source, destination])
+        expect(cards.every((card, i) => !i || cards[i - 1].position < card.position)).toBe(true);
     }
   });
 });
