@@ -1,3 +1,4 @@
+import { createId } from '../lib/createId';
 import { nextCardTimestamp } from '../db/cardVersion';
 import { readPage } from '../lib/page';
 import { chunk } from '../lib/chunk';
@@ -67,11 +68,11 @@ cardRoutes.post('/lists/:listId/cards', async (c) => {
     .from(cards)
     .where(and(eq(cards.listId, listId), isNull(cards.archivedAt)));
 
-  const id = crypto.randomUUID();
+  const id = await createId('cards', user.id, listId, parsed.data);
   const now = new Date().toISOString();
   const description = parsed.data.description ?? '';
 
-  const [inserted] = await db
+  let [inserted] = await db
     .insert(cards)
     .select(sql`
       SELECT ${id}, ${listId}, ${parsed.data.title}, ${description},
@@ -79,7 +80,18 @@ cardRoutes.post('/lists/:listId/cards', async (c) => {
              (${nextPosition}), ${now}, ${now}, NULL
       WHERE EXISTS ${visibleListQuery(db, listId, user.id)}
     `)
+    .onConflictDoNothing({ target: cards.id })
     .returning();
+  if (!inserted && parsed.data.requestId) {
+    [inserted] = await db
+      .select()
+      .from(cards)
+      .where(and(
+        eq(cards.id, id),
+        eq(cards.listId, listId),
+        exists(visibleListQuery(db, listId, user.id)),
+      ));
+  }
   if (!inserted) return missing(c);
   return c.json(toCard(inserted), 201);
 });

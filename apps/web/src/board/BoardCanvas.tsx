@@ -731,6 +731,7 @@ function Composer({
   onError: (message: string) => void;
 }) {
   const [title, setTitle] = useState('');
+  const [requestId] = useState(() => crypto.randomUUID());
   const change = useChange(boardId);
   const type = listId ? 'card' : 'list';
   const cancel = onCancel ?? close;
@@ -749,7 +750,7 @@ function Composer({
               ? '/lists/' + listId + '/cards'
               : '/boards/' + boardId + '/lists',
             method: 'POST',
-            body: { title },
+            body: { title, requestId },
           },
           { onSuccess: close, onError: (error) => onError(error.message) },
         );

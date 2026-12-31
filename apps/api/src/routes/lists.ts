@@ -1,3 +1,4 @@
+import { createId } from '../lib/createId';
 import { nextCardTimestamp } from '../db/cardVersion';
 import { chunk } from '../lib/chunk';
 import { Hono } from 'hono';
@@ -66,24 +67,35 @@ listRoutes.post('/boards/:boardId/lists', async (c) => {
     .from(lists)
     .where(and(eq(lists.boardId, boardId), isNull(lists.archivedAt)));
 
-  const id = crypto.randomUUID();
+  const id = await createId('lists', user.id, boardId, parsed.data);
   const now = new Date().toISOString();
 
-  const [inserted] = await db
+  let [inserted] = await db
     .insert(lists)
     .select(sql`
       SELECT ${id}, ${boardId}, ${parsed.data.title}, (${nextPosition}),
              ${now}, ${now}, NULL
       WHERE EXISTS ${visibleBoardQuery(db, boardId, user.id)}
     `)
-    .returning({ position: lists.position });
+    .onConflictDoNothing({ target: lists.id })
+    .returning({ position: lists.position, title: lists.title });
+  if (!inserted && parsed.data.requestId) {
+    [inserted] = await db
+      .select({ position: lists.position, title: lists.title })
+      .from(lists)
+      .where(and(
+        eq(lists.id, id),
+        eq(lists.boardId, boardId),
+        exists(visibleBoardQuery(db, boardId, user.id)),
+      ));
+  }
   if (!inserted) return missing(c);
   const { position } = inserted;
 
   const list: List = {
     id,
     boardId,
-    title: parsed.data.title,
+    title: inserted.title,
     position,
   };
   return c.json(list, 201);
