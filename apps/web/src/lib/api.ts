@@ -74,11 +74,24 @@ function appendPage(first: unknown, next: unknown) {
   }
 }
 
+const pendingCreates = new Map<string, Promise<unknown>>();
+const keyedCreate = /^\/(?:boards\/[^/]+\/(?:lists|labels)|lists\/[^/]+\/cards|cards\/[^/]+\/(?:comments|checklists?))$/;
+
 export async function api<T>(
   path: string,
   method = 'GET',
   body?: unknown,
 ): Promise<T> {
+  if (method === 'POST' && keyedCreate.test(path)) {
+    const operation = JSON.stringify([path, body]);
+    const pending = pendingCreates.get(operation);
+    if (pending) return pending as Promise<T>;
+    const create = requestPage(path, method, body, crypto.randomUUID())
+      .then(page => page.data as T)
+      .finally(() => pendingCreates.delete(operation));
+    pendingCreates.set(operation, create);
+    return create;
+  }
   const first = await requestPage(path, method, body);
   let offset = first.offset;
   let previous = 0;
@@ -97,16 +110,19 @@ async function requestPage(
   path: string,
   method = 'GET',
   body?: unknown,
+  key?: string,
 ) {
   const multipart = body instanceof FormData;
-  const res = await fetch('/api' + path, {
+  const send = () => fetch('/api' + path, {
     method,
     headers:
       multipart || body === undefined
         ? {}
-        : { 'Content-Type': 'application/json' },
+        : { 'Content-Type': 'application/json', ...(key && { 'Idempotency-Key': key }) },
     body: multipart ? body : JSON.stringify(body),
-  }).catch(() => {
+  });
+  // Retry one transport failure only when the server can replay the create.
+  const res = await (key ? send().catch(send) : send()).catch(() => {
     // Move rollback distinguishes network failures from server rejections.
     throw new TypeError('Unable to reach Tact.');
   });

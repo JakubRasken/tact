@@ -156,3 +156,31 @@ it('reassembles split lists, card details, archives and array pages', async () =
     expect(fetch).toHaveBeenLastCalledWith('/api/boards?archived=true&offset=90', expect.anything());
   }
 });
+
+it.each(['/lists/l/cards', '/cards/c/comments', '/boards/b/lists', '/boards/b/labels',
+  '/cards/c/checklists', '/cards/c/checklist'])(
+  'shares overlapping submits and retries a lost response with the same key for %s',
+  async path => {
+    const fetch = vi.fn().mockRejectedValueOnce(new TypeError('offline'))
+      .mockImplementation(async () => Response.json({ id: 'created' }));
+    vi.stubGlobal('fetch', fetch);
+    const submit = () => api(path, 'POST', { title: 'Test' });
+    await Promise.all([submit(), submit()]);
+    expect(fetch).toHaveBeenCalledTimes(2);
+    const key = (i: number) => fetch.mock.calls[i]![1].headers['Idempotency-Key'];
+    expect(key(0)).toBeTruthy();
+    expect(key(1)).toBe(key(0));
+    await submit();
+    expect(key(2)).not.toBe(key(0));
+  },
+);
+
+it.each(['/boards', '/cards/c/copy', '/lists/l/copy', '/cards/c/attachments'])(
+  'does not retry unprotected POST %s after a transport failure',
+  async path => {
+    const fetch = vi.fn().mockRejectedValue(new TypeError('offline'));
+    vi.stubGlobal('fetch', fetch);
+    await expect(api(path, 'POST', {})).rejects.toThrow('Unable to reach Tact.');
+    expect(fetch).toHaveBeenCalledTimes(1);
+  },
+);
