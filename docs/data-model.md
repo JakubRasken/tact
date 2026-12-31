@@ -353,7 +353,7 @@ Notation used below:
 | `id` | `TEXT PRIMARY KEY NOT NULL` | `id` | UUID v4 |
 | `card_id` | `TEXT NOT NULL REFERENCES cards(id) ON DELETE CASCADE` | `cardId` | Parent card |
 | `user_id` | `TEXT NOT NULL REFERENCES users(id)` | `userId` | Uploader (`ON DELETE NO ACTION`) |
-| `object_key` | `TEXT NOT NULL UNIQUE` | `objectKey` | R2 key: `cards/<card_id>/<id>`; never returned to clients |
+| `object_key` | `TEXT NOT NULL UNIQUE` | `objectKey` | R2 key: `cards/<card_id>/<id>`; returned only in board exports |
 | `filename` | `TEXT NOT NULL` | `filename` | Sanitized via `safeName()` (max 160 chars, fallback `'attachment'`) |
 | `content_type` | `TEXT NOT NULL` | `contentType` | Normalized MIME; verified by magic bytes for safe image types |
 | `size` | `INTEGER NOT NULL` | `size` | Byte length (`<= 10 MiB`) |
@@ -366,7 +366,7 @@ Notation used below:
   - **[DB]** `object_key` is globally unique; rows cascade-delete with parent card; every row deletion (direct or cascaded) queues its `object_key` into `pending_file_deletes` in the same SQLite transaction.
   - **[App: `apps/api/src/routes/attachments.ts`, `packages/shared/src/constants.ts`]** Max size is `MAX_ATTACHMENT_BYTES` (`10 * 1024 * 1024` bytes); `bodyLimit` caps multipart requests at `MAX_ATTACHMENT_BYTES + 32768`; exactly one `file` field per upload.
   - **[App: `apps/api/src/routes/attachments.ts`]** Declared image types (`image/png`, `image/jpeg`, `image/webp`, `image/gif`, `image/avif`) are verified against 16-byte container magic signatures (`matchesImage`); mismatches or invalid MIME strings are downgraded to `'application/octet-stream'`. Uploads are written to R2 with `httpMetadata.contentType = 'application/octet-stream'` and `customMetadata.verifiedType = row.contentType`.
-  - **[App: `apps/api/src/db/details.ts`]** `publicAttachment()` omits `objectKey` from all API payloads.
+  - **[App: `apps/api/src/db/details.ts`]** `publicAttachment()` omits `objectKey` from ordinary responses. Board exports add the stored key.
   - **[App: `apps/api/src/routes/attachments.ts`]** Uploads write to R2 before inserting into D1; if D1 insert fails (e.g., concurrent card deletion invalidates FK), the handler attempts immediate `R2.delete(objectKey)` and falls back to inserting `objectKey` into `pending_file_deletes`.
 
 ---

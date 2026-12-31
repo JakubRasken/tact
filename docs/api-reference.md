@@ -873,7 +873,7 @@ Uploads a file to R2 (`ATTACHMENTS`) and records metadata in D1. Triggers asynch
   - File size limit: `MAX_ATTACHMENT_BYTES = 10,485,760` bytes (`10 MiB`).
   - Filename sanitization (`safeName`): NFKC normalized, basename only, control/format chars (`\p{Cc}`, `\p{Cf}`) and `<>:"|?*` replaced with `_`, leading/trailing dots & whitespace stripped, capped at 160 code points, fallback `'attachment'`.
   - MIME verification: parameter suffix stripped, lowercased, max 128 chars, validated against MIME regex; declared safe image types (`image/png`, `image/jpeg`, `image/webp`, `image/gif`, `image/avif`) are verified against 16-byte container magic bytes. Invalid or mismatched types are stored as `application/octet-stream`.
-- **Response `201 Created`:** `Attachment` (`objectKey` is never exposed):
+- **Response `201 Created`:** `Attachment` (only the board export includes `objectKey`):
   ```json
   {
     "id": "uuid",

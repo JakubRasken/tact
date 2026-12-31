@@ -1059,43 +1059,80 @@ describe('Card search, card details, and attachments', () => {
       completed: true, coverColor: '#355e4b',
     };
     expect((await request(owner, path, jsonRequest('PATCH', fields))).status).toBe(200);
+    // Distinguish a legacy-only assignment from the dual-written one above.
+    sqlite.exec(`
+      INSERT INTO users VALUES ('peer','peer@example.invalid','private-account-time'),
+        ('unrelated','unrelated@example.invalid','private-account-time');
+      INSERT INTO pending_file_deletes VALUES ('private-cleanup-key');
+    `);
+    const joined = '2025-01-01T00:00:00.000Z';
+    sqlite.prepare("INSERT INTO board_members(board_id,user_id,role,starred,created_at) VALUES (?,'peer','member',1,?)")
+      .run(board.id, joined);
+    sqlite.prepare("UPDATE cards SET assignee_id='peer' WHERE id=?").run(active.id);
+    sqlite.prepare('UPDATE comments SET updated_at=? WHERE id=?').run(joined, comment.id);
+    sqlite.prepare('UPDATE cards SET cover_attachment_id=? WHERE id=?').run(file.id, card.id);
+    sqlite.prepare("UPDATE attachments SET object_key='stored/draft' WHERE id=?").run(file.id);
     const original = await readJson<BoardDetail>(await request(owner, boardPath));
     const snapshot = async () => {
       const response = await request(owner, boardPath + '/export');
       expect(response.status).toBe(200);
       const text = await response.text();
-      expect(text).not.toMatch(/objectKey|object_key|original bytes/);
+      expect(text).not.toMatch(/original bytes|private-account-time|private-cleanup-key|unrelated@example|"(?:token|secret|password)"/i);
       const result = runExportVerifier(text);
       expect(result.status, result.stderr).toBe(0);
       expect(result.stdout).toContain('lists=2 cards=2 checklists=1 checklistItems=2 comments=1 attachments=1');
-      return JSON.parse(text);
+      const data = JSON.parse(text);
+      const timestamps = (table: 'boards' | 'lists' | 'cards', id: string) =>
+        sqlite.prepare(`SELECT created_at AS createdAt, updated_at AS updatedAt, archived_at AS archivedAt
+          FROM ${table} WHERE id=?`).get(id)!;
+      expect(data.omissions).toEqual({
+        attachmentBytes: expect.any(String),
+        otherMemberStars: expect.any(String),
+        userAccounts: expect.any(String),
+      });
+      expect(data).toMatchObject(timestamps('boards', board.id));
+      for (const column of data.lists) {
+        expect(column).toMatchObject(timestamps('lists', column.id));
+        for (const row of column.cards) expect(row).toMatchObject(timestamps('cards', row.id));
+      }
+      expect(data.members).toEqual([
+        { id: comment.userId, email: owner, role: 'owner', createdAt: sqlite.prepare(
+          'SELECT created_at FROM board_members WHERE board_id=? AND user_id=?',
+        ).get(board.id, comment.userId)?.created_at },
+        { id: 'peer', email: 'peer@example.invalid', role: 'member', createdAt: joined },
+      ]);
+      return data;
     };
     const first = await snapshot();
     expect(first).toMatchObject(original);
     expect(first).toMatchObject({
       title: 'Příprava vydání', archived: false, availableLabels: [label],
-      members: [{ id: comment.userId, email: owner, role: 'owner' }],
+      starred: false,
     });
     const details = {
       ...fields, id: card.id, listId: list.id, position: card.position,
+      cardMemberIds: [comment.userId], coverAttachmentId: file.id,
       title: 'Návrh', description: 'Žluťoučký kůň', assigneeIds: [comment.userId],
       badges: {
         comments: 1, attachments: 1, total: 2, done: 1,
         labels: [label],
         assignees: [{ email: owner }],
       },
-      comments: [{ ...comment, body: 'Příliš žluťoučký kůň úpěl.', email: owner }],
+      comments: [{ ...comment, updatedAt: joined, body: 'Příliš žluťoučký kůň úpěl.', email: owner }],
       checklists: [group],
       checklist: [
         { ...items[0], completed: true },
         { ...items[1], completed: false },
       ],
       attachments: [{
-        ...file, filename: 'draft.txt', size: 14, contentType: 'text/plain',
+        ...file, objectKey: 'stored/draft', filename: 'draft.txt', size: 14, contentType: 'text/plain',
         url: `/api/attachments/${file.id}/download`,
       }],
     };
     expect(first.lists[0].cards[0]).toMatchObject({ ...details, archived: false });
+    expect(first.lists[0].cards[1]).toMatchObject({
+      assigneeId: 'peer', assigneeIds: ['peer'], cardMemberIds: [],
+    });
     for (const resource of [path, `/api/lists/${list.id}`, boardPath]) {
       expect((await request(owner, resource, jsonRequest('PATCH', { archived: true }))).status).toBe(204);
       expect(await snapshot()).toMatchObject({
