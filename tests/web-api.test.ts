@@ -156,3 +156,15 @@ it('reassembles split lists, card details, archives and array pages', async () =
     expect(fetch).toHaveBeenLastCalledWith('/api/boards?archived=true&offset=90', expect.anything());
   }
 });
+
+it('opens login only for unauthenticated responses', async () => {
+  const events = new EventTarget();
+  const lock = vi.fn();
+  events.addEventListener('tact:unauthorized', lock);
+  vi.stubGlobal('window', events);
+  for (const status of [403, 401]) {
+    vi.stubGlobal('fetch', async () => new Response(null, { status }));
+    await expect(api('/me')).rejects.toBeInstanceOf(AccessError);
+    expect(lock).toHaveBeenCalledTimes(status === 401 ? 1 : 0);
+  }
+});

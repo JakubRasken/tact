@@ -218,3 +218,14 @@ export const attachments = sqliteTable(
 export const pendingFileDeletes = sqliteTable('pending_file_deletes', {
   objectKey: text('object_key').primaryKey(),
 });
+
+export const ownerSessions = sqliteTable('owner_sessions', {
+  digest: text('digest').primaryKey(),
+  expires: integer('expires').notNull(),
+});
+
+export const loginLimits = sqliteTable('login_limits', {
+  bucket: text('bucket').primaryKey(),
+  attempts: integer('attempts').notNull(),
+  expires: integer('expires').notNull(),
+});

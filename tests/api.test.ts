@@ -1,3 +1,4 @@
+import { createHmac, pbkdf2Sync } from 'node:crypto';
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
@@ -479,6 +480,61 @@ describe('Tact API', () => {
   });
 
   // docs/roles-and-permissions.md §2.1–2.9. Paths follow apps/api/src/routes/*.ts.
+  describe('owner sessions', () => {
+    const origin = 'https://tact.example';
+    const password = 'test-only-password-fixture';
+    const salt = Buffer.alloc(16, 7);
+    const key = pbkdf2Sync(password, salt, 100000, 32, 'sha256');
+    const verifier = createHmac('sha256', key).update('tact-owner-v1').digest('hex');
+    const configured = () => ({
+      ...productionEnv(), OWNER_EMAIL: 'Owner@example.com',
+      OWNER_PASSWORD_HASH: 'v1:' + salt.toString('hex') + ':' + verifier,
+    });
+    function login(value = password, source = origin) {
+      return app.request(origin + '/api/auth/login', {
+        method: 'POST', headers: { Origin: source, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ password: value, email: 'other@example.com' }),
+      }, configured());
+    }
+    function me(cookie: string, env = configured()) {
+      return app.request(origin + '/api/me', { headers: { cookie } }, env);
+    }
+
+    it('binds a secure session to the existing owner and revokes it on logout', async () => {
+      const existing = await request('owner@example.com', '/api/me');
+      const response = await login();
+      expect(response.status).toBe(204);
+      const header = response.headers.get('Set-Cookie')!;
+      for (const flag of ['__Host-tact=', 'HttpOnly', 'Secure', 'SameSite=Strict', 'Path=/', 'Max-Age=43200']) {
+        expect(header).toContain(flag);
+      }
+      const cookie = header.split(';')[0];
+      expect(await (await me(cookie)).json()).toEqual(await existing.json());
+      expect((await me(cookie + '0')).status).toBe(401);
+      expect((await me(cookie, { ...configured(), OWNER_EMAIL: 'other@example.com' })).status).toBe(401);
+      const logout = await app.request(origin + '/api/auth/logout', {
+        method: 'POST', headers: { cookie, Origin: origin },
+      }, configured());
+      expect(logout.status).toBe(204);
+      expect(logout.headers.get('Set-Cookie')).toContain('Max-Age=0');
+      expect((await me(cookie)).status).toBe(401);
+    });
+
+    it('rejects expired sessions and cross-origin logins', async () => {
+      expect((await login(password, 'https://other.example')).status).toBe(403);
+      const cookie = (await login()).headers.get('Set-Cookie')!.split(';')[0];
+      sqlite.exec('UPDATE owner_sessions SET expires = 0');
+      expect((await me(cookie)).status).toBe(401);
+    });
+
+    it('limits failed attempts across requests until the window expires', async () => {
+      for (let i = 0; i < 5; i++) expect((await login('wrong')).status).toBe(401);
+      expect((await login()).status).toBe(429);
+      sqlite.exec('UPDATE login_limits SET expires = 0');
+      expect((await login()).status).toBe(204);
+    });
+  });
+
   describe('mutation permissions', () => {
     const roles = ['anonymous', 'outsider', 'member', 'owner'] as const;
     type Statuses = readonly [number, number, number, number];
@@ -577,6 +633,8 @@ describe('Tact API', () => {
         .filter(({ method }) => ['POST', 'PUT', 'PATCH', 'DELETE'].includes(method))
         .map(({ method, path }) => signature(method, path));
       const covered = cases.map(([method, path]) => signature(method, '/api' + path));
+      // Session endpoints are exercised separately with real cookies above.
+      covered.push('POST /api/auth/login', 'POST /api/auth/logout');
       expect(new Set(covered)).toEqual(new Set([
         ...registered, 'DELETE /api/boards/:id', 'DELETE /api/lists/:id',
       ]));

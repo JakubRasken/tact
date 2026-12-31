@@ -112,8 +112,10 @@ async function requestPage(
   });
   if (res.status === 204) return { data: undefined, offset: null };
   const data: unknown = await res.json().catch(() => null);
-  if (res.status === 401)
+  if (res.status === 401) {
+    if (typeof window !== 'undefined') window.dispatchEvent(new Event('tact:unauthorized'));
     throw new AccessError('Sign in again. Copy any unsaved text before reloading.');
+  }
   if (res.status === 403)
     throw new AccessError(
       apiErrorMessage(data) || 'You do not have permission for this action.',
