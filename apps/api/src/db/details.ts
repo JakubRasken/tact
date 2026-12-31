@@ -208,6 +208,13 @@ export async function boardCards(db: Db, boardId: string, ids: string[] | 'all')
 
   return rows.map(({ card, ...counts }) => {
     const assignees = groupedMembers.get(card.id) ?? [];
+    // Preserve the actual join rows before merging legacy-only assignments.
+    const exportFields = ids === 'all' ? {
+      createdAt: card.createdAt,
+      archivedAt: card.archivedAt,
+      archived: card.archivedAt !== null,
+      cardMemberIds: assignees.map(m => m.id),
+    } : {};
     if (
       card.assigneeId &&
       counts.assigneeEmail &&
@@ -217,7 +224,7 @@ export async function boardCards(db: Db, boardId: string, ids: string[] | 'all')
     }
     return {
       ...toCard(card),
-      ...(ids === 'all' ? { archived: card.archivedAt !== null } : {}),
+      ...exportFields,
       assigneeIds: assignees.map((m) => m.id),
       badges: {
         total: 0,
@@ -249,6 +256,8 @@ export async function boardExport(db: Db, boardId: string, userId: string) {
     description: boards.description,
     role: boardMembers.role,
     starred: boardMembers.starred,
+    createdAt: boards.createdAt,
+    updatedAt: boards.updatedAt,
     archivedAt: boards.archivedAt,
   }).from(boards)
     .innerJoin(boardMembers, eq(boardMembers.boardId, boards.id))
@@ -278,7 +287,7 @@ export async function boardExport(db: Db, boardId: string, userId: string) {
       .orderBy(desc(attachments.createdAt), desc(attachments.id)),
     db.select().from(labels).where(eq(labels.boardId, boardId))
       .orderBy(asc(labels.name), asc(labels.id)),
-    db.select({ id: users.id, email: users.email, role: boardMembers.role })
+    db.select({ id: users.id, email: users.email, role: boardMembers.role, createdAt: boardMembers.createdAt })
       .from(boardMembers).innerJoin(users, eq(users.id, boardMembers.userId))
       .where(eq(boardMembers.boardId, boardId)).orderBy(asc(users.email)),
   ]);
@@ -287,6 +296,7 @@ export async function boardExport(db: Db, boardId: string, userId: string) {
   const commentsByCard = byCard(discussion.map(({ comment, email }) => ({ ...comment, email })));
   const filesByCard = byCard(files.map(file => ({
     ...publicAttachment(file),
+    objectKey: file.objectKey,
     url: `/api/attachments/${file.id}/download`,
   })));
   const byList = new Map<string, typeof rows>();
@@ -297,6 +307,11 @@ export async function boardExport(db: Db, boardId: string, userId: string) {
   }
   return {
     ...board,
+    omissions: {
+      attachmentBytes: 'Metadata only. Download files separately.',
+      otherMemberStars: 'Only the requesting member’s star is included.',
+      userAccounts: 'Private account metadata is excluded. Uploaders are referenced by user ID.',
+    },
     archived: board.archivedAt !== null,
     availableLabels,
     members,
