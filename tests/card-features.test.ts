@@ -1064,6 +1064,91 @@ describe('Card search, card details, and attachments', () => {
     if (kind === 'card') expect((await request(member, cardPath, { method: 'DELETE' })).status).toBe(204);
   });
 
+  it('preserves v1 details across independent card and list archives', async () => {
+    const owner = 'owner@example.invalid';
+    const board = await createBoard(owner, 'Release');
+    const peer = await addMember(owner, board.id, 'peer@example.invalid');
+    const boardPath = `/api/boards/${board.id}`;
+    const list = await createList(owner, board.id, 'Review');
+    const other = await createList(owner, board.id, 'Later');
+    const card = await createCard(owner, list.id, 'Draft', 'First version');
+    const sibling = await createCard(owner, other.id, 'Draft', 'Second version');
+    const path = `/api/cards/${card.id}`;
+    const post = async <T>(email: string, suffix: string, body: object) =>
+      readJson<T>(await request(email, path + suffix, jsonRequest('POST', body)));
+    const first = await post<Comment>(owner, '/comments', { body: 'Review\n**today**' });
+    const reply = await post<Comment>(peer.email, '/comments', { body: 'Schváleno ✓' });
+    const fields = { assigneeId: first.userId, dueDate: '2027-01-02' };
+    expect((await request(owner, path, jsonRequest('PATCH', fields))).status).toBe(200);
+    expect((await request(owner, path + '/members/' + peer.id, { method: 'PUT' })).ok).toBe(true);
+    const label = await readJson<Label>(await request(owner, boardPath + '/labels',
+      jsonRequest('POST', { name: 'Ready', color: '#f87462' })));
+    expect((await request(owner, path + '/labels/' + label.id, { method: 'PUT' })).ok).toBe(true);
+    const group = await post<ChecklistGroup>(owner, '/checklists', { title: 'Release' });
+    const done = await post<ChecklistItem>(owner, '/checklist', { title: 'Read', checklistId: group.id });
+    const open = await post<ChecklistItem>(owner, '/checklist', { title: 'Ship', checklistId: group.id });
+    expect((await request(owner, '/api/checklist/' + done.id, jsonRequest('PATCH', { completed: true }))).ok).toBe(true);
+    const files: Attachment[] = [];
+    for (const [email, target, bytes] of [[owner, card.id, 'draft one'], [peer.email, sibling.id, 'draft two']]) {
+      files.push(await readJson<Attachment>(await uploadAttachment(email, target, 'draft.txt', bytes, 'text/plain')));
+    }
+
+    // No JSON importer exists. Compare the entire wire payload across archive writes.
+    const snapshot = async () => {
+      const response = await request(owner, boardPath + '/export');
+      expect(response.status).toBe(200);
+      const text = await response.text();
+      expect(text).not.toMatch(/draft one|draft two/);
+      return JSON.parse(text);
+    };
+    const before = await snapshot();
+    const exported = before.lists[0].cards[0];
+    const ids = [first.userId, peer.id].sort();
+    expect([...exported.assigneeIds].sort()).toEqual(ids);
+    expect([...exported.cardMemberIds].sort()).toEqual(ids);
+    expect(exported.comments).toHaveLength(2);
+    for (const comment of exported.comments) {
+      expect(comment).toMatchObject(sqlite.prepare(
+        'SELECT created_at AS createdAt, updated_at AS updatedAt FROM comments WHERE id=?',
+      ).get(comment.id)!);
+    }
+    const reference = (file: Attachment) => ({
+      ...file, objectKey: `cards/${file.cardId}/${file.id}`, url: `/api/attachments/${file.id}/download`,
+    });
+    expect(before).toMatchObject({
+      formatVersion: 1, omissions: { attachmentBytes: expect.stringMatching(/download/i) },
+      availableLabels: [label], members: [{ id: first.userId, email: owner, role: 'owner' }, peer],
+      lists: [
+        { id: list.id, archived: false, cards: [{
+          id: card.id, description: 'First version', archived: false, dueDate: fields.dueDate,
+          assigneeId: sqlite.prepare('SELECT assignee_id FROM cards WHERE id=?').get(card.id)?.assignee_id,
+          badges: { labels: [label] },
+          comments: expect.arrayContaining([
+            expect.objectContaining({ ...first, email: owner, body: 'Review\n**today**' }),
+            expect.objectContaining({ ...reply, email: peer.email, userId: peer.id, body: 'Schváleno ✓' }),
+          ]),
+          checklists: [group], checklist: [{ ...done, completed: true }, { ...open, completed: false }],
+          attachments: [reference(files[0])],
+        }] },
+        { id: other.id, archived: false, cards: [{
+          id: sibling.id, description: 'Second version', archived: false, attachments: [reference(files[1])],
+        }] },
+      ],
+    });
+    for (const [index, bytes] of ['draft one', 'draft two'].entries()) {
+      const download = await request(owner, before.lists[index].cards[0].attachments[0].url);
+      expect(await download.text()).toBe(bytes);
+    }
+    for (const resource of [path, '/api/lists/' + other.id]) {
+      expect((await request(owner, resource, jsonRequest('PATCH', { archived: true }))).status).toBe(204);
+    }
+    const after = await snapshot();
+    for (const row of [before.lists[0].cards[0], before.lists[1]]) {
+      Object.assign(row, { archived: true, archivedAt: expect.any(String), updatedAt: expect.any(String) });
+    }
+    expect(after).toEqual(before);
+  });
+
   it('exports complete board details and independent archive states', async () => {
     const owner = 'owner@example.invalid';
     const board = await createBoard(owner, 'Příprava vydání');
