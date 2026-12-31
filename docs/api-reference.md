@@ -128,7 +128,7 @@ Defined `ApiErrorCode` values (`apps/api/src/errors.ts`):
 | | `POST /api/cards/:id/attachments` | Active board member (active card) | `201` |
 | | `GET /api/attachments/:id/download` | Active board member (active card) | `200` |
 | | `GET /api/attachments/:id/preview` | Active board member (active card; safe image) | `200` |
-| | `DELETE /api/attachments/:id` | Active board member (active card) | `204` |
+| | `DELETE /api/attachments/:id` | Board owner or current member who uploaded the file (active card) | `204` |
 | **Comments** | `POST /api/cards/:id/comments` | Active board member (active card) | `201` |
 | | `PATCH /api/comments/:id` | Comment author (active card access) | `200` |
 | | `DELETE /api/comments/:id` | Comment author (active card access) | `204` |
@@ -924,9 +924,9 @@ Streams verified image attachments inline for previews and card covers.
 
 Deletes attachment metadata, clears `cards.cover_attachment_id` (and updates `cards.updated_at`) if the attachment was the card's cover, and drains R2 cleanup (`pending_file_deletes`).
 
-- **Auth:** Any member of the active board (active card).
+- **Auth:** Board owner or uploader with active card access.
 - **Response:** **`204 No Content`**.
-- **Errors:** `401 UNAUTHORIZED`, `404 NOT_FOUND` (`"Not found."`).
+- **Errors:** `401 UNAUTHORIZED`, `403 FORBIDDEN` (other member), `404 NOT_FOUND` (`"Not found."`).
 
 ---
 

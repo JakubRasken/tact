@@ -84,8 +84,8 @@ export function Description() {
             rows={6}
             maxLength={20000}
           />
-        ) : text || editing ? (
-          <div className="markdown">
+        ) : text.trim() || editing ? (
+          <div className={`markdown ${s.descriptionBody}`}>
             <Suspense fallback={text}>
               <Markdown
                 skipHtml

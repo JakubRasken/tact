@@ -558,7 +558,8 @@ describe('Tact API', () => {
 
       // attachments.ts
       ['POST', '/cards/:card/attachments', shared(201), 'upload'],
-      ['DELETE', '/attachments/:file', shared(204)],
+      ['DELETE', '/attachments/:file', admin(204), undefined, 'other uploader'],
+      ['DELETE', '/attachments/:file', shared(204), undefined, 'uploader'],
       ['DELETE', '/cards/:card', shared(204)],
       ['DELETE', '/cards/:card', shared(204), undefined, 'archived card'],
       ['DELETE', '/cards/:card', hidden, undefined, 'both archived'],
@@ -618,7 +619,8 @@ describe('Tact API', () => {
           sqlite.prepare('INSERT INTO card_members(card_id,user_id) VALUES (?,?)').run(card.id, other.id);
         if (path.includes(':file') || (method === 'DELETE' && path === '/cards/:card')) {
           ids.file = 'file';
-          sqlite.prepare("INSERT INTO attachments(id,card_id,user_id,object_key,filename,content_type,size,created_at) VALUES ('file',?,?,'key','f','text/plain',1,'t')").run(card.id, other.id);
+          sqlite.prepare("INSERT INTO attachments(id,card_id,user_id,object_key,filename,content_type,size,created_at) VALUES ('file',?,?,'key','f','text/plain',1,'t')")
+            .run(card.id, variant === 'uploader' ? self.id : other.id);
         }
         if (variant === 'archived board') sqlite.exec("UPDATE boards SET archived_at='t'");
         if (variant === 'archived list' || variant === 'both archived')
