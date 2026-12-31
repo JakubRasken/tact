@@ -386,7 +386,7 @@ describe('Card search, card details, and attachments', () => {
     sqlite.close();
   });
 
-  describe('attachment deletion recovery', () => {
+  describe('attachment storage', () => {
     const owner = 'owner@example.invalid';
     const remove = (path: string) => request(owner, path, { method: 'DELETE' });
     const archive = (path: string) =>
@@ -413,6 +413,44 @@ describe('Card search, card details, and attachments', () => {
       expect(keys('pending_file_deletes')).toEqual([...pending].sort());
       expect([...bucket.objects.keys()].sort()).toEqual([...objects].sort());
     }
+
+    it.each([
+      ['empty.txt', '', 'text/plain', 'Choose a non-empty file.'],
+      ['app.bin', 'x', 'application/x-msdownload', 'Executable files are not allowed.'],
+      ['APP.EXE', 'x', 'application/octet-stream', 'Executable files are not allowed.'],
+    ])('rejects %s before storage', async (name, data, type, message) => {
+      const { card } = await fixture();
+      const response = await uploadAttachment(owner, card.id, name, data, type);
+      await expectError(response, 400, 'VALIDATION_ERROR', message);
+      checkStorage([], [], []);
+    });
+
+    it('rejects anonymous and non-member uploads without storing bytes', async () => {
+      const { card } = await fixture();
+      for (const [email, status] of [['', 401], ['outsider@example.invalid', 404]] as const) {
+        const response = await uploadAttachment(email, card.id, 'a.txt', 'a', 'text/plain');
+        expect(response.status).toBe(status);
+        checkStorage([], [], []);
+      }
+    });
+
+    it.each(['R2 acknowledgement', 'D1 insert'])('rolls back a failed %s', async failure => {
+      const { card } = await fixture();
+      const keep = await upload(card.id);
+      if (failure === 'R2 acknowledgement') {
+        const put = bucket.put.bind(bucket);
+        bucket.put = async (...args) => {
+          await put(...args);
+          throw new Error('Lost acknowledgement');
+        };
+      } else {
+        sqlite.exec(`CREATE TRIGGER reject_upload BEFORE INSERT ON attachments
+          BEGIN SELECT RAISE(ABORT, 'insert failed'); END`);
+      }
+      const response = await uploadAttachment(owner, card.id, 'a.txt', 'b', 'text/plain');
+      await expectError(response, 503, 'STORAGE_ERROR', 'File storage is unavailable.');
+      checkStorage([keep.key], [], [keep.key]);
+    });
 
     it('retains archived files and drains a multi-batch card cascade without touching siblings', async () => {
       const { board, list, card } = await fixture();
