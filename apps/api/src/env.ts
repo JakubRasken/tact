@@ -1,4 +1,6 @@
 export interface AuthEnv {
+  OWNER_EMAIL?: string;
+  OWNER_PASSWORD_HASH?: string;
   APP_ENV?: string;
   DEV_USER_EMAIL?: string;
   ACCESS_TEAM_DOMAIN?: string;

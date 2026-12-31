@@ -6,7 +6,7 @@ One Worker serves the frontend and the API.
 ## Structure
 
 - `apps/web` — Vite + React SPA (built to `apps/web/dist`), dev server on `5173` proxying `/api` to `127.0.0.1:8787`.
-- `apps/api` — Worker entry (`src/index.ts`) serving the authenticated REST API under `/api` (see [docs/api-reference.md](docs/api-reference.md) for the HTTP API reference and [docs/roles-and-permissions.md](docs/roles-and-permissions.md) for the board roles and permissions matrix). D1 migrations live in `apps/api/migrations` (see [docs/data-model.md](docs/data-model.md) for the schema and invariants reference). Access JWT and local-identity handling live in `src/auth.ts`.
+- `apps/api` — Worker entry (`src/index.ts`) serving the authenticated REST API under `/api` (see [docs/api-reference.md](docs/api-reference.md) for the HTTP API reference and [docs/roles-and-permissions.md](docs/roles-and-permissions.md) for the board roles and permissions matrix). D1 migrations live in `apps/api/migrations` (see [docs/data-model.md](docs/data-model.md) for the schema and invariants reference). Session and local identity handling live in `src/session.ts` and `src/auth.ts`.
 - `packages/shared` — Zod schemas, TypeScript types and fractional ordering helpers.
 - `tests` — Vitest suite covering the Worker API, shared helpers, and web logic (see [docs/testing.md](docs/testing.md) for the testing guide and suite map).
 - `wrangler.jsonc` — local/dev Worker config (Static Assets SPA, `run_worker_first` for `/api`, `APP_ENV=development`). Production uses gitignored `wrangler.local.jsonc` (see [docs/deployment.md](docs/deployment.md) for the deployment and D1 migration runbook).
@@ -49,7 +49,7 @@ One Worker serves the frontend and the API.
 
 `npm run dev` builds the SPA first (`predev`) so the Worker's static assets exist, then runs `wrangler dev` (port `8787`) and Vite (port `5173`) together. Wrangler emulates D1 and R2 locally under `.wrangler/state`, so you can test uploads without creating a Cloudflare bucket or signing in.
 
-Locally `APP_ENV=development` comes from `wrangler.jsonc` vars, and the Worker falls back to `DEV_USER_EMAIL` from `.dev.vars` for the current user only when `APP_ENV=development` and the request host is loopback (`localhost`, `127.0.0.1` or `::1`). Client-supplied identity headers are ignored locally. In every other environment it requires a valid Cloudflare Access JWT, verified against the team's JWKS with the configured issuer and audience. The token's email claim must match `Cf-Access-Authenticated-User-Email`, and failures return `401`. Never put real credentials or secrets in tracked files. `.dev.vars` and `wrangler.local.jsonc` are gitignored.
+Locally `APP_ENV=development` comes from `wrangler.jsonc` vars, and the Worker falls back to `DEV_USER_EMAIL` from `.dev.vars` for the current user only when `APP_ENV=development` and the request host is loopback (`localhost`, `127.0.0.1` or `::1`). Client-supplied identity headers are ignored locally. In every other environment the Worker requires an owner session. Access headers cannot sign in. Never put real credentials or secrets in tracked files. `.dev.vars` and `wrangler.local.jsonc` are gitignored.
 
 ## Using Tact
 
@@ -97,7 +97,7 @@ Archiving hides items without deleting their attachments:
 
 ### Sharing
 
-Open **Share board** on a board you own and add a person's sign-in email. They also need permission to sign in through Cloudflare Access. Tact sends no email. Members can work on lists and cards, view board members (**Members**), and leave. Owners can also edit the board's title and description, archive or restore the board, and manage membership. Use the role menu to promote another owner before leaving. Removing someone clears their assignments on that board and preserves their comments. See [docs/roles-and-permissions.md](docs/roles-and-permissions.md) for the complete code-verified permissions matrix and UI-vs-API notes.
+Open **Share board** on a board you own and add a person's sign-in email. The single-owner login only signs in the configured owner. Membership records and permissions remain intact, but other members cannot sign in independently. Tact sends no email. Members can work on lists and cards, view board members (**Members**), and leave. Owners can also edit the board's title and description, archive or restore the board, and manage membership. Use the role menu to promote another owner before leaving. Removing someone clears their assignments on that board and preserves their comments. See [docs/roles-and-permissions.md](docs/roles-and-permissions.md) for the complete code-verified permissions matrix and UI-vs-API notes.
 
 To try a second identity locally, run `npm run build` and start this command in a second terminal alongside `npm run dev`. Add the same test email in **Share board** and open http://localhost:8794 to test member access.
 
@@ -146,12 +146,12 @@ See [docs/testing.md](docs/testing.md) for the complete test suite inventory, si
 
 ## Troubleshooting
 
-- **Local requests return `401`** — Check that `.dev.vars` defines a valid `DEV_USER_EMAIL`, `APP_ENV=development` comes from `wrangler.jsonc`, and you are using a loopback host (`localhost` or `127.0.0.1`). Non-loopback hosts require Access.
+- **Local requests return `401`** — Check that `.dev.vars` defines a valid `DEV_USER_EMAIL`, `APP_ENV=development` comes from `wrangler.jsonc`, and you are using a loopback host (`localhost` or `127.0.0.1`). Non-loopback hosts require a session.
 - **Worker serves a missing or stale SPA** — Run `npm run build` or start with `npm run dev`, whose `predev` builds `apps/web/dist`.
 - **Local database has no tables** — Run `npm run db:migrate:local`. Migrations live in `apps/api/migrations`. If local data is disposable, clear `.wrangler/state` to reset emulated D1/R2 state.
 - **Ports already in use** — Default ports are `8787` (API), `5173` (Vite), and `8794`/`9294` for the second identity. Stop conflicting processes or change the ports.
 - **Uploads or downloads fail** — Locally, confirm `.wrangler/state` is writable. Remotely, confirm the bucket is private, bound as `ATTACHMENTS`, and R2 is activated. Failed cleanup retries on the next upload or deletion.
-- **Production `401`** — Confirm `ACCESS_TEAM_DOMAIN` is the bare team host (no scheme or path), `ACCESS_AUD` matches the Access application's audience, requests pass through Access, and `wrangler.local.jsonc` is the config actually deployed.
+- **Production `401`** — Sign in again. Check the owner bindings, migration 0008 and HTTPS cookie delivery.
 
 ## Deploy (production)
 
@@ -180,6 +180,8 @@ For the full verified deploy sequence, D1 migration inventory and dependency mat
 
    Fill in `routes[].pattern` (the custom domain), the production D1 `database_id`/`database_name` (`tact-db`), the R2 bucket name, and the production variables. Keep `APP_ENV=production`, set `ACCESS_TEAM_DOMAIN` to the bare team hostname without a scheme or path, and set `ACCESS_AUD` to the audience tag. Leave `custom_domain` enabled and both `workers_dev` and `preview_urls` disabled. Cloudflare provisions the [custom domain's DNS record and certificate](https://developers.cloudflare.com/workers/configuration/routing/custom-domains/). To enable `/agents` in production, also set `HELICON_OWNER_EMAIL` and store `HELICON_TOKEN` as a Worker secret (see [Configuration and access](#configuration-and-access)).
 
+   Set `OWNER_EMAIL` to the exact existing owner email. In a private terminal run `python3 scripts/owner-password.py` and enter a unique password generated by a password manager twice (at least 20 characters). Input is hidden. Store only the printed verifier as the encrypted Worker secret `OWNER_PASSWORD_HASH`. Rotating it invalidates existing sessions. Keep Access in place until the Worker is verified.
+
 4. Run the local verification gates, inspect live pending D1 migrations, apply any pending migrations, and deploy using `wrangler.local.jsonc`:
 
    ```bash
@@ -191,7 +193,7 @@ For the full verified deploy sequence, D1 migration inventory and dependency mat
 
    Live applied-vs-pending migration status cannot be determined from the repository; always inspect `d1 migrations list` (and take a D1 backup before applying schema/data migrations). `npm run deploy` runs `npm run build` (writing `apps/web/dist`) and deploys using `wrangler.local.jsonc`. The base `wrangler.jsonc` is for local development only — never deploy it. See [docs/deployment.md](docs/deployment.md) for rollback steps and safe migration ordering.
 
-5. In a private browser window, check that both `/` and `/api/me` redirect to Access or deny the request. Sign in with an allowed email and check that `/api/me` returns the expected identity. Create a card, upload a small file, reload, and download it.
+5. Behind Access, verify that an anonymous app request to `/api/me` returns 401. Sign in, verify the existing boards and email, then sign out and confirm 401. Only after verification, scope an Access Bypass policy to the dedicated Tact hostname if direct sign-in is desired. Repeat the checks in a private window. Restore the Access gate before any rollback.
 
 ## Backups
 

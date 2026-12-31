@@ -60,7 +60,7 @@ Defined `ApiErrorCode` values (`apps/api/src/errors.ts`):
 
 | Code | HTTP Status(es) | Typical Usage |
 | --- | --- | --- |
-| `UNAUTHORIZED` | `401` | Missing/invalid Cloudflare Access JWT or local `DEV_USER_EMAIL` |
+| `UNAUTHORIZED` | `401` | Missing/invalid owner session or local `DEV_USER_EMAIL` |
 | `FORBIDDEN` | `403` | Non-owner board/member action, non-author comment edit/delete, non-owner `/api/agents/*`, or invalid `Content-Type` on `/api/agents/tasks/:id/approve` |
 | `NOT_FOUND` | `404` | Missing, unauthorized, or archived resource (fail-closed visibility) |
 | `VALIDATION_ERROR` | `400`, `415` | Zod schema failure (`400`, with `fields`), malformed JSON (`400`), domain validation (`400`, no `fields`), or wrong `Content-Type` (`415`, no `fields`) |
@@ -143,17 +143,13 @@ Implemented in `apps/api/src/auth.ts` and `apps/api/src/index.ts`.
 
 ### Authentication Mechanism (`authMiddleware`)
 
-Applied to all `/api/*` routes.
+Applied to all `/api/*` routes except `POST /api/auth/login`. Login requires same-origin JSON `{"password":"…"}` and returns 204 with a 12-hour Secure, HttpOnly, SameSite=Strict cookie. Limits are five attempts per IP and 30 total per 15 minutes (429). Same-origin `POST /api/auth/logout` revokes the session and expires the cookie (204).
 
 1. **Local development mode:** Active **only** when `env.APP_ENV === 'development'` **and** the request URL hostname (with IPv6 brackets stripped) is one of `localhost`, `127.0.0.1`, `::1`, or `0:0:0:0:0:0:0:1`.
    - Reads `env.DEV_USER_EMAIL` (trimmed). All client-supplied identity headers are ignored.
    - Fails with `401` if `DEV_USER_EMAIL` is missing or empty.
 2. **Production / non-loopback mode (fail-closed):**
-   - Requires Worker bindings `ACCESS_TEAM_DOMAIN` and `ACCESS_AUD` (non-empty after trim).
-   - Requires request headers:
-     - `Cf-Access-Jwt-Assertion` — RS256 JWT verified against `https://<ACCESS_TEAM_DOMAIN>/cdn-cgi/access/certs` (cached JWKS) with `issuer: "https://<ACCESS_TEAM_DOMAIN>"`, `audience: ACCESS_AUD`, `algorithms: ['RS256']`.
-     - `Cf-Access-Authenticated-User-Email` — must match the JWT `email` claim case-insensitively (trimmed).
-   - JWT must include a numeric `exp` claim and a non-empty string `email` claim.
+   - Requires a live D1 session bound to `OWNER_EMAIL` and `OWNER_PASSWORD_HASH`. Access headers cannot supply the identity.
 3. **Email normalization & validation:** The resolved email is trimmed, lowercased, and validated with `UserSchema.shape.email` (`z.string().email()`).
 4. **Failure response:** Any failure at steps 1–3 returns **`401`** `{ "error": { "code": "UNAUTHORIZED", "message": "Authentication required." } }`.
 

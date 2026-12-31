@@ -1,3 +1,4 @@
+import { limitLogin, login, logout } from './session';
 import { agents } from './routes/agents';
 import { detailRoutes } from './routes/details';
 import { attachmentRoutes } from './routes/attachments';
@@ -33,7 +34,9 @@ app.use('*', async (c, next) => {
 });
 
 app.use('/api/*', cacheControl);
+app.post('/api/auth/login', limitLogin, login);
 app.use('/api/*', authMiddleware);
+app.post('/api/auth/logout', logout);
 
 app.get('/api/me', async (c) => {
   try {

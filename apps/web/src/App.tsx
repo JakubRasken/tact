@@ -1,3 +1,4 @@
+import { Login, Logout } from './Login';
 import { localDay, subscribeLocalDay } from './card/model';
 import { findBoardCard } from './board/selectors';
 import {
@@ -309,7 +310,7 @@ function Workspace() {
         onOpenSearch={() => setDialog('search')}
         onOpenShare={board ? () => setDialog('share') : undefined}
         onCreateBoard={() => setEdit({ kind: 'board' })}
-        preferencesSlot={<Preferences />}
+        preferencesSlot={<><Preferences /><Logout /></>}
       />
 
       <main id="main-content" tabIndex={-1} className={styles.main} inert={drawer}>
@@ -712,6 +713,13 @@ function Workspace() {
 }
 
 export default function App() {
+  const [signedOut, setSignedOut] = useState(false);
+  useEffect(() => {
+    const lock = () => setSignedOut(true);
+    window.addEventListener('tact:unauthorized', lock);
+    return () => window.removeEventListener('tact:unauthorized', lock);
+  }, []);
+  if (signedOut) return <Login />;
   return (
     <QueryClientProvider client={client}>
       <BrowserRouter>
