@@ -19,7 +19,7 @@ Tact enforces authorization in two layers:
 | --- | --- | --- |
 | **Unauthenticated** | `apps/api/src/auth.ts`, `apps/api/src/index.ts` | Rejected with `401 UNAUTHORIZED` on every `/api/*` route. Static SPA assets (`/`, `/boards/*`, `/agents`) are served by Workers Static Assets (`wrangler.jsonc`) and gated externally by Cloudflare Access in production. |
 | **Authenticated non-member (Outsider)** | `apps/api/src/db/access.ts` (no row in `board_members` for target `board_id`) | Signed-in user (`users` row auto-provisioned via `getOrCreateUser` in `apps/api/src/db/users.ts`). Can access self-scoped endpoints (`/api/me`, `/api/boards`, `/api/search`) and create new boards. Any request targeting a foreign board or its descendants fails closed with **`404 NOT_FOUND`** (never `403`) to prevent ID probing. |
-| **Board `member`** | `RoleSchema` (`packages/shared/src/index.ts`), `boardMembers.role` (`apps/api/src/db/schema.ts`) | Collaborator on a specific board. Has full read/write/destructive access to lists, cards, assignments, labels, checklists, attachments (including other users' uploads), comments (posting, plus editing/deleting own), archived items, per-board star preference, viewing the member list, and leaving the board. Cannot edit/archive/restore the board or manage other members (`403 FORBIDDEN`). |
+| **Board `member`** | `RoleSchema` (`packages/shared/src/index.ts`), `boardMembers.role` (`apps/api/src/db/schema.ts`) | Collaborator on a specific board. Has full read/write/destructive access to lists, cards, assignments, labels, checklists, attachments (direct deletion limited to own uploads), comments (posting, plus editing/deleting own), archived items, per-board star preference, viewing the member list, and leaving the board. Cannot edit/archive/restore the board or manage other members (`403 FORBIDDEN`). |
 | **Board `owner`** | `RoleSchema` (`packages/shared/src/index.ts`), `boardMembers.role` (`apps/api/src/db/schema.ts`), `apps/api/migrations/0004_sharing.sql` | Administrator of a specific board (board creators start as `owner`; multiple co-owners are supported). Has all `member` capabilities plus editing/archiving/restoring the board and adding/promoting/demoting/removing members. Subject to DB triggers preventing removal or demotion of the board's last owner (`409 CONFLICT`). **Does not** have override permission to edit or delete another user's comment (`403 FORBIDDEN`). |
 | **Comment author** *(actor modifier)* | `apps/api/src/routes/details.ts` (`comment.userId === user.id` + `visibleCard`) | Orthogonal to `owner` vs `member`. Only the comment's original author—provided they still have active access to the card—can edit or delete it. Removing a member preserves their comments in D1 while revoking their access (`404`). |
 | **Helicon owner** (`HELICON_OWNER_EMAIL`) | `apps/api/src/routes/agents.ts`, `apps/api/src/env.ts` | Global Worker-binding principal completely orthogonal to D1 `users` and `board_members` roles (being a Tact board `owner` grants **no** `/api/agents/*` access). Requires both `HELICON_TOKEN` and `HELICON_OWNER_EMAIL` to be configured (else `503`), and the authenticated email to match `HELICON_OWNER_EMAIL` case-insensitively (else `403`). |
@@ -38,6 +38,19 @@ Tact enforces authorization in two layers:
 
 Legend: **Allow** = permitted by API (success HTTP status shown); **401 / 403 / 404 / 409 / 503** = rejected with that status; **—** = no API endpoint exists.
 
+### Mutation audit against main at `069fd65`
+
+Each mutation row cites the handler for all signed-in columns. Every unauthenticated cell follows `apps/api/src/index.ts:35-36,48-55` and `apps/api/src/auth.ts:97-111`. For visibility checks, combine the row with `apps/api/src/db/access.ts:7-32` (board), `:34-51` (list) or `:53-71` (card). These require membership and active ancestors, with no role distinction. Restore and permanent card deletion use the inline joins cited below. Only `owner` and `member` exist (`packages/shared/src/index.ts:33`, `apps/api/src/db/schema.ts:38`). There is no viewer or guest. Last-owner restrictions come from `apps/api/migrations/0004_sharing.sql:6-27`.
+
+**Permanent deletion compared with owner-or-author policy**
+
+- **Blocked for cards, labels, checklist groups and items.** Any active member can delete them under the conditions below. On main, `apps/api/src/routes/attachments.ts:264-284` checks board membership and active parents only. The owner creates the card in `tests/api.test.ts:594-597`, and the member receives 204 for both active and archived cards (baseline lines 562-563). None stores an author (`apps/api/src/db/schema.ts:72-104,122-135,154-184`). Assignments do not establish authorship. Supporting this policy requires recording creators and deciding how to handle existing rows and copies. Card deletion also removes other users’ comments and files through the card foreign key (`db/schema.ts:136-138,186-208`). Group deletion cascades to its items (`:165-172`).
+- **Comments are stricter.** Only authors with current access can delete. Granting owners an override would contradict the explicit contract in `tests/card-features.test.ts:512-567,644-649`. This remains a policy decision.
+- **Direct attachment deletion fixed here.** Baseline `apps/api/src/routes/attachments.ts:177-184,245-259` checked visibility alone. The table shows the updated rule. Card deletion still cascades independently.
+- Boards and lists have no permanent delete handler. Membership removal, unassignment and label detachment remove relationships. Invitations create memberships immediately (`members.ts:38-59`).
+
+`tests/api.test.ts` (“mutation permissions”) compares the matrix with registered methods and paths, runs each case under all four identities and checks denied requests for side effects. Existing member-success cases for cards describe actual behavior, not policy compliance.
+
 ### 2.1 Account & Global Workspace
 
 | Action | Endpoint | Unauth | Outsider (Signed-in) | Board `member` | Board `owner` | Enforcing File(s) |
@@ -45,7 +58,7 @@ Legend: **Allow** = permitted by API (success HTTP status shown); **401 / 403 / 
 | Load own account (auto-provisions `users` row) | `GET /api/me` | `401` | Allow (`200`) | Allow (`200`) | Allow (`200`) | `apps/api/src/auth.ts`, `apps/api/src/index.ts`, `apps/api/src/db/users.ts` |
 | List own active boards | `GET /api/boards` | `401` | Own boards only (`200`) | Includes board (`200`) | Includes board (`200`) | `apps/api/src/routes/boards.ts` |
 | List own archived boards | `GET /api/boards?archived=true` | `401` | Own archived boards (`200`) | Includes archived board with `role: "member"` (`200`) | Includes archived board with `role: "owner"` (`200`) | `apps/api/src/routes/boards.ts` |
-| Create a board | `POST /api/boards` | `401` | Allow (`201`, caller becomes `owner`) | Allow (`201`, caller becomes `owner`) | Allow (`201`, caller becomes `owner`) | `apps/api/src/routes/boards.ts` |
+| Create a board | `POST /api/boards` | `401` | Allow (`201`, caller becomes `owner`) | Allow (`201`, caller becomes `owner`) | Allow (`201`, caller becomes `owner`) | `apps/api/src/routes/boards.ts:51-87` |
 | Global search across active cards | `GET /api/search` | `401` | Own active boards only (`200`) | Searches accessible active boards (`200`) | Searches accessible active boards (`200`) | `apps/api/src/routes/search.ts` |
 
 ### 2.2 Boards
@@ -54,11 +67,11 @@ Legend: **Allow** = permitted by API (success HTTP status shown); **401 / 403 / 
 | --- | --- | --- | --- | --- | --- | --- |
 | View active board (lists, cards, badges) | `GET /api/boards/:id` | `401` | `404` | Allow (`200`) | Allow (`200`) | `apps/api/src/routes/boards.ts`, `apps/api/src/db/access.ts` (`visibleBoard`) |
 | View archived board contents | `GET /api/boards/:id` | `401` | `404` | `404` | `404` | `apps/api/src/db/access.ts` (`isNull(boards.archivedAt)`) |
-| Edit board title and/or description | `PATCH /api/boards/:id` | `401` | `404` | `403` | Allow (`200`) | `apps/api/src/routes/boards.ts` (`visibleBoard`, `board.role !== 'owner'`, `writableBoard`) |
-| Archive active board | `PATCH /api/boards/:id` (`{ archived: true }`) | `401` | `404` | `403` | Allow (`204`) | `apps/api/src/routes/boards.ts` (`visibleBoard`, `board.role !== 'owner'`, `writableBoard`) |
-| Restore archived board | `POST /api/boards/:id/restore` | `401` | `404` | `403` | Allow (`200`) | `apps/api/src/routes/boards.ts` (`found.role !== 'owner'`, `writableBoard(..., true)`) |
+| Edit board title and/or description | `PATCH /api/boards/:id` | `401` | `404` | `403` | Allow (`200`) | `apps/api/src/routes/boards.ts:150-204` (`visibleBoard`, `board.role !== 'owner'`, `writableBoard`) |
+| Archive active board | `PATCH /api/boards/:id` (`{ archived: true }`) | `401` | `404` | `403` | Allow (`204`) | `apps/api/src/routes/boards.ts:150-204` (`visibleBoard`, `board.role !== 'owner'`, `writableBoard`) |
+| Restore archived board | `POST /api/boards/:id/restore` | `401` | `404` | `403` | Allow (`200`) | `apps/api/src/routes/boards.ts:244-277` (`found.role !== 'owner'`, `writableBoard(..., true)`) |
 | Permanently delete board | — *(no endpoint)* | `401` | `404` | `404` | `404` | `apps/api/src/index.ts` (`app.notFound`) |
-| Star / unstar active board (per-user) | `PATCH /api/boards/:id/star` | `401` | `404` | Allow (`200`) | Allow (`200`) | `apps/api/src/routes/boards.ts` (`visibleBoard`) |
+| Star / unstar active board (per-user) | `PATCH /api/boards/:id/star` | `401` | `404` | Allow (`200`) | Allow (`200`) | `apps/api/src/routes/boards.ts:219-239` (`visibleBoard`) |
 | View archived lists & cards on active board | `GET /api/boards/:id/archived` | `401` | `404` | Allow (`200`) | Allow (`200`) | `apps/api/src/routes/boards.ts` (`visibleBoard`) |
 | Export active board JSON | Client-side only (uses `GET /api/boards/:id`) | `401` | `404` | Allow | Allow | `apps/api/src/routes/boards.ts`, `apps/web/src/App.tsx` (`downloadBoardJson`) |
 
@@ -69,13 +82,13 @@ All member endpoints call `visibleBoard()` first, so they operate **only on acti
 | Action | Endpoint | Unauth | Outsider | Board `member` | Board `owner` | Enforcing File(s) |
 | --- | --- | --- | --- | --- | --- | --- |
 | View board members and roles | `GET /api/boards/:boardId/members` | `401` | `404` | Allow (`200`) | Allow (`200`) | `apps/api/src/routes/members.ts` (`visibleBoard`) |
-| Add/invite user as `member` | `POST /api/boards/:boardId/members` | `401` | `404` | `403` | Allow (`201`; `409` if already a member) | `apps/api/src/routes/members.ts` (`board.role !== 'owner'`, `isOwner`), `packages/shared/src/index.ts` (`AddMemberSchema`) |
-| Add/invite user directly as `owner` | `POST /api/boards/:boardId/members` (`role: "owner"`) | `401` | `404` | `403` | Allow (`201`; `409` if already a member) | `apps/api/src/routes/members.ts`, `packages/shared/src/index.ts` (`AddMemberSchema`) |
-| Change another member's role (promote/demote) | `PATCH /api/boards/:boardId/members/:userId` | `401` | `404` | `403` | Allow (`204`; `409` if demoting last owner) | `apps/api/src/routes/members.ts` (`board.role !== 'owner'`, `isOwner`), `apps/api/migrations/0004_sharing.sql` (`keep_owner_on_role_change`) |
-| Change own role | `PATCH /api/boards/:boardId/members/:userId` (self) | `401` | `404` | `403` (cannot self-promote or patch self) | Allow (`204`) if ≥2 owners; `409` if last owner | `apps/api/src/routes/members.ts`, `apps/api/migrations/0004_sharing.sql` (`keep_owner_on_role_change`) |
-| Remove another member or co-owner | `DELETE /api/boards/:boardId/members/:userId` | `401` | `404` | `403` | Allow (`204`); clears target's card assignments | `apps/api/src/routes/members.ts` (`!leaving && board.role !== 'owner'`, `isOwner`), `apps/api/migrations/0003_card_details.sql`, `0004_sharing.sql`, `0005_trello_parity.sql` |
-| Leave active board (remove self) | `DELETE /api/boards/:boardId/members/:userId` (self) | `401` | `404` | Allow (`204`) | Allow (`204`) if ≥2 owners; `409` if last owner | `apps/api/src/routes/members.ts` (`leaving`), `apps/api/migrations/0004_sharing.sql` (`keep_owner_on_leave`) |
-| View/manage members or leave an **archived** board | `GET`/`POST`/`PATCH`/`DELETE /api/boards/:boardId/members*` | `401` | `404` | `404` | `404` | `apps/api/src/routes/members.ts`, `apps/api/src/db/access.ts` (`isNull(boards.archivedAt)`) |
+| Add/invite user as `member` | `POST /api/boards/:boardId/members` | `401` | `404` | `403` | Allow (`201`; `409` if already a member) | `apps/api/src/routes/members.ts:38-59` (`board.role !== 'owner'`, `isOwner`), `packages/shared/src/index.ts` (`AddMemberSchema`) |
+| Add/invite user directly as `owner` | `POST /api/boards/:boardId/members` (`role: "owner"`) | `401` | `404` | `403` | Allow (`201`; `409` if already a member) | `apps/api/src/routes/members.ts:38-59`, `packages/shared/src/index.ts` (`AddMemberSchema`) |
+| Change another member's role (promote/demote) | `PATCH /api/boards/:boardId/members/:userId` | `401` | `404` | `403` | Allow (`204`; `409` if demoting last owner) | `apps/api/src/routes/members.ts:62-105` (`board.role !== 'owner'`, `isOwner`), `apps/api/migrations/0004_sharing.sql` (`keep_owner_on_role_change`) |
+| Change own role | `PATCH /api/boards/:boardId/members/:userId` (self) | `401` | `404` | `403` (cannot self-promote or patch self) | Allow (`204`) if ≥2 owners; `409` if last owner | `apps/api/src/routes/members.ts:62-105`, `apps/api/migrations/0004_sharing.sql` (`keep_owner_on_role_change`) |
+| Remove another member or co-owner | `DELETE /api/boards/:boardId/members/:userId` | `401` | `404` | `403` | Allow (`204`); clears target's card assignments | `apps/api/src/routes/members.ts:62-105` (`!leaving && board.role !== 'owner'`, `isOwner`), `apps/api/migrations/0003_card_details.sql`, `0004_sharing.sql`, `0005_trello_parity.sql` |
+| Leave active board (remove self) | `DELETE /api/boards/:boardId/members/:userId` (self) | `401` | `404` | Allow (`204`) | Allow (`204`) if ≥2 owners; `409` if last owner | `apps/api/src/routes/members.ts:62-105` (`leaving`), `apps/api/migrations/0004_sharing.sql` (`keep_owner_on_leave`) |
+| View/manage members or leave an **archived** board | `GET`/`POST`/`PATCH`/`DELETE /api/boards/:boardId/members*` | `401` | `404` | `404` | `404` | `apps/api/src/routes/members.ts:22-27,38-43,62-71`, `apps/api/src/db/access.ts` (`isNull(boards.archivedAt)`) |
 
 ### 2.4 Lists
 
@@ -83,15 +96,15 @@ All list mutations require only active board membership; there are **no** owner-
 
 | Action | Endpoint | Unauth | Outsider | Board `member` | Board `owner` | Enforcing File(s) |
 | --- | --- | --- | --- | --- | --- | --- |
-| Create list on active board | `POST /api/boards/:boardId/lists` | `401` | `404` | Allow (`201`) | Allow (`201`) | `apps/api/src/routes/lists.ts` (`visibleBoard`, `visibleBoardQuery`) |
-| Rename active list | `PATCH /api/lists/:id` | `401` | `404` | Allow (`200`) | Allow (`200`) | `apps/api/src/routes/lists.ts` (`visibleList`) |
-| Archive active list | `PATCH /api/lists/:id` (`{ archived: true }`) | `401` | `404` | Allow (`204`) | Allow (`204`) | `apps/api/src/routes/lists.ts` (`visibleList`) |
-| Reorder active list | `PATCH /api/lists/:id/move` | `401` | `404` | Allow (`200`) | Allow (`200`) | `apps/api/src/routes/lists.ts` (`visibleList`) |
-| Restore archived list (on active board) | `POST /api/lists/:id/restore` | `401` | `404` | Allow (`200`) | Allow (`200`) | `apps/api/src/routes/lists.ts` (`boardMembers` + `isNull(boards.archivedAt)`) |
-| Copy active list & its active cards | `POST /api/lists/:id/copy` | `401` | `404` | Allow (`201`) | Allow (`201`) | `apps/api/src/routes/lists.ts` (`visibleList`) |
-| Sort active cards in list | `POST /api/lists/:id/sort` | `401` | `404` | Allow (`204`) | Allow (`204`) | `apps/api/src/routes/lists.ts` (`visibleList`) |
-| Move all active cards to another list (same board) | `POST /api/lists/:id/move-cards` | `401` | `404` | Allow (`204`; `409` cross-board) | Allow (`204`; `409` cross-board) | `apps/api/src/routes/lists.ts` (`visibleList`) |
-| Archive all active cards in list | `POST /api/lists/:id/archive-cards` | `401` | `404` | Allow (`204`) | Allow (`204`) | `apps/api/src/routes/lists.ts` (`visibleList`) |
+| Create list on active board | `POST /api/boards/:boardId/lists` | `401` | `404` | Allow (`201`) | Allow (`201`) | `apps/api/src/routes/lists.ts:45-77` (`visibleBoard`, `visibleBoardQuery`) |
+| Rename active list | `PATCH /api/lists/:id` | `401` | `404` | Allow (`200`) | Allow (`200`) | `apps/api/src/routes/lists.ts:92-110` (`visibleList`) |
+| Archive active list | `PATCH /api/lists/:id` (`{ archived: true }`) | `401` | `404` | Allow (`204`) | Allow (`204`) | `apps/api/src/routes/lists.ts:92-122` (`visibleList`) |
+| Reorder active list | `PATCH /api/lists/:id/move` | `401` | `404` | Allow (`200`) | Allow (`200`) | `apps/api/src/routes/lists.ts:129-146` (`visibleList`) |
+| Restore archived list (on active board) | `POST /api/lists/:id/restore` | `401` | `404` | Allow (`200`) | Allow (`200`) | `apps/api/src/routes/lists.ts:224-249` (`boardMembers` + `isNull(boards.archivedAt)`) |
+| Copy active list & its active cards | `POST /api/lists/:id/copy` | `401` | `404` | Allow (`201`) | Allow (`201`) | `apps/api/src/routes/lists.ts:286-297` (`visibleList`) |
+| Sort active cards in list | `POST /api/lists/:id/sort` | `401` | `404` | Allow (`204`) | Allow (`204`) | `apps/api/src/routes/lists.ts:544-555` (`visibleList`) |
+| Move all active cards to another list (same board) | `POST /api/lists/:id/move-cards` | `401` | `404` | Allow (`204`; `409` cross-board) | Allow (`204`; `409` cross-board) | `apps/api/src/routes/lists.ts:606-626` (`visibleList`) |
+| Archive all active cards in list | `POST /api/lists/:id/archive-cards` | `401` | `404` | Allow (`204`) | Allow (`204`) | `apps/api/src/routes/lists.ts:646-652` (`visibleList`) |
 | Permanently delete list | — *(no endpoint)* | `401` | `404` | `404` | `404` | `apps/api/src/index.ts` (`app.notFound`) |
 
 ### 2.5 Cards
@@ -100,17 +113,17 @@ All card operations require active board membership; there are **no** owner-only
 
 | Action | Endpoint | Unauth | Outsider | Board `member` | Board `owner` | Enforcing File(s) |
 | --- | --- | --- | --- | --- | --- | --- |
-| Create card in active list | `POST /api/lists/:listId/cards` | `401` | `404` | Allow (`201`) | Allow (`201`) | `apps/api/src/routes/cards.ts` (`visibleList`, `visibleListQuery`) |
+| Create card in active list | `POST /api/lists/:listId/cards` | `401` | `404` | Allow (`201`) | Allow (`201`) | `apps/api/src/routes/cards.ts:46-80` (`visibleList`, `visibleListQuery`) |
 | View active card details | `GET /api/cards/:id` | `401` | `404` | Allow (`200`) | Allow (`200`) | `apps/api/src/routes/cards.ts` (`visibleCard`) |
-| Edit active card (title, description, dates, completed, cover, legacy `assigneeId`) | `PATCH /api/cards/:id` | `401` | `404` | Allow (`200`; `400` if `assigneeId` not board member) | Allow (`200`; `400` if `assigneeId` not board member) | `apps/api/src/routes/cards.ts` (`visibleCard`, `boardMembers` check) |
-| Assign / unassign board member on active card | `PUT`/`DELETE /api/cards/:cardId/members/:userId` | `401` | `404` | Allow (`204`; `400` on `PUT` if target not board member) | Allow (`204`; `400` on `PUT` if target not board member) | `apps/api/src/routes/cards.ts` (`visibleCard`, `boardMembers` check) |
-| Move / reorder active card (same board) | `PATCH /api/cards/:id/move` | `401` | `404` | Allow (`200`; `409` cross-board) | Allow (`200`; `409` cross-board) | `apps/api/src/routes/cards.ts` (`visibleCard`, `visibleList`) |
-| Copy active card (same board) | `POST /api/cards/:id/copy` | `401` | `404` | Allow (`201`; `409` cross-board) | Allow (`201`; `409` cross-board) | `apps/api/src/routes/cards.ts` (`visibleCard`, `visibleList`) |
-| Archive active card | `PATCH /api/cards/:id` (`{ archived: true }`) | `401` | `404` | Allow (`204`) | Allow (`204`) | `apps/api/src/routes/cards.ts` (`visibleCard`) |
-| Restore archived card (also restores archived parent list) | `POST /api/cards/:id/restore` | `401` | `404` | Allow (`200`) | Allow (`200`) | `apps/api/src/routes/cards.ts` (`boardMembers` + `isNull(boards.archivedAt)`) |
-| Permanently delete active card | `DELETE /api/cards/:id` | `401` | `404` | Allow (`204`) | Allow (`204`) | `apps/api/src/routes/attachments.ts` (`accessibleList`) |
-| Permanently delete archived card in **active** list | `DELETE /api/cards/:id` | `401` | `404` | Allow (`204`) | Allow (`204`) | `apps/api/src/routes/attachments.ts` (`accessibleList`) |
-| Permanently delete archived card in **archived** list | `DELETE /api/cards/:id` | `401` | `404` | **`404`** | **`404`** | `apps/api/src/routes/attachments.ts` (`isNull(lists.archivedAt)`) |
+| Edit active card (title, description, dates, completed, cover, legacy `assigneeId`) | `PATCH /api/cards/:id` | `401` | `404` | Allow (`200`; `400` if `assigneeId` not board member) | Allow (`200`; `400` if `assigneeId` not board member) | `apps/api/src/routes/cards.ts:101-119,185-229` (`visibleCard`, `boardMembers` check) |
+| Assign / unassign board member on active card | `PUT`/`DELETE /api/cards/:cardId/members/:userId` | `401` | `404` | Allow (`204`; `400` on `PUT` if target not board member) | Allow (`204`; `400` on `PUT` if target not board member) | `apps/api/src/routes/cards.ts:240-318` (`visibleCard`, `boardMembers` check) |
+| Move / reorder active card (same board) | `PATCH /api/cards/:id/move` | `401` | `404` | Allow (`200`; `409` cross-board) | Allow (`200`; `409` cross-board) | `apps/api/src/routes/cards.ts:560-588` (`visibleCard`, `visibleList`) |
+| Copy active card (same board) | `POST /api/cards/:id/copy` | `401` | `404` | Allow (`201`; `409` cross-board) | Allow (`201`; `409` cross-board) | `apps/api/src/routes/cards.ts:407-427` (`visibleCard`, `visibleList`) |
+| Archive active card | `PATCH /api/cards/:id` (`{ archived: true }`) | `401` | `404` | Allow (`204`) | Allow (`204`) | `apps/api/src/routes/cards.ts:101-119` (`visibleCard`) |
+| Restore archived card (also restores archived parent list) | `POST /api/cards/:id/restore` | `401` | `404` | Allow (`200`) | Allow (`200`) | `apps/api/src/routes/cards.ts:325-401` (`boardMembers` + `isNull(boards.archivedAt)`) |
+| Permanently delete active card | `DELETE /api/cards/:id` | `401` | `404` | Allow (`204`) | Allow (`204`) | `apps/api/src/routes/attachments.ts:272-293` (`accessibleList`) |
+| Permanently delete archived card in **active** list | `DELETE /api/cards/:id` | `401` | `404` | Allow (`204`) | Allow (`204`) | `apps/api/src/routes/attachments.ts:272-293` (`accessibleList`) |
+| Permanently delete archived card in **archived** list | `DELETE /api/cards/:id` | `401` | `404` | **`404`** | **`404`** | `apps/api/src/routes/attachments.ts:272-293` (`isNull(lists.archivedAt)`) |
 
 ### 2.6 Labels
 
@@ -119,22 +132,22 @@ All label operations require active board membership; there are **no** owner-onl
 | Action | Endpoint | Unauth | Outsider | Board `member` | Board `owner` | Enforcing File(s) |
 | --- | --- | --- | --- | --- | --- | --- |
 | View board / card labels | `GET /api/boards/:id`, `GET /api/cards/:id` | `401` | `404` | Allow (`200`) | Allow (`200`) | `apps/api/src/db/access.ts`, `apps/api/src/db/details.ts` |
-| Create board label | `POST /api/boards/:boardId/labels` | `401` | `404` | Allow (`201`) | Allow (`201`) | `apps/api/src/routes/details.ts` (`visibleBoard`, `visibleBoardQuery`) |
-| Edit board label (name/color) | `PATCH /api/labels/:id` | `401` | `404` | Allow (`200`) | Allow (`200`) | `apps/api/src/routes/details.ts` (`visibleBoard`) |
-| Delete board label (removes from all cards on board) | `DELETE /api/labels/:id` | `401` | `404` | Allow (`204`) | Allow (`204`) | `apps/api/src/routes/details.ts` (`visibleBoard`) |
-| Attach / detach label on active card (same board) | `PUT`/`DELETE /api/cards/:cardId/labels/:labelId` | `401` | `404` | Allow (`204`; `404` if label on another board) | Allow (`204`; `404` if label on another board) | `apps/api/src/routes/details.ts` (`visibleCard`, `eq(labels.boardId, found.boardId)`) |
+| Create board label | `POST /api/boards/:boardId/labels` | `401` | `404` | Allow (`201`) | Allow (`201`) | `apps/api/src/routes/details.ts:24-35` (`visibleBoard`, `visibleBoardQuery`) |
+| Edit board label (name/color) | `PATCH /api/labels/:id` | `401` | `404` | Allow (`200`) | Allow (`200`) | `apps/api/src/routes/details.ts:41-61` (`visibleBoard`) |
+| Delete board label (removes from all cards on board) | `DELETE /api/labels/:id` | `401` | `404` | Allow (`204`) | Allow (`204`) | `apps/api/src/routes/details.ts:41-49` (`visibleBoard`) |
+| Attach / detach label on active card (same board) | `PUT`/`DELETE /api/cards/:cardId/labels/:labelId` | `401` | `404` | Allow (`204`; `404` if label on another board) | Allow (`204`; `404` if label on another board) | `apps/api/src/routes/details.ts:64-89` (`visibleCard`, `eq(labels.boardId, found.boardId)`) |
 
 ### 2.7 Checklists & Attachments
 
-All checklist and attachment operations require active card visibility (`visibleCard`); there are **no** owner-only or uploader-only checks.
+Checklist and attachment operations require active card visibility. Direct attachment deletion additionally requires uploader or board owner status.
 
 | Action | Endpoint | Unauth | Outsider | Board `member` | Board `owner` | Enforcing File(s) |
 | --- | --- | --- | --- | --- | --- | --- |
-| Create / rename / delete checklist group | `POST /api/cards/:id/checklists`, `PATCH`/`DELETE /api/checklists/:id` | `401` | `404` | Allow (`201`/`200`/`204`) | Allow (`201`/`200`/`204`) | `apps/api/src/routes/details.ts` (`visibleCard`) |
-| Create / edit / toggle / delete checklist item | `POST /api/cards/:id/checklist`, `PATCH`/`DELETE /api/checklist/:id` | `401` | `404` | Allow (`201`/`200`/`204`) | Allow (`201`/`200`/`204`) | `apps/api/src/routes/details.ts` (`visibleCard`) |
-| Upload attachment to active card | `POST /api/cards/:id/attachments` | `401` | `404` | Allow (`201`) | Allow (`201`) | `apps/api/src/routes/attachments.ts` (`visibleCard`) |
+| Create / rename / delete checklist group | `POST /api/cards/:id/checklists`, `PATCH`/`DELETE /api/checklists/:id` | `401` | `404` | Allow (`201`/`200`/`204`) | Allow (`201`/`200`/`204`) | `apps/api/src/routes/details.ts:93-119` (`visibleCard`) |
+| Create / edit / toggle / delete checklist item | `POST /api/cards/:id/checklist`, `PATCH`/`DELETE /api/checklist/:id` | `401` | `404` | Allow (`201`/`200`/`204`) | Allow (`201`/`200`/`204`) | `apps/api/src/routes/details.ts:131-166` (`visibleCard`) |
+| Upload attachment to active card | `POST /api/cards/:id/attachments` | `401` | `404` | Allow (`201`) | Allow (`201`) | `apps/api/src/routes/attachments.ts:104-110` (`visibleCard`) |
 | Download attachment / preview verified image | `GET /api/attachments/:id/download`, `GET /api/attachments/:id/preview` | `401` | `404` | Allow (`200`; `404` on preview if non-image) | Allow (`200`; `404` on preview if non-image) | `apps/api/src/routes/attachments.ts` (`authorizedAttachment` → `visibleCard`) |
-| Delete **any** attachment on active card (including another user's upload) | `DELETE /api/attachments/:id` | `401` | `404` | Allow (`204`) | Allow (`204`) | `apps/api/src/routes/attachments.ts` (`authorizedAttachment`; no `userId` check) |
+| Delete attachment on active card | `DELETE /api/attachments/:id` | `401` | `404` | Uploader only (`204`, otherwise `403`) | Allow (`204`) | `apps/api/src/routes/attachments.ts:177-186,247-267` (`authorizedAttachment`, uploader or board owner) |
 
 ### 2.8 Comments
 
@@ -143,9 +156,9 @@ Comment editing and deletion are strictly **author-only** (not board-owner overr
 | Action | Endpoint | Unauth | Outsider | Board `member` (not author) | Board `owner` (not author) | Comment author (active board member/owner) | Comment author (removed from board) | Enforcing File(s) |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | View comments on active card | `GET /api/cards/:id` | `401` | `404` | Allow (`200`) | Allow (`200`) | Allow (`200`) | `404` | `apps/api/src/routes/cards.ts`, `apps/api/src/db/access.ts`, `apps/api/src/db/details.ts` |
-| Post comment on active card | `POST /api/cards/:id/comments` | `401` | `404` | Allow (`201`) | Allow (`201`) | Allow (`201`) | `404` | `apps/api/src/routes/details.ts` (`visibleCard`, `visibleCardQuery`) |
-| Edit comment | `PATCH /api/comments/:id` | `401` | `404` | **`403`** | **`403`** | Allow (`200`) | `404` | `apps/api/src/routes/details.ts` (`visibleCard`, `comment.userId !== user.id`) |
-| Delete comment | `DELETE /api/comments/:id` | `401` | `404` | **`403`** | **`403`** | Allow (`204`) | `404` | `apps/api/src/routes/details.ts` (`visibleCard`, `comment.userId !== user.id`) |
+| Post comment on active card | `POST /api/cards/:id/comments` | `401` | `404` | Allow (`201`) | Allow (`201`) | Allow (`201`) | `404` | `apps/api/src/routes/details.ts:178-190` (`visibleCard`, `visibleCardQuery`) |
+| Edit comment | `PATCH /api/comments/:id` | `401` | `404` | **`403`** | **`403`** | Allow (`200`) | `404` | `apps/api/src/routes/details.ts:196-232` (`visibleCard`, `comment.userId !== user.id`) |
+| Delete comment | `DELETE /api/comments/:id` | `401` | `404` | **`403`** | **`403`** | Allow (`204`) | `404` | `apps/api/src/routes/details.ts:196-220` (`visibleCard`, `comment.userId !== user.id`) |
 
 ### 2.9 Agents View (Helicon Proxy)
 
@@ -154,7 +167,7 @@ Comment editing and deletion are strictly **author-only** (not board-owner overr
 | Action | Endpoint | Unauth | Signed-in user ≠ `HELICON_OWNER_EMAIL` (even if Tact board `owner`) | Signed-in user = `HELICON_OWNER_EMAIL` (configured) | Any signed-in user when `HELICON_TOKEN` or `HELICON_OWNER_EMAIL` is unset/blank | Enforcing File(s) |
 | --- | --- | --- | --- | --- | --- | --- |
 | Load Helicon overview (tasks, crew, quotas) | `GET /api/agents/overview` | `401` | **`403`** (`"Agents access is restricted."`) | Allow (`200`) | **`503`** (`"Helicon is not configured."`) | `apps/api/src/auth.ts`, `apps/api/src/routes/agents.ts` |
-| Approve queued Helicon task | `POST /api/agents/tasks/:id/approve` | `401` | **`403`** (`"Agents access is restricted."`) | Allow (`204`; `403` if wrong `Content-Type`, `400` bad ID, `404`/`409` upstream) | **`503`** (`"Helicon is not configured."`) | `apps/api/src/auth.ts`, `apps/api/src/routes/agents.ts` |
+| Approve queued Helicon task | `POST /api/agents/tasks/:id/approve` | `401` | **`403`** (`"Agents access is restricted."`) | Allow (`204`; `403` if wrong `Content-Type`, `400` bad ID, `404`/`409` upstream) | **`503`** (`"Helicon is not configured."`) | `apps/api/src/auth.ts`, `apps/api/src/routes/agents.ts:10-23,69-91` |
 
 ---
 
@@ -184,7 +197,7 @@ The table below flags every place where the web SPA (`apps/web/src/`) offers an 
 
 ## 4. Notable Authorization Semantics & Edge Cases
 
-- **Collaborators (`member`) have broad destructive power on board contents:** A `member` can archive/restore lists and cards, permanently delete active or archived cards (with all comments, checklists, and attachments), delete board-wide labels, and delete attachments uploaded by other users (including board owners). Only board metadata (`title`/`description`), board archive/restore, and membership administration are restricted to `owner`.
+- **Collaborators (`member`) have broad destructive power on board contents:** A `member` can archive/restore lists and cards, permanently delete active or archived cards (with all comments, checklists, and attachments), and delete board-wide labels and checklist content. Only board metadata (`title`/`description`), board archive/restore, and membership administration are restricted to `owner`.
 - **Board `owner` cannot moderate other users' comments:** Both the API (`apps/api/src/routes/details.ts`) and UI (`apps/web/src/card/Sections.tsx`) restrict comment editing and deletion strictly to `comment.userId === user.id`. To remove another user's comment without deleting the whole card, no owner override exists.
 - **Last-owner invariant is enforced at the database layer:** `keep_owner_on_leave` and `keep_owner_on_role_change` (`apps/api/migrations/0004_sharing.sql`) execute `RAISE(IGNORE)` if a `DELETE` or role `UPDATE` would leave an existing board with zero owners; `apps/api/src/routes/members.ts` translates the zero-row `RETURNING` result into `409 CONFLICT`. `Share.tsx` mirrors this by rendering a static `"Owner"` label instead of a `<select>` when only one owner exists.
 - **Archived-board membership lock:** While a board is archived, `GET /api/boards?archived=true` still returns it to both `owner` and `member` (and `ArchivedBoardsModal` lists it, hiding **Restore** from members). However, because `visibleBoard()` requires `boards.archived_at IS NULL`, neither `member` nor `owner` can view or modify membership—so a `member` cannot leave an archived board (`404`) unless an `owner` restores it first.
