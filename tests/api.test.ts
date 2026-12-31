@@ -82,6 +82,9 @@ function assertD1Limits(sql: string, params: readonly SqlValue[]) {
   }
 }
 
+// Run a second real request after the first move planned its placement, before UPDATE RETURNING.
+let beforeCardUpdate: (() => Promise<void>) | undefined;
+
 class TestD1Statement {
   constructor(
     private readonly sqlite: DatabaseSync,
@@ -112,6 +115,11 @@ class TestD1Statement {
 
   async raw<T = unknown[]>(): Promise<T[]> {
     assertD1Limits(this.sql, this.params);
+    if (beforeCardUpdate && /^\s*update "cards"/i.test(this.sql)) {
+      const interleave = beforeCardUpdate;
+      beforeCardUpdate = undefined;
+      await interleave();
+    }
     const statement = this.sqlite.prepare(this.sql);
     statement.setReturnArrays(true);
     return statement.all(...this.params) as unknown as T[];
@@ -368,6 +376,7 @@ describe('Tact API', () => {
   });
 
   afterEach(() => {
+    beforeCardUpdate = undefined;
     sqlite.close();
   });
 
@@ -1317,6 +1326,132 @@ describe('Tact API', () => {
     await check([a, d], [x, c, y]);
     await move(source, a, d);
     await check([a, c, d]);
+  });
+
+  describe('interleaved card moves', () => {
+    const owner = 'owner@example.invalid';
+    const peer = 'peer@example.invalid';
+    const move = (user: string, card: CardBody, list: ListBody, prev: CardBody | null, next: CardBody | null) =>
+      request(user, `/api/cards/${card.id}/move`, jsonRequest('PATCH', {
+        listId: list.id, previousCardId: prev?.id ?? null, nextCardId: next?.id ?? null,
+      }));
+
+    async function fixture() {
+      const board = await createBoard(owner, 'Moves');
+      await addMember(owner, board.id, peer);
+      const source = await createList(owner, board.id, 'Source');
+      const target = await createList(owner, board.id, 'Target');
+      const a = await createCard(owner, source.id, 'A');
+      const b = await createCard(owner, source.id, 'B');
+      const c = await createCard(owner, source.id, 'C');
+      const d = await createCard(owner, source.id, 'D');
+      const check = async (left: CardBody[], right: CardBody[] = []) => {
+        for (const user of [owner, peer]) {
+          const { lists } = await readJson<{ lists: Array<ListBody & { cards: CardBody[] }> }>(
+            await request(user, `/api/boards/${board.id}`),
+          );
+          expect(lists.map(list => list.id)).toEqual([source.id, target.id]);
+          for (const [index, expected] of [left, right].entries()) {
+            const rows = lists[index].cards;
+            expect(rows.map(row => row.id)).toEqual(expected.map(row => row.id));
+            rows.forEach((row, i) => {
+              expect(Number.isFinite(row.position)).toBe(true);
+              if (i) expect(row.position).toBeGreaterThan(rows[i - 1].position);
+            });
+          }
+        }
+      };
+      return { source, target, a, b, c, d, check };
+    }
+
+    it('allows only one client to claim the same gap, then accepts a refreshed retry', async () => {
+      const { source, a, b, c, d, check } = await fixture();
+      beforeCardUpdate = async () => {
+        expect((await move(peer, c, source, a, b)).status).toBe(200);
+      };
+      expect((await move(owner, d, source, a, b)).status).toBe(409);
+      await check([a, c, b, d]);
+      expect((await move(owner, d, source, c, b)).status).toBe(200);
+      await check([a, c, d, b]);
+    });
+
+    it('rejects a stale source position even when the requested gap stays free', async () => {
+      const { source, a, b, c, d, check } = await fixture();
+      beforeCardUpdate = async () => {
+        expect((await move(peer, d, source, null, a)).status).toBe(200);
+      };
+      expect((await move(owner, d, source, a, b)).status).toBe(409);
+      await check([d, a, b, c]);
+    });
+
+    it('keeps the source intact when an append wins the target tail', async () => {
+      const { target, a, b, c, d, check } = await fixture();
+      const x = await createCard(owner, target.id, 'X');
+      let inserted!: CardBody;
+      beforeCardUpdate = async () => {
+        inserted = await createCard(peer, target.id, 'Inserted');
+      };
+      expect((await move(owner, d, target, x, null)).status).toBe(409);
+      await check([a, b, c, d], [x, inserted]);
+      expect((await move(owner, d, target, x, inserted)).status).toBe(200);
+      await check([a, b, c], [x, d, inserted]);
+    });
+
+    it.each(['archive', 'delete'])('does not resurrect a card after a racing %s', async action => {
+      const { target, a, b, c, d, check } = await fixture();
+      beforeCardUpdate = async () => {
+        const res = await request(owner, `/api/cards/${d.id}`, action === 'archive'
+          ? jsonRequest('PATCH', { archived: true }) : { method: 'DELETE' });
+        expect(res.status).toBe(204);
+      };
+      expect((await move(peer, d, target, null, null)).status).toBe(409);
+      expect((await move(peer, d, target, null, null)).status).toBe(404);
+      await check([a, b, c]);
+      const row = sqlite.prepare('SELECT archived_at FROM cards WHERE id = ?').get(d.id);
+      if (action === 'archive') expect(row?.archived_at).toEqual(expect.any(String));
+      else expect(row).toBeUndefined();
+    });
+
+    it.each(['head', 'tail'])('keeps repeated %s drops ordered through precision exhaustion', async edge => {
+      const { source, a, b, c, d, check } = await fixture();
+      const head = edge === 'head';
+      // Two halvings reach the smallest subnormal. At 2^63, adding 1024 rounds back.
+      sqlite.prepare('UPDATE cards SET position = ? WHERE id = ?')
+        .run(head ? 4 * Number.MIN_VALUE : 2 ** 63 - 2048, head ? a.id : d.id);
+      const rows = [a, b, c, d];
+      for (let i = 0; i < 5; i++) {
+        const card = head ? rows.pop()! : rows.shift()!;
+        const res = await move(owner, card, source, head ? null : rows.at(-1)!, head ? rows[0] : null);
+        expect(res.status).toBe(200);
+        if (head) rows.unshift(card);
+        else rows.push(card);
+        await check(rows);
+      }
+    });
+  });
+
+  it.each(['cards', 'lists'] as const)('appends %s past the fixed-step precision limit', async kind => {
+    const owner = 'owner@example.invalid';
+    const board = await createBoard(owner, 'Tail');
+    const parent = kind === 'cards' ? await createList(owner, board.id, 'Target') : board;
+    const create = kind === 'cards' ? createCard : createList;
+    const first = await create(owner, parent.id, 'First');
+    let position = 2 ** 63 - 2048;
+    sqlite.prepare(`UPDATE ${kind} SET position = ? WHERE id = ?`).run(position, first.id);
+    const ids = [first.id];
+    for (let i = 0; i < 5; i++) {
+      const row = await create(owner, parent.id, String(i));
+      expect(row.position).toBeGreaterThan(position);
+      position = row.position;
+      ids.push(row.id);
+    }
+    for (let reload = 0; reload < 2; reload++) {
+      const { lists } = await readJson<{ lists: Array<ListBody & { cards: CardBody[] }> }>(
+        await request(owner, `/api/boards/${board.id}`),
+      );
+      const rows = kind === 'cards' ? lists[0].cards : lists;
+      expect(rows.map(row => row.id)).toEqual(ids);
+    }
   });
 
   it('uses the same card ID tie-breaker as the board when inserting between equal card positions', async () => {

@@ -38,7 +38,7 @@ import {
 import type { AppEnv } from '../env';
 import { apiError } from '../errors';
 import { missing, readJson, validationError } from '../lib/http';
-import { applyRebalance, computePlacement, planInsertion } from '../lib/order';
+import { applyRebalance, computePlacement, nextPositionSql, planInsertion } from '../lib/order';
 import { SAFE_IMAGE_TYPES } from './attachments';
 
 export const cardRoutes = new Hono<AppEnv>();
@@ -62,8 +62,8 @@ cardRoutes.post('/lists/:listId/cards', async (c) => {
   if (!list) return c.json(apiError('NOT_FOUND', 'List not found.'), 404);
 
   // Read the tail in the INSERT so simultaneous appends cannot pick the same slot.
-  const tail = db
-    .select({ value: sql<number>`coalesce(max(${cards.position}), 0)` })
+  const nextPosition = db
+    .select({ value: nextPositionSql(cards.position) })
     .from(cards)
     .where(and(eq(cards.listId, listId), isNull(cards.archivedAt)));
 
@@ -76,7 +76,7 @@ cardRoutes.post('/lists/:listId/cards', async (c) => {
     .select(sql`
       SELECT ${id}, ${listId}, ${parsed.data.title}, ${description},
              NULL, NULL, 0, NULL, NULL, NULL,
-             (${tail}) + ${POSITION_STEP}, ${now}, ${now}, NULL
+             (${nextPosition}), ${now}, ${now}, NULL
       WHERE EXISTS ${visibleListQuery(db, listId, user.id)}
     `)
     .returning();
