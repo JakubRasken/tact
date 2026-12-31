@@ -47,7 +47,13 @@ async function readOverview(response: Response) {
     }
     json += decoder.decode(value, { stream: true });
   }
-  return OverviewSchema.parse(JSON.parse(json + decoder.decode()));
+  const parsed = OverviewSchema.safeParse(JSON.parse(json + decoder.decode()));
+  if (!parsed.success) {
+    const issue = parsed.error.issues[0];
+    console.warn('overview schema ' + issue?.path.join('.'));
+    throw new Error('Invalid overview');
+  }
+  return parsed.data;
 }
 
 agents.get('/overview', async (c) => {
@@ -56,9 +62,10 @@ agents.get('/overview', async (c) => {
     if (response.ok) {
       return c.json(await readOverview(response));
     }
+    console.warn('overview upstream ' + response.status);
     void response.body?.cancel()?.catch(() => {});
   } catch {
-    /* Keep upstream errors private. */
+    console.warn('overview failed');
   }
   return c.json(
     apiError('INTERNAL_ERROR', 'Cannot load Helicon overview.'),

@@ -156,3 +156,19 @@ it('reassembles split lists, card details, archives and array pages', async () =
     expect(fetch).toHaveBeenLastCalledWith('/api/boards?archived=true&offset=90', expect.anything());
   }
 });
+
+it('recognizes an Access redirect during overview polling', async () => {
+  const fetch = vi.fn(async () => ({ type: 'opaqueredirect' }));
+  vi.stubGlobal('fetch', fetch);
+  await expect(api('/agents/overview')).rejects.toBeInstanceOf(AccessError);
+  expect(fetch).toHaveBeenCalledWith('/api/agents/overview', expect.objectContaining({ redirect: 'manual' }));
+});
+
+it.each([
+  [502, 'Cannot load Helicon overview.'],
+  [503, 'Helicon is not configured.'],
+] as const)('reports safe overview failure on HTTP %i', async (status, message) => {
+  const error = { code: 'INTERNAL_ERROR', message };
+  vi.stubGlobal('fetch', async () => Response.json({ error }, { status }));
+  await expect(api('/agents/overview')).rejects.toThrow(message);
+});

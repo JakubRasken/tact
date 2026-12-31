@@ -26,6 +26,8 @@ const publicMessages = new Set([
   'Only the owner can modify this board.',
   'Only the owner can restore this board.',
   'Agents access is restricted.',
+  'Helicon is not configured.',
+  'Cannot load Helicon overview.',
   'Card changed. Review the latest version.',
   'This board changed. Try moving again.',
   'List changed. Try sorting again.',
@@ -99,7 +101,9 @@ async function requestPage(
   body?: unknown,
 ) {
   const multipart = body instanceof FormData;
+  const overview = path === '/agents/overview';
   const res = await fetch('/api' + path, {
+    ...(overview && { redirect: 'manual' as const }),
     method,
     headers:
       multipart || body === undefined
@@ -110,6 +114,8 @@ async function requestPage(
     // Move rollback distinguishes network failures from server rejections.
     throw new TypeError('Unable to reach Tact.');
   });
+  if (overview && res.type === 'opaqueredirect')
+    throw new AccessError('Reload this page to sign in again.');
   if (res.status === 204) return { data: undefined, offset: null };
   const data: unknown = await res.json().catch(() => null);
   if (res.status === 401)
