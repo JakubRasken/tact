@@ -645,6 +645,59 @@ describe('Tact API', () => {
       return app.request(origin + '/api/me', { headers: { cookie } }, env);
     }
 
+    it('smoke tests one owner session from board creation through card archive', async () => {
+      const session = await login();
+      expect(session.status).toBe(204);
+      const cookie = session.headers.get('Set-Cookie')!.split(';')[0];
+      const send = (path: string, method = 'GET', body?: unknown) =>
+        app.request(origin + '/api' + path, {
+          ...jsonRequest(method, body),
+          headers: { cookie, Origin: origin, 'Content-Type': 'application/json' },
+        }, configured());
+      async function get<T>(path: string) {
+        const response = await send(path);
+        expect(response.status).toBe(200);
+        return readJson<T>(response);
+      }
+      async function create(path: string, title: string) {
+        const response = await send(path, 'POST', { title });
+        expect(response.status).toBe(201);
+        return (await readJson<{ id: string }>(response)).id;
+      }
+
+      expect(await get<UserBody>('/me')).toMatchObject({ email: 'owner@example.com' });
+      const boardId = await create('/boards', 'Release');
+      const path = '/boards/' + boardId;
+      const board = () => get<BoardDetail>(path);
+      expect(await board()).toMatchObject({ id: boardId, title: 'Release', role: 'owner', lists: [] });
+
+      const todo = await create(path + '/lists', 'Todo');
+      expect((await board()).lists).toMatchObject([{ id: todo, title: 'Todo', cards: [] }]);
+      const done = await create(path + '/lists', 'Done');
+      expect((await board()).lists[1]).toMatchObject({ id: done, title: 'Done', cards: [] });
+
+      const id = await create('/lists/' + todo + '/cards', 'Draft');
+      const card = '/cards/' + id;
+      expect((await board()).lists[0].cards).toMatchObject([{ id, title: 'Draft', listId: todo }]);
+      const title = 'Ship release';
+      expect((await send(card, 'PATCH', { title })).status).toBe(200);
+      expect(await get<CardBody>(card)).toMatchObject({ id, title, listId: todo });
+
+      const move = { listId: done, previousCardId: null, nextCardId: null };
+      expect((await send(card + '/move', 'PATCH', move)).status).toBe(200);
+      expect((await board()).lists).toMatchObject([
+        { id: todo, cards: [] },
+        { id: done, cards: [{ id, title, listId: done }] },
+      ]);
+      const search = () => get<SearchBody>('/search?q=Ship');
+      expect((await search()).results).toMatchObject([{ id, title, boardId, listTitle: 'Done' }]);
+
+      expect((await send(card, 'PATCH', { archived: true })).status).toBe(204);
+      expect((await board()).lists.flatMap(list => list.cards)).toEqual([]);
+      expect(await get(path + '/archived')).toMatchObject({ cards: [{ id, listId: done }] });
+      expect((await search()).results).toEqual([]);
+    });
+
     it('binds a secure session to the existing owner and revokes it on logout', async () => {
       const existing = await request('owner@example.com', '/api/me');
       const response = await login();
