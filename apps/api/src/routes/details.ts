@@ -52,7 +52,11 @@ detailRoutes.on(['PATCH', 'DELETE'], '/labels/:id', async (c) => {
   }
   const data = await input(
     c,
-    LabelInputSchema.partial().refine((value) => Object.keys(value).length > 0),
+    LabelInputSchema.partial()
+      .strict()
+      .refine((value) => Object.keys(value).length > 0, {
+        message: 'No changes supplied.',
+      }),
   );
   if (!data.ok) return data.response;
   const [updated] = await db
@@ -60,6 +64,7 @@ detailRoutes.on(['PATCH', 'DELETE'], '/labels/:id', async (c) => {
     .set(data.value)
     .where(where)
     .returning();
+  if (!updated) return missing(c);
   return c.json(updated);
 });
 
@@ -127,6 +132,7 @@ detailRoutes.on(['PATCH', 'DELETE'], '/checklists/:id', async (c) => {
     .set({ title: data.value.title })
     .where(where)
     .returning();
+  if (!updated) return missing(c);
   return c.json(updated);
 });
 
@@ -174,6 +180,7 @@ detailRoutes.on(['PATCH', 'DELETE'], '/checklist/:id', async (c) => {
     .set(data.value)
     .where(where)
     .returning();
+  if (!updated) return missing(c);
   return c.json(updated);
 });
 

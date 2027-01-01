@@ -228,7 +228,7 @@ boardRoutes.patch('/boards/:id/star', async (c) => {
   const board = await visibleBoard(db, boardId, user.id);
   if (!board) return c.json(apiError('NOT_FOUND', 'Board not found.'), 404);
 
-  await db
+  const [updated] = await db
     .update(boardMembers)
     .set({ starred: parsed.data.starred })
     .where(
@@ -236,7 +236,9 @@ boardRoutes.patch('/boards/:id/star', async (c) => {
         eq(boardMembers.boardId, boardId),
         eq(boardMembers.userId, user.id),
       ),
-    );
+    )
+    .returning({ boardId: boardMembers.boardId });
+  if (!updated) return c.json(apiError('NOT_FOUND', 'Board not found.'), 404);
 
   return c.json({ id: boardId, starred: parsed.data.starred }, 200);
 });

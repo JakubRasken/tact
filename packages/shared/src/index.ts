@@ -54,7 +54,11 @@ export const AddMemberSchema = z
 export type BoardMember = Member & { role: Role };
 
 export const SearchQuerySchema = z.object({
-  q: TitleSchema,
+  q: z
+    .string()
+    .trim()
+    .min(1, 'Search query is required.')
+    .max(200, 'Search query must be 200 characters or fewer.'),
   offset: z.coerce.number().int().nonnegative().default(0),
 });
 export type SearchResult = {
@@ -114,7 +118,9 @@ export const ChecklistUpdateSchema = z
     completed: z.boolean().optional(),
   })
   .strict()
-  .refine((value) => Object.keys(value).length > 0);
+  .refine((value) => Object.keys(value).length > 0, {
+    message: 'No changes supplied.',
+  });
 
 export const CommentInputSchema = z
   .object({ body: z.string().trim().min(1).max(5000) })

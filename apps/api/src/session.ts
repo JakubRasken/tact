@@ -44,7 +44,10 @@ async function reserve(db: D1Database, bucket: string, limit: number, time: numb
     WHERE attempts < ? RETURNING attempts`).bind(bucket, time + 900, limit).first();
 }
 
-export const limitLogin = bodyLimit({ maxSize: 4096 });
+export const limitLogin = bodyLimit({
+  maxSize: 4096,
+  onError: c => c.json(apiError('VALIDATION_ERROR', 'Request body is too large.'), 413),
+});
 
 export const login: Handler<AppEnv> = async c => {
   const account = owner(c.env);
@@ -64,7 +67,7 @@ export const login: Handler<AppEnv> = async c => {
   const ip = c.req.header('CF-Connecting-IP') || 'unknown';
   if (!await reserve(db, 'ip:' + ip, 5, time) || !await reserve(db, 'owner', 30, time)) {
     c.header('Retry-After', '900');
-    return c.json({ error: { code: 'RATE_LIMITED', message: 'Try again later.' } }, 429);
+    return c.json(apiError('RATE_LIMITED', 'Try again later.'), 429);
   }
 
   const material = await crypto.subtle.importKey('raw', encode(password), 'PBKDF2', false, ['deriveKey']);

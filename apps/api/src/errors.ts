@@ -6,6 +6,7 @@ export type ApiErrorCode =
   | 'NOT_FOUND'
   | 'VALIDATION_ERROR'
   | 'CONFLICT'
+  | 'RATE_LIMITED'
   | 'FILE_TOO_LARGE'
   | 'STORAGE_ERROR'
   | 'INTERNAL_ERROR';
