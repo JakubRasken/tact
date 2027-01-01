@@ -262,7 +262,7 @@ function createHarness(foreignKeys = true): Harness {
   const database = new TestD1Database(sqlite) as unknown as Env['DB'];
   const bucket = new TestR2Bucket();
 
-  const request = (email: string, path: string, init?: RequestInit) =>
+  const request = async (email: string, path: string, init?: RequestInit) =>
     app.request(`http://localhost${path}`, init, {
       APP_ENV: 'development',
       DEV_USER_EMAIL: email,
