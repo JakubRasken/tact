@@ -6,8 +6,8 @@ import {
   SquareCheckBig,
   CircleCheck,
 } from 'lucide-react';
-import type { Card, Label } from '@tact/shared';
-import { cardDateLabel, localDay, initials, ink } from './model';
+import { isCardOverdue, type Card, type Label } from '@tact/shared';
+import { cardDateLabel, initials, ink, useLocalDay } from './model';
 import s from './Badges.module.css';
 
 const avatarPalette = [
@@ -64,6 +64,7 @@ export function Chip({ label }: { label: Label }) {
   );
 }
 export function CardBadges({ card }: { card: Card }) {
+  const today = useLocalDay();
   const meta = card.badges;
   const assignees =
     meta?.assignees && meta.assignees.length > 0
@@ -82,8 +83,8 @@ export function CardBadges({ card }: { card: Card }) {
       !card.dueDate)
   )
     return null;
-  const overdue = card.dueDate && card.dueDate < localDay() && !card.completed;
-  const dateLabel = cardDateLabel(card);
+  const overdue = isCardOverdue(card, today);
+  const dateLabel = cardDateLabel(card, today);
   return (
     <span className={`${s.badges} tabular`}>
       {(card.completed || dateLabel) && (

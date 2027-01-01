@@ -1,5 +1,11 @@
-import { createContext, useContext } from 'react';
-import type { BoardDetail, CardDetail, User } from '@tact/shared';
+import { createContext, useContext, useSyncExternalStore } from 'react';
+import {
+  localCalendarDate,
+  parseIsoDate,
+  type BoardDetail,
+  type CardDetail,
+  type User,
+} from '@tact/shared';
 
 export type Panel =
   | 'Add'
@@ -56,47 +62,92 @@ export function useCard() {
 }
 
 export function localDay(date = new Date()) {
-  return [
-    String(date.getFullYear()).padStart(4, '0'),
-    String(date.getMonth() + 1).padStart(2, '0'),
-    String(date.getDate()).padStart(2, '0'),
-  ].join('-');
+  return localCalendarDate(date);
+}
+
+export function localNoonDate(value: string): Date | null {
+  const parts = parseIsoDate(value);
+  if (!parts) return null;
+  const date = new Date(parts.year, parts.month - 1, parts.day, 12, 0, 0, 0);
+  date.setFullYear(parts.year, parts.month - 1, parts.day);
+  return date;
 }
 
 export function initialDates(card: Pick<CardDetail, 'startDate' | 'dueDate'>, today: string) {
   const startDate = card.startDate ?? '';
   const dueDate = card.dueDate ?? (startDate ? '' : today);
-  return { startDate, dueDate, month: new Date((dueDate || startDate) + 'T12:00:00') };
+  const anchor = dueDate || startDate || today;
+  return {
+    startDate,
+    dueDate,
+    month: localNoonDate(anchor) ?? localNoonDate(today) ?? new Date(),
+  };
+}
+
+const dayListeners = new Set<() => void>();
+let dayTimer: ReturnType<typeof setTimeout> | undefined;
+
+function scheduleLocalDayTimer() {
+  const now = new Date();
+  const midnight = new Date(now);
+  midnight.setHours(24, 0, 0, 0);
+  const delay = Math.max(1, midnight.getTime() - now.getTime());
+  dayTimer = setTimeout(() => {
+    dayTimer = undefined;
+    if (dayListeners.size > 0) {
+      scheduleLocalDayTimer();
+    }
+    for (const listener of [...dayListeners]) {
+      listener();
+    }
+    if (dayListeners.size === 0 && dayTimer !== undefined) {
+      clearTimeout(dayTimer);
+      dayTimer = undefined;
+    }
+  }, delay);
 }
 
 export function subscribeLocalDay(onChange: () => void) {
-  function schedule() {
-    const now = new Date();
-    const midnight = new Date(now);
-    midnight.setHours(24, 0, 0, 0);
-    return setTimeout(() => {
-      timer = schedule();
-      onChange();
-    }, midnight.getTime() - now.getTime());
+  dayListeners.add(onChange);
+  if (dayTimer === undefined) {
+    scheduleLocalDayTimer();
   }
-  let timer = schedule();
-  return () => clearTimeout(timer);
+  return () => {
+    dayListeners.delete(onChange);
+    if (dayListeners.size === 0 && dayTimer !== undefined) {
+      clearTimeout(dayTimer);
+      dayTimer = undefined;
+    }
+  };
 }
 
-export function displayDate(value: string) {
-  const date = new Date(value + 'T12:00:00');
+export function useLocalDay() {
+  return useSyncExternalStore(subscribeLocalDay, localDay, localDay);
+}
+
+export function displayDate(value: string, today = localDay()) {
+  const parts = parseIsoDate(value);
+  if (!parts) return value;
+  const date = new Date(0);
+  date.setUTCFullYear(parts.year, parts.month - 1, parts.day);
+  const todayYear = parseIsoDate(today)?.year ?? new Date().getFullYear();
   return date.toLocaleDateString('en-US', {
+    timeZone: 'UTC',
     month: 'short',
     day: 'numeric',
-    year:
-      date.getFullYear() === new Date().getFullYear() ? undefined : 'numeric',
+    year: parts.year === todayYear ? undefined : 'numeric',
   });
 }
 
-export function cardDateLabel({ startDate, dueDate }: Pick<CardDetail, 'startDate' | 'dueDate'>) {
-  if (startDate && dueDate) return `${displayDate(startDate)} – ${displayDate(dueDate)}`;
-  if (dueDate) return displayDate(dueDate);
-  return startDate ? `Starts ${displayDate(startDate)}` : null;
+export function cardDateLabel(
+  { startDate, dueDate }: Pick<CardDetail, 'startDate' | 'dueDate'>,
+  today = localDay(),
+) {
+  if (startDate && dueDate) {
+    return `${displayDate(startDate, today)} – ${displayDate(dueDate, today)}`;
+  }
+  if (dueDate) return displayDate(dueDate, today);
+  return startDate ? `Starts ${displayDate(startDate, today)}` : null;
 }
 
 export function initials(email: string) {

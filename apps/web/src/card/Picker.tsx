@@ -16,7 +16,7 @@ import {
   UserRoundPlus,
 } from 'lucide-react';
 import type { Label } from '@tact/shared';
-import { cardDateLabel, useCard, type Panel } from './model';
+import { cardDateLabel, useCard, useLocalDay, type Panel } from './model';
 import { Dates } from './Dates';
 import { Avatar, Chip } from './Badges';
 import {
@@ -556,6 +556,7 @@ function initialSection(panel: Panel): ExpandableSection | null {
 
 export function Picker({ panel, anchor, remove }: PickerProps) {
   const { card, dismiss, confirm, notify } = useCard();
+  const today = useLocalDay();
   const [expanded, setExpanded] = useState<ExpandableSection | null>(() =>
     initialSection(panel),
   );
@@ -715,7 +716,7 @@ export function Picker({ panel, anchor, remove }: PickerProps) {
               <SmokedMenuRow
                 icon={<Clock />}
                 label="Dates"
-                value={cardDateLabel(card) ?? 'None'}
+                value={cardDateLabel(card, today) ?? 'None'}
                 chevron
                 expanded={expanded === 'Dates'}
                 onEnter={onRowEnter}

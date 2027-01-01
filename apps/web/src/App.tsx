@@ -1,6 +1,6 @@
 import { TrelloImport } from './components/TrelloImport';
 import { Login, Logout } from './Login';
-import { localDay, subscribeLocalDay } from './card/model';
+import { useLocalDay } from './card/model';
 import { findBoardCard } from './board/selectors';
 import {
   lazy,
@@ -9,7 +9,6 @@ import {
   useMemo,
   useRef,
   useState,
-  useSyncExternalStore,
 } from 'react';
 import {
   BrowserRouter,
@@ -169,7 +168,7 @@ function Workspace() {
   });
 
   const board = current.error instanceof AccessError ? undefined : current.data;
-  const today = useSyncExternalStore(subscribeLocalDay, localDay);
+  const today = useLocalDay();
   const visibleBoard = useMemo(
     () => (board ? filterBoard(board, filter, today) : undefined),
     [board, filter, today],

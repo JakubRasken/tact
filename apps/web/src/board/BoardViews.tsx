@@ -1,7 +1,12 @@
 import { cardTitle } from '../board/description';
 import { calendarCards, tableRows } from './selectors';
 import { useMemo, useState } from 'react';
-import type { BoardDetail, Card } from '@tact/shared';
+import {
+  calendarMonthDays,
+  isCardOverdue,
+  type BoardDetail,
+  type Card,
+} from '@tact/shared';
 import {
   CheckCircle2,
   ChevronLeft,
@@ -12,7 +17,7 @@ import {
   SquareCheckBig,
 } from 'lucide-react';
 import { Avatar, Chip } from '../card/Badges';
-import { displayDate, localDay } from '../card/model';
+import { displayDate, useLocalDay } from '../card/model';
 import s from './BoardViews.module.css';
 
 interface ViewProps {
@@ -27,7 +32,7 @@ export function BoardTableView({
   onToggleComplete,
 }: ViewProps) {
   const rows = useMemo(() => tableRows(board), [board]);
-  const today = localDay();
+  const today = useLocalDay();
 
   return (
     <div className={s.tableWrap}>
@@ -52,8 +57,7 @@ export function BoardTableView({
           ) : (
             rows.map(({ card, listTitle }) => {
               const assignees = card.badges?.assignees ?? [];
-              const overdue =
-                card.dueDate && card.dueDate < today && !card.completed;
+              const overdue = isCardOverdue(card, today);
               return (
                 <tr key={card.id} onClick={() => onOpenCard(card.id)}>
                   <td>
@@ -125,7 +129,7 @@ export function BoardTableView({
                         ) : overdue ? (
                           <CircleAlert aria-hidden="true" />
                         ) : null}
-                        {displayDate(card.dueDate)}
+                        {displayDate(card.dueDate, today)}
                         {card.completed && (
                           <span className="sr-only"> (Complete)</span>
                         )}
@@ -164,23 +168,19 @@ export function BoardTableView({
 export function BoardCalendarView({ board, onOpenCard }: ViewProps) {
   const [cursor, setCursor] = useState(() => {
     const now = new Date();
-    return new Date(now.getFullYear(), now.getMonth(), 1);
+    return new Date(now.getFullYear(), now.getMonth(), 1, 12);
   });
 
   const year = cursor.getFullYear();
   const month = cursor.getMonth();
-  const firstWeekday = new Date(year, month, 1).getDay();
-  const daysInMonth = new Date(year, month + 1, 0).getDate();
-  const today = localDay();
+  const { firstWeekday, days } = calendarMonthDays(year, month);
+  const today = useLocalDay();
 
   const { byDate, unscheduled } = useMemo(() => calendarCards(board), [board]);
 
   const cells: Array<{ date: string; day: number } | null> = [
     ...Array.from({ length: firstWeekday }, () => null),
-    ...Array.from({ length: daysInMonth }, (_, i) => ({
-      date: localDay(new Date(year, month, i + 1)),
-      day: i + 1,
-    })),
+    ...days,
   ];
 
   return (
@@ -191,7 +191,7 @@ export function BoardCalendarView({ board, onOpenCard }: ViewProps) {
             type="button"
             className="icon"
             aria-label="Previous month"
-            onClick={() => setCursor(new Date(year, month - 1, 1))}
+            onClick={() => setCursor(new Date(year, month - 1, 1, 12))}
           >
             <ChevronLeft aria-hidden="true" />
           </button>
@@ -205,7 +205,7 @@ export function BoardCalendarView({ board, onOpenCard }: ViewProps) {
             type="button"
             className="icon"
             aria-label="Next month"
-            onClick={() => setCursor(new Date(year, month + 1, 1))}
+            onClick={() => setCursor(new Date(year, month + 1, 1, 12))}
           >
             <ChevronRight aria-hidden="true" />
           </button>
@@ -215,7 +215,7 @@ export function BoardCalendarView({ board, onOpenCard }: ViewProps) {
           className={s.toolPill}
           onClick={() => {
             const now = new Date();
-            setCursor(new Date(now.getFullYear(), now.getMonth(), 1));
+            setCursor(new Date(now.getFullYear(), now.getMonth(), 1, 12));
           }}
         >
           Today
