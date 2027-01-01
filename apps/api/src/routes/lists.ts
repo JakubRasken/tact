@@ -7,10 +7,13 @@ import {
   asc,
   eq,
   exists,
+  gt,
   isNotNull,
   isNull,
+  lt,
   ne,
   notExists,
+  or,
   sql,
 } from 'drizzle-orm';
 import {
@@ -187,6 +190,8 @@ listRoutes.patch('/lists/:id/move', async (c) => {
     );
   }
 
+  const previous = siblings[plan.insertIndex - 1];
+  const next = siblings[plan.insertIndex];
   const placement = computePlacement(siblings, plan.insertIndex);
   const now = new Date().toISOString();
 
@@ -198,7 +203,42 @@ listRoutes.patch('/lists/:id/move', async (c) => {
   );
   const changes = { position: placement.position, updatedAt: now };
   if (placement.rebalanced.length === 0) {
-    // Reject a concurrent drop that claimed the same gap before this UPDATE.
+    // Reject if the board was archived, either neighbor moved, or any active
+    // sibling entered the requested gap before this UPDATE.
+    const activeBoard = db
+      .select({ id: boards.id })
+      .from(boards)
+      .where(and(eq(boards.id, list.boardId), isNull(boards.archivedAt)));
+    const hasPrevious = previous
+      ? exists(
+          db
+            .select({ id: lists.id })
+            .from(lists)
+            .where(
+              and(
+                eq(lists.id, previous.id),
+                eq(lists.boardId, list.boardId),
+                eq(lists.position, previous.position),
+                isNull(lists.archivedAt),
+              ),
+            ),
+        )
+      : undefined;
+    const hasNext = next
+      ? exists(
+          db
+            .select({ id: lists.id })
+            .from(lists)
+            .where(
+              and(
+                eq(lists.id, next.id),
+                eq(lists.boardId, list.boardId),
+                eq(lists.position, next.position),
+                isNull(lists.archivedAt),
+              ),
+            ),
+        )
+      : undefined;
     const occupied = db
       .select({ id: lists.id })
       .from(lists)
@@ -207,13 +247,38 @@ listRoutes.patch('/lists/:id/move', async (c) => {
           eq(lists.boardId, list.boardId),
           isNull(lists.archivedAt),
           ne(lists.id, list.id),
-          eq(lists.position, placement.position),
+          previous
+            ? or(
+                gt(lists.position, previous.position),
+                and(
+                  eq(lists.position, previous.position),
+                  gt(lists.id, previous.id),
+                ),
+              )
+            : undefined,
+          next
+            ? or(
+                lt(lists.position, next.position),
+                and(
+                  eq(lists.position, next.position),
+                  lt(lists.id, next.id),
+                ),
+              )
+            : undefined,
         ),
       );
     const [moved] = await db
       .update(lists)
       .set(changes)
-      .where(and(unchanged, notExists(occupied)))
+      .where(
+        and(
+          unchanged,
+          exists(activeBoard),
+          hasPrevious,
+          hasNext,
+          notExists(occupied),
+        ),
+      )
       .returning({ id: lists.id });
     if (!moved)
       return c.json(
@@ -280,12 +345,12 @@ listRoutes.post('/lists/:id/restore', async (c) => {
             AND other.position = ${lists.position}
         )
         THEN (
-          SELECT coalesce(max(other.position), 0)
+          SELECT ${nextPositionSql(sql.raw('other.position'))}
           FROM lists AS other
           WHERE other.board_id = ${lists.boardId}
             AND other.archived_at IS NULL
             AND other.id <> ${lists.id}
-        ) + ${POSITION_STEP}
+        )
         ELSE ${lists.position}
       END`,
       updatedAt: now,
@@ -354,7 +419,7 @@ listRoutes.post('/lists/:id/copy', async (c) => {
         .from(checklists)
         .innerJoin(cards, eq(cards.id, checklists.cardId))
         .where(activeSourceCards)
-        .orderBy(asc(checklists.position)),
+        .orderBy(asc(checklists.position), asc(checklists.id)),
       db
         .select({
           cardId: checklistItems.cardId,
@@ -366,11 +431,11 @@ listRoutes.post('/lists/:id/copy', async (c) => {
         .from(checklistItems)
         .innerJoin(cards, eq(cards.id, checklistItems.cardId))
         .where(activeSourceCards)
-        .orderBy(asc(checklistItems.position)),
+        .orderBy(asc(checklistItems.position), asc(checklistItems.id)),
     ]);
 
-  const tail = db
-    .select({ value: sql<number>`coalesce(max(${lists.position}), 0)` })
+  const nextPosition = db
+    .select({ value: nextPositionSql(lists.position) })
     .from(lists)
     .where(and(eq(lists.boardId, source.boardId), isNull(lists.archivedAt)));
 
@@ -386,7 +451,7 @@ listRoutes.post('/lists/:id/copy', async (c) => {
         id: newListId,
         boardId: source.boardId,
         title,
-        position: sql`(${tail}) + ${POSITION_STEP}`,
+        position: sql`(${nextPosition})`,
         createdAt: now,
         updatedAt: now,
       })
@@ -586,18 +651,19 @@ listRoutes.post('/lists/:id/sort', async (c) => {
 
   if (activeCards.length > 1) {
     const sorted = [...activeCards].sort((a, b) => {
+      let diff: number;
       if (parsed.data.by === 'title') {
-        return a.title.localeCompare(b.title, undefined, { sensitivity: 'base' });
+        diff = a.title.localeCompare(b.title, undefined, { sensitivity: 'base' });
+      } else if (parsed.data.by === 'newest') {
+        diff = b.createdAt.localeCompare(a.createdAt);
+      } else if (parsed.data.by === 'oldest') {
+        diff = a.createdAt.localeCompare(b.createdAt);
+      } else {
+        diff = compareDueDates(a.dueDate, b.dueDate);
       }
-      if (parsed.data.by === 'newest') {
-        return b.createdAt.localeCompare(a.createdAt);
-      }
-      if (parsed.data.by === 'oldest') {
-        return a.createdAt.localeCompare(b.createdAt);
-      }
-      // dueDate: soonest first, cards without due dates last
-      const dueOrder = compareDueDates(a.dueDate, b.dueDate);
-      return dueOrder !== 0 ? dueOrder : a.position - b.position;
+      if (diff !== 0) return diff;
+      if (a.position !== b.position) return a.position < b.position ? -1 : 1;
+      return a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
     });
 
     // A sort is a full rebalance. Reject the entire plan if membership or
@@ -644,18 +710,42 @@ listRoutes.post('/lists/:id/move-cards', async (c) => {
 
   // Read the source order and destination tail in the same statement as
   // the move so another request cannot claim a position between them.
+  const now = new Date().toISOString();
   await c.env.DB.prepare(`
     UPDATE cards
     SET list_id = ?, position = plan.new_position, updated_at = ${NEXT_CARD_TIMESTAMP_SQL}
     FROM (
-      SELECT id AS card_id,
-        (SELECT coalesce(max(position), 0) FROM cards
-         WHERE list_id = ? AND archived_at IS NULL)
-        + row_number() OVER (ORDER BY position, id) * ? AS new_position
-      FROM cards WHERE list_id = ? AND archived_at IS NULL
+      SELECT c.id AS card_id,
+        t.tail + row_number() OVER (ORDER BY c.position, c.id)
+          * max(?, abs(t.tail) * ? * 2) AS new_position
+      FROM cards AS c
+      CROSS JOIN (
+        SELECT coalesce(max(position), 0) AS tail
+        FROM cards
+        WHERE list_id = ? AND archived_at IS NULL
+      ) AS t
+      WHERE c.list_id = ? AND c.archived_at IS NULL
     ) AS plan
     WHERE cards.id = plan.card_id
-  `).bind(target.id, new Date().toISOString(), target.id, POSITION_STEP, source.id).run();
+      AND EXISTS (
+        SELECT 1 FROM lists AS src
+        JOIN lists AS dst ON dst.id = ? AND dst.board_id = src.board_id
+        JOIN boards AS b ON b.id = src.board_id
+        WHERE src.id = ?
+          AND src.archived_at IS NULL
+          AND dst.archived_at IS NULL
+          AND b.archived_at IS NULL
+      )
+  `).bind(
+    target.id,
+    now,
+    POSITION_STEP,
+    Number.EPSILON,
+    target.id,
+    source.id,
+    target.id,
+    source.id,
+  ).run();
 
   return c.body(null, 204);
 });

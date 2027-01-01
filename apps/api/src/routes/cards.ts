@@ -8,17 +8,19 @@ import {
   asc,
   eq,
   exists,
+  gt,
   isNotNull,
   isNull,
+  lt,
   ne,
   notExists,
+  or,
   sql,
 } from 'drizzle-orm';
 import {
   CopyCardInputSchema,
   CreateCardInputSchema,
   MoveCardInputSchema,
-  POSITION_STEP,
   UpdateCardInputSchema,
 } from '@tact/shared';
 import { cardDetail, toCard } from '../db/details';
@@ -374,12 +376,12 @@ cardRoutes.post('/cards/:id/restore', async (c) => {
               AND other.position = ${cards.position}
           )
           THEN (
-            SELECT coalesce(max(other.position), 0)
+            SELECT ${nextPositionSql(sql.raw('other.position'))}
             FROM cards AS other
             WHERE other.list_id = ${cards.listId}
               AND other.archived_at IS NULL
               AND other.id <> ${cards.id}
-          ) + ${POSITION_STEP}
+          )
           ELSE ${cards.position}
         END`,
         updatedAt: nextCardTimestamp(now),
@@ -399,12 +401,12 @@ cardRoutes.post('/cards/:id/restore', async (c) => {
               AND other.position = ${lists.position}
           )
           THEN (
-            SELECT coalesce(max(other.position), 0)
+            SELECT ${nextPositionSql(sql.raw('other.position'))}
             FROM lists AS other
             WHERE other.board_id = ${lists.boardId}
               AND other.archived_at IS NULL
               AND other.id <> ${lists.id}
-          ) + ${POSITION_STEP}
+          )
           ELSE ${lists.position}
         END`,
         updatedAt: now,
@@ -446,16 +448,16 @@ cardRoutes.post('/cards/:id/copy', async (c) => {
       .select()
       .from(checklists)
       .where(eq(checklists.cardId, cardId))
-      .orderBy(asc(checklists.position)),
+      .orderBy(asc(checklists.position), asc(checklists.id)),
     db
       .select()
       .from(checklistItems)
       .where(eq(checklistItems.cardId, cardId))
-      .orderBy(asc(checklistItems.position)),
+      .orderBy(asc(checklistItems.position), asc(checklistItems.id)),
   ]);
 
-  const tail = db
-    .select({ value: sql<number>`coalesce(max(${cards.position}), 0)` })
+  const nextPosition = db
+    .select({ value: nextPositionSql(cards.position) })
     .from(cards)
     .where(and(eq(cards.listId, targetListId), isNull(cards.archivedAt)));
 
@@ -479,7 +481,7 @@ cardRoutes.post('/cards/:id/copy', async (c) => {
         assigneeId: found.card.assigneeId,
         coverColor: found.card.coverColor,
         coverAttachmentId: null,
-        position: sql`(${tail}) + ${POSITION_STEP}`,
+        position: sql`(${nextPosition})`,
         createdAt: now,
         updatedAt: now,
       })
@@ -623,6 +625,8 @@ cardRoutes.patch('/cards/:id/move', async (c) => {
     );
   }
 
+  const previous = siblings[plan.insertIndex - 1];
+  const next = siblings[plan.insertIndex];
   const placement = computePlacement(siblings, plan.insertIndex);
   const now = new Date().toISOString();
 
@@ -638,7 +642,65 @@ cardRoutes.patch('/cards/:id/move', async (c) => {
     updatedAt: nextCardTimestamp(now),
   };
   if (placement.rebalanced.length === 0) {
-    // Reject a concurrent drop that claimed the same gap before this UPDATE.
+    // Reject if either list or board was archived, either neighbor moved, or
+    // any active sibling entered the requested gap before this UPDATE.
+    const activeTarget = db
+      .select({ id: lists.id })
+      .from(lists)
+      .innerJoin(boards, eq(boards.id, lists.boardId))
+      .where(
+        and(
+          eq(lists.id, targetList.id),
+          eq(lists.boardId, result.boardId),
+          isNull(lists.archivedAt),
+          isNull(boards.archivedAt),
+        ),
+      );
+    const activeSource =
+      card.listId === targetList.id
+        ? undefined
+        : exists(
+            db
+              .select({ id: lists.id })
+              .from(lists)
+              .where(
+                and(
+                  eq(lists.id, card.listId),
+                  eq(lists.boardId, result.boardId),
+                  isNull(lists.archivedAt),
+                ),
+              ),
+          );
+    const hasPrevious = previous
+      ? exists(
+          db
+            .select({ id: cards.id })
+            .from(cards)
+            .where(
+              and(
+                eq(cards.id, previous.id),
+                eq(cards.listId, targetList.id),
+                eq(cards.position, previous.position),
+                isNull(cards.archivedAt),
+              ),
+            ),
+        )
+      : undefined;
+    const hasNext = next
+      ? exists(
+          db
+            .select({ id: cards.id })
+            .from(cards)
+            .where(
+              and(
+                eq(cards.id, next.id),
+                eq(cards.listId, targetList.id),
+                eq(cards.position, next.position),
+                isNull(cards.archivedAt),
+              ),
+            ),
+        )
+      : undefined;
     const occupied = db
       .select({ id: cards.id })
       .from(cards)
@@ -647,13 +709,39 @@ cardRoutes.patch('/cards/:id/move', async (c) => {
           eq(cards.listId, targetList.id),
           isNull(cards.archivedAt),
           ne(cards.id, card.id),
-          eq(cards.position, placement.position),
+          previous
+            ? or(
+                gt(cards.position, previous.position),
+                and(
+                  eq(cards.position, previous.position),
+                  gt(cards.id, previous.id),
+                ),
+              )
+            : undefined,
+          next
+            ? or(
+                lt(cards.position, next.position),
+                and(
+                  eq(cards.position, next.position),
+                  lt(cards.id, next.id),
+                ),
+              )
+            : undefined,
         ),
       );
     const [moved] = await db
       .update(cards)
       .set(changes)
-      .where(and(unchanged, notExists(occupied)))
+      .where(
+        and(
+          unchanged,
+          exists(activeTarget),
+          activeSource,
+          hasPrevious,
+          hasNext,
+          notExists(occupied),
+        ),
+      )
       .returning();
     if (!moved)
       return c.json(
