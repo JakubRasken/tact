@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useId, useState } from 'react';
 import type { Board, List } from '@tact/shared';
 import { useChange } from '../lib/api';
 import { Modal, Toast } from './Controls';
@@ -16,6 +16,8 @@ type Props = {
 
 export function Editor({ edit, boardId, close, go }: Props) {
   const { kind, item, archive } = edit;
+  const titleId = useId();
+  const descId = useId();
   const [title, setTitle] = useState(item?.title ?? '');
   const [description, setDescription] = useState(
     kind === 'board' ? (item?.description ?? '') : '',
@@ -64,8 +66,13 @@ export function Editor({ edit, boardId, close, go }: Props) {
           <p className="archive-title">{item?.title}</p>
         ) : (
           <>
+            <label htmlFor={titleId} className="field-label">
+              {item ? 'Title' : 'Board name'}
+            </label>
             <input
+              id={titleId}
               aria-label="Title"
+              aria-invalid={!!change.error || undefined}
               value={title}
               onChange={(e) => setTitle(e.target.value)}
               maxLength={200}
@@ -73,15 +80,21 @@ export function Editor({ edit, boardId, close, go }: Props) {
               placeholder={item ? 'Title' : 'Board name'}
             />
             {kind === 'board' && (
-              <textarea
-                aria-label="Board description"
-                value={description}
-                onChange={(e) => setDescription(e.target.value)}
-                rows={3}
-                maxLength={20000}
-                placeholder="Description (optional)"
-                style={{ marginTop: 10 }}
-              />
+              <>
+                <label htmlFor={descId} className="field-label">
+                  Description (optional)
+                </label>
+                <textarea
+                  id={descId}
+                  aria-label="Board description"
+                  aria-invalid={!!change.error || undefined}
+                  value={description}
+                  onChange={(e) => setDescription(e.target.value)}
+                  rows={3}
+                  maxLength={20000}
+                  placeholder="Description (optional)"
+                />
+              </>
             )}
           </>
         )}

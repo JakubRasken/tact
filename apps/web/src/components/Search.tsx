@@ -38,7 +38,7 @@ export function Search({ close }: { close: () => void }) {
       <input
         type="search"
         aria-label="Search cards"
-        placeholder="Card title"
+        placeholder="Search by title or description…"
         value={text}
         onChange={(e) => setText(e.target.value)}
         maxLength={200}

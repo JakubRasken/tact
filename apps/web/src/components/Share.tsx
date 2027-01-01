@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useId, useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { LoaderCircle } from 'lucide-react';
 import type { Board, BoardMember, Role } from '@tact/shared';
@@ -17,6 +17,7 @@ type Props = {
 };
 
 export function Share({ board, userId, close, leave }: Props) {
+  const inviteId = useId();
   const cache = useQueryClient();
   const path = '/boards/' + board.id + '/members';
   const key = ['members', board.id];
@@ -117,25 +118,31 @@ export function Share({ board, userId, close, leave }: Props) {
           <h2>{owner ? 'Share board' : 'Board members'}</h2>
           {owner && (
             <form
-              className={s.invite}
               onSubmit={(e) => {
                 e.preventDefault();
                 if (!pending && email.trim()) change.mutate({ email });
               }}
             >
-              <input
-                type="email"
-                placeholder="Email address"
-                aria-label="Email address"
-                maxLength={254}
-                required
-                autoFocus
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
-              />
-              <button className="primary" disabled={!email.trim() || pending}>
-                Add
-              </button>
+              <label htmlFor={inviteId} className="field-label">
+                Invite by email
+              </label>
+              <div className={s.invite}>
+                <input
+                  id={inviteId}
+                  type="email"
+                  placeholder="Email address"
+                  aria-label="Email address"
+                  aria-invalid={!!change.error || undefined}
+                  maxLength={254}
+                  required
+                  autoFocus
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
+                />
+                <button className="primary" disabled={!email.trim() || pending}>
+                  Add
+                </button>
+              </div>
             </form>
           )}
           {members.isPending && (

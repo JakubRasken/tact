@@ -7,6 +7,8 @@ import {
   ChevronLeft,
   ChevronRight,
   Circle,
+  CircleAlert,
+  CircleCheck,
   SquareCheckBig,
 } from 'lucide-react';
 import { Avatar, Chip } from '../card/Badges';
@@ -118,7 +120,16 @@ export function BoardTableView({
                         data-done={card.completed || undefined}
                         data-late={overdue || undefined}
                       >
+                        {card.completed ? (
+                          <CircleCheck aria-hidden="true" />
+                        ) : overdue ? (
+                          <CircleAlert aria-hidden="true" />
+                        ) : null}
                         {displayDate(card.dueDate)}
+                        {card.completed && (
+                          <span className="sr-only"> (Complete)</span>
+                        )}
+                        {overdue && <span className="sr-only"> (Overdue)</span>}
                       </span>
                     ) : (
                       <span className={s.mutedCell}>—</span>
@@ -128,7 +139,13 @@ export function BoardTableView({
                     {card.badges && card.badges.total > 0 ? (
                       <span className={s.checkCell}>
                         <SquareCheckBig aria-hidden="true" />
-                        {card.badges.done}/{card.badges.total}
+                        <span aria-hidden="true">
+                          {card.badges.done}/{card.badges.total}
+                        </span>
+                        <span className="sr-only">
+                          {card.badges.done} of {card.badges.total} checklist
+                          items completed
+                        </span>
                       </span>
                     ) : (
                       <span className={s.mutedCell}>—</span>
@@ -244,6 +261,9 @@ export function BoardCalendarView({ board, onOpenCard }: ViewProps) {
                     onClick={() => onOpenCard(card.id)}
                   >
                     <span className="truncate">{cardTitle(card)}</span>
+                    {card.completed && (
+                      <span className="sr-only"> (Completed)</span>
+                    )}
                   </button>
                 ))}
               </div>

@@ -295,6 +295,19 @@ textarea:focus-visible {
   padding: 0 6px;
 }
 
+.field-label {
+  display: block;
+  color: var(--text-secondary);
+  font-size: 12px;
+  font-weight: 560;
+  margin-bottom: 6px;
+}
+
+input + .field-label,
+textarea + .field-label {
+  margin-top: 12px;
+}
+
 .field-head {
   margin: 14px 0 6px;
   justify-content: space-between;

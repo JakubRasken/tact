@@ -104,6 +104,7 @@ function Title() {
           <button
             ref={titleBtnRef}
             type="button"
+            data-card-title=""
             onClick={() => setDraft(card.title)}
           >
             {cardTitle(card)}
@@ -202,6 +203,7 @@ function Properties() {
                     key={member.id}
                     aria-label={'Assigned to ' + member.email}
                     aria-haspopup="dialog"
+                    aria-expanded={activePanel === 'Members'}
                     onClick={(e) => open('Members', e.currentTarget)}
                   >
                     <Avatar email={member.email} decorative />
@@ -212,6 +214,7 @@ function Properties() {
                   className={s.mini}
                   aria-label="Add member"
                   aria-haspopup="dialog"
+                  aria-expanded={activePanel === 'Members'}
                   onClick={(e) => open('Members', e.currentTarget)}
                 >
                   <Plus aria-hidden="true" />
@@ -228,6 +231,7 @@ function Properties() {
                     type="button"
                     key={label.id}
                     aria-haspopup="dialog"
+                    aria-expanded={activePanel === 'Labels'}
                     onClick={(e) => open('Labels', e.currentTarget)}
                   >
                     <Chip label={label} />
@@ -238,6 +242,7 @@ function Properties() {
                   className={s.mini}
                   aria-label="Add label"
                   aria-haspopup="dialog"
+                  aria-expanded={activePanel === 'Labels'}
                   onClick={(e) => open('Labels', e.currentTarget)}
                 >
                   <Plus aria-hidden="true" />
@@ -252,6 +257,7 @@ function Properties() {
                 type="button"
                 className={`${s.mini} tabular`}
                 aria-haspopup="dialog"
+                aria-expanded={activePanel === 'Dates'}
                 onClick={(e) => open('Dates', e.currentTarget)}
               >
                 {dateText}
@@ -276,6 +282,10 @@ export default function CardDialog({
   close,
 }: Props) {
   const ref = useRef<HTMLDialogElement>(null);
+  const commentsBtnRef = useRef<HTMLButtonElement>(null);
+  const restoreCommentsBtnRef = useRef(false);
+  const didFocusReadyRef = useRef(false);
+  const removedRef = useRef(false);
   const [popup, setPopup] = useState<Popup>();
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
@@ -291,6 +301,11 @@ export default function CardDialog({
     gcTime: 0,
   });
   const card = detail.data;
+  const latestCardRef = useRef({ id: summary.id, listId: summary.listId });
+  latestCardRef.current = {
+    id: card?.id ?? summary.id,
+    listId: card?.listId ?? summary.listId,
+  };
   const [dismissed, setDismissed] = useState<Error>();
   const refreshError = detail.error ?? workspaceError;
   const warning = refreshError !== dismissed ? refreshError?.message : undefined;
@@ -315,7 +330,10 @@ export default function CardDialog({
         request.path === path &&
         (request.method === 'DELETE' ||
           (request.body as { archived?: boolean } | undefined)?.archived);
-      if (removing) close();
+      if (removing) {
+        removedRef.current = true;
+        close();
+      }
       await Promise.all([
         cache.invalidateQueries({ queryKey: boardQueryKey(board.id) }),
         !removing && cache.invalidateQueries({ queryKey }),
@@ -368,10 +386,76 @@ export default function CardDialog({
     el.showModal();
     return () => {
       el.close();
-      if (previous?.isConnected) previous.focus();
+      if (
+        !removedRef.current &&
+        previous &&
+        previous !== document.body &&
+        previous.isConnected
+      ) {
+        previous.focus({ preventScroll: true });
+        return;
+      }
+      const { id, listId } = latestCardRef.current;
+      const escId = CSS.escape(id);
+      if (!removedRef.current) {
+        const cardEl =
+          document.querySelector<HTMLElement>(
+            `[data-card="${escId}"] [data-card-open]`,
+          ) ?? document.querySelector<HTMLElement>(`[data-card="${escId}"]`);
+        if (cardEl) {
+          cardEl.focus({ preventScroll: true });
+          return;
+        }
+      }
+      const lane = document.querySelector<HTMLElement>(
+        `[data-lane="${CSS.escape(listId)}"]`,
+      );
+      if (lane) {
+        const fallbackCard = Array.from(
+          lane.querySelectorAll<HTMLElement>('[data-card]'),
+        )
+          .find((node) => node.dataset.card !== id)
+          ?.querySelector<HTMLElement>('[data-card-open]');
+        const laneFallback =
+          fallbackCard ??
+          lane.querySelector<HTMLElement>('button[aria-keyshortcuts]') ??
+          lane.querySelector<HTMLElement>('button:not([disabled])');
+        if (laneFallback) {
+          laneFallback.focus({ preventScroll: true });
+          return;
+        }
+      }
+      document.getElementById('main-content')?.focus({ preventScroll: true });
     };
   }, []);
   const ready = !!card;
+  useEffect(() => {
+    if (!ready || didFocusReadyRef.current) return;
+    didFocusReadyRef.current = true;
+    const el = ref.current;
+    if (!el?.open) return;
+    const active = document.activeElement;
+    const inEditable =
+      active instanceof HTMLElement &&
+      el.contains(active) &&
+      (active.tagName === 'INPUT' ||
+        active.tagName === 'TEXTAREA' ||
+        active.tagName === 'SELECT');
+    if (!inEditable) {
+      const target =
+        el.querySelector<HTMLElement>('[data-card-title]') ??
+        el.querySelector<HTMLElement>(
+          'button:not([disabled]), select:not([disabled])',
+        );
+      target?.focus({ preventScroll: true });
+    }
+  }, [ready]);
+  useEffect(() => {
+    if (!showComments && restoreCommentsBtnRef.current) {
+      restoreCommentsBtnRef.current = false;
+      commentsBtnRef.current?.focus({ preventScroll: true });
+    }
+  }, [showComments]);
   useEffect(() => {
     if (openComments && ready)
       discussion.current?.scrollIntoView({ block: 'start' });
@@ -409,7 +493,7 @@ export default function CardDialog({
       ref={ref}
       className={s.dialog}
       data-comments={showComments}
-      aria-label="Card details"
+      aria-label={`Card details: ${cardTitle(card ?? summary)}`}
       onCancel={(e) => {
         if (e.target === e.currentTarget) {
           e.preventDefault();
@@ -477,6 +561,7 @@ export default function CardDialog({
                 />
               )}
               <button
+                ref={commentsBtnRef}
                 type="button"
                 className="icon"
                 title="Comments"
@@ -547,7 +632,12 @@ export default function CardDialog({
                 hidden={!showComments}
                 className={s.commentsPane}
               >
-                <Comments hide={() => setShowComments(false)} />
+                <Comments
+                  hide={() => {
+                    restoreCommentsBtnRef.current = true;
+                    setShowComments(false);
+                  }}
+                />
               </div>
             </div>
             {(error || warning || notice) && (

@@ -51,6 +51,7 @@ export function Actions({
                   label="Rename"
                   onEnter={onRowEnter}
                   onClick={() => {
+                    trigger.current?.focus({ preventScroll: true });
                     setOpen(false);
                     rename();
                   }}
@@ -63,6 +64,7 @@ export function Actions({
                   label={extra.label}
                   onEnter={onRowEnter}
                   onClick={() => {
+                    trigger.current?.focus({ preventScroll: true });
                     setOpen(false);
                     extra.onClick();
                   }}
@@ -75,6 +77,7 @@ export function Actions({
                   destructive
                   onEnter={onRowEnter}
                   onClick={() => {
+                    trigger.current?.focus({ preventScroll: true });
                     setOpen(false);
                     archive();
                   }}
@@ -111,6 +114,7 @@ export function Modal({
     return () => {
       dialog.close();
       if (previous?.isConnected) previous.focus();
+      else document.getElementById('main-content')?.focus({ preventScroll: true });
     };
   }, []);
   return (
