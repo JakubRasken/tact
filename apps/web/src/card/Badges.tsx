@@ -1,4 +1,5 @@
 import {
+  CircleAlert,
   Clock,
   MessageSquare,
   Paperclip,
@@ -55,7 +56,7 @@ export function Chip({ label }: { label: Label }) {
   return (
     <span
       className={s.chip}
-      style={{ background: label.color, color: ink(label.color) }}
+      style={{ backgroundColor: label.color, color: ink(label.color) }}
       title={label.name}
     >
       {label.name}
@@ -92,9 +93,20 @@ export function CardBadges({ card }: { card: Card }) {
         >
           {card.completed ? (
             <CircleCheck aria-hidden="true" />
+          ) : overdue ? (
+            <CircleAlert aria-hidden="true" />
           ) : (
             <Clock aria-hidden="true" />
           )}
+          <span className="sr-only">
+            {card.completed
+              ? dateLabel
+                ? 'Complete, '
+                : 'Complete'
+              : overdue
+                ? 'Overdue, '
+                : 'Due '}
+          </span>
           {dateLabel}
         </span>
       )}
@@ -102,12 +114,18 @@ export function CardBadges({ card }: { card: Card }) {
         <span title="Comments" data-comments-shortcut>
           <MessageSquare aria-hidden="true" />
           {meta.comments}
+          <span className="sr-only">
+            {meta.comments === 1 ? ' comment' : ' comments'}
+          </span>
         </span>
       )}
       {meta.attachments > 0 && (
         <span title="Attachments">
           <Paperclip aria-hidden="true" />
           {meta.attachments}
+          <span className="sr-only">
+            {meta.attachments === 1 ? ' attachment' : ' attachments'}
+          </span>
         </span>
       )}
       {meta.total > 0 && (
@@ -116,7 +134,12 @@ export function CardBadges({ card }: { card: Card }) {
           className={meta.done === meta.total ? s.done : undefined}
         >
           <SquareCheckBig aria-hidden="true" />
-          {meta.done}/{meta.total}
+          <span aria-hidden="true">
+            {meta.done}/{meta.total}
+          </span>
+          <span className="sr-only">
+            {meta.done} of {meta.total} checklist items completed
+          </span>
         </span>
       )}
       {assignees.length > 0 && (
@@ -125,7 +148,12 @@ export function CardBadges({ card }: { card: Card }) {
             <Avatar key={m.id} email={m.email} size="sm" />
           ))}
           {assignees.length > 3 && (
-            <span className={s.more}>+{assignees.length - 3}</span>
+            <span
+              className={s.more}
+              aria-label={`${assignees.length - 3} more assigned`}
+            >
+              +{assignees.length - 3}
+            </span>
           )}
         </span>
       )}

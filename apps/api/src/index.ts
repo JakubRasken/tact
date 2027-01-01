@@ -1,3 +1,4 @@
+import { importTrello } from './routes/trello';
 import { limitLogin, login, logout } from './session';
 import { agents } from './routes/agents';
 import { detailRoutes } from './routes/details';
@@ -49,6 +50,7 @@ app.get('/api/me', async (c) => {
 });
 
 app.route('/api/agents', agents);
+app.post('/api/imports/trello', importTrello);
 app.route('/api', boardRoutes);
 app.route('/api', listRoutes);
 app.route('/api', cardRoutes);

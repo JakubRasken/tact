@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import {
   Archive,
+  ArrowRightLeft,
   Check,
   Clock,
   Copy,
@@ -134,7 +135,7 @@ function Labels() {
           {editing && (
             <button
               type="button"
-              aria-label="Delete label"
+              aria-label={`Delete ${editing.name} label`}
               className="icon archive"
               onClick={() =>
                 confirm(
@@ -374,6 +375,102 @@ function UploadFile() {
   );
 }
 
+function MoveCardForm() {
+  const { card, board, write, pending, dismiss, notify } = useCard();
+  const [listId, setListId] = useState(card.listId);
+  const targetList =
+    board.lists.find((l) => l.id === listId) ?? board.lists[0];
+  const currentList = board.lists.find((l) => l.id === card.listId);
+  const currentIndex =
+    currentList?.cards.findIndex((c) => c.id === card.id) ?? -1;
+  const remaining = (targetList?.cards ?? []).filter((c) => c.id !== card.id);
+  const maxPosition = remaining.length + 1;
+  const [position, setPosition] = useState(() =>
+    listId === card.listId && currentIndex >= 0
+      ? currentIndex + 1
+      : maxPosition,
+  );
+
+  useEffect(() => {
+    const nextTarget = board.lists.find((l) => l.id === listId);
+    const nextRemaining = (nextTarget?.cards ?? []).filter(
+      (c) => c.id !== card.id,
+    );
+    if (listId === card.listId && currentIndex >= 0) {
+      setPosition(currentIndex + 1);
+    } else {
+      setPosition(nextRemaining.length + 1);
+    }
+  }, [listId, card.id, card.listId, currentIndex, board.lists]);
+
+  const clampedIndex = Math.max(0, Math.min(position - 1, remaining.length));
+  const unchanged =
+    listId === card.listId &&
+    currentIndex >= 0 &&
+    clampedIndex === currentIndex;
+
+  return (
+    <form
+      className={s.submenuForm}
+      onSubmit={async (e) => {
+        e.preventDefault();
+        if (pending || unchanged || !targetList) return;
+        const ok = await write({
+          path: '/cards/' + card.id + '/move',
+          body: {
+            listId: targetList.id,
+            previousCardId: remaining[clampedIndex - 1]?.id ?? null,
+            nextCardId: remaining[clampedIndex]?.id ?? null,
+          },
+        });
+        if (ok) {
+          dismiss();
+          notify('Card moved.');
+        }
+      }}
+    >
+      <label>
+        List
+        <select
+          className={s.selectInput}
+          value={listId}
+          onChange={(e) => setListId(e.target.value)}
+        >
+          {board.lists.map((l) => (
+            <option key={l.id} value={l.id}>
+              {l.title}
+            </option>
+          ))}
+        </select>
+      </label>
+      <label style={{ marginTop: 8 }}>
+        Position
+        <select
+          className={s.selectInput}
+          value={Math.min(position, maxPosition)}
+          onChange={(e) => setPosition(Number(e.target.value))}
+        >
+          {Array.from({ length: maxPosition }, (_, idx) => {
+            const pos = idx + 1;
+            const isCurrent = listId === card.listId && idx === currentIndex;
+            return (
+              <option key={pos} value={pos}>
+                {pos}
+                {isCurrent ? ' (current)' : ''}
+              </option>
+            );
+          })}
+        </select>
+      </label>
+      <div className="actions">
+        <button className="primary" disabled={pending || unchanged}>
+          Move
+        </button>
+      </div>
+    </form>
+  );
+}
+
 function CopyCardForm() {
   const { card, board, write, pending, dismiss, notify } = useCard();
   const [title, setTitle] = useState(`${card.title} (Copy)`.slice(0, 200));
@@ -462,11 +559,13 @@ export function Picker({ panel, anchor, remove }: PickerProps) {
   const [expanded, setExpanded] = useState<ExpandableSection | null>(() =>
     initialSection(panel),
   );
-  const [copyOpen, setCopyOpen] = useState(false);
+  const [actionSubmenu, setActionSubmenu] = useState<'move' | 'copy' | null>(
+    null,
+  );
 
   useEffect(() => {
     setExpanded(initialSection(panel));
-    setCopyOpen(false);
+    setActionSubmenu(null);
   }, [panel]);
 
   if (panel === 'Actions') {
@@ -482,17 +581,35 @@ export function Picker({ panel, anchor, remove }: PickerProps) {
         {({ onRowEnter, clearHighlight }) => (
           <>
             <SmokedSubmenu
-              expanded={copyOpen}
+              expanded={actionSubmenu === 'move'}
+              trigger={
+                <SmokedMenuRow
+                  icon={<ArrowRightLeft />}
+                  label="Move card"
+                  chevron
+                  expanded={actionSubmenu === 'move'}
+                  onEnter={onRowEnter}
+                  onClick={() => {
+                    clearHighlight();
+                    setActionSubmenu((v) => (v === 'move' ? null : 'move'));
+                  }}
+                />
+              }
+            >
+              <MoveCardForm />
+            </SmokedSubmenu>
+            <SmokedSubmenu
+              expanded={actionSubmenu === 'copy'}
               trigger={
                 <SmokedMenuRow
                   icon={<Copy />}
                   label="Copy card"
                   chevron
-                  expanded={copyOpen}
+                  expanded={actionSubmenu === 'copy'}
                   onEnter={onRowEnter}
                   onClick={() => {
                     clearHighlight();
-                    setCopyOpen((v) => !v);
+                    setActionSubmenu((v) => (v === 'copy' ? null : 'copy'));
                   }}
                 />
               }

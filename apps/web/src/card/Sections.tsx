@@ -162,15 +162,17 @@ function Item({ item }: { item: ChecklistItem }) {
   }, [draft]);
   return (
     <div className={s.item}>
-      <input
-        type="checkbox"
-        aria-label={'Complete ' + item.title}
-        checked={item.completed}
-        disabled={pending}
-        onChange={() =>
-          void write({ path, body: { completed: !item.completed } })
-        }
-      />
+      <label className={s.checkTarget}>
+        <input
+          type="checkbox"
+          aria-label={'Complete ' + item.title}
+          checked={item.completed}
+          disabled={pending}
+          onChange={() =>
+            void write({ path, body: { completed: !item.completed } })
+          }
+        />
+      </label>
       {draft !== undefined ? (
         <form
           onSubmit={async (e) => {
@@ -388,6 +390,7 @@ function ChecklistBlock({
                   },
                 }))
               ) {
+                restoreAddFocusRef.current = true;
                 setTitle('');
                 setAdding(false);
               }
@@ -455,7 +458,7 @@ export function Checklists() {
 }
 
 export function Files() {
-  const { card, write, patch, confirm, open, pending } = useCard();
+  const { card, write, patch, confirm, open, activePanel, pending } = useCard();
   if (!card.attachments.length) return null;
   return (
     <section>
@@ -466,6 +469,7 @@ export function Files() {
           type="button"
           className={s.mini}
           aria-haspopup="dialog"
+          aria-expanded={activePanel === 'Attachment'}
           onClick={(e) => open('Attachment', e.currentTarget)}
         >
           <Plus aria-hidden="true" />
@@ -546,8 +550,17 @@ export function Files() {
 function CommentItem({ comment }: { comment: Comment }) {
   const { user, write, pending, confirm } = useCard();
   const [editing, setEditing] = useState<string>();
+  const editBtnRef = useRef<HTMLButtonElement>(null);
+  const restoreFocusRef = useRef(false);
   useRecoveryDraft('Edited comment', editing);
   const isAuthor = comment.userId === user.id;
+
+  useEffect(() => {
+    if (editing === undefined && restoreFocusRef.current) {
+      restoreFocusRef.current = false;
+      editBtnRef.current?.focus();
+    }
+  }, [editing]);
 
   return (
     <article className={s.comment}>
@@ -573,6 +586,7 @@ function CommentItem({ comment }: { comment: Comment }) {
                   body: { body: editing },
                 }))
               ) {
+                restoreFocusRef.current = true;
                 setEditing(undefined);
               }
             }}
@@ -595,7 +609,10 @@ function CommentItem({ comment }: { comment: Comment }) {
               <button
                 type="button"
                 className="subtle"
-                onClick={() => setEditing(undefined)}
+                onClick={() => {
+                  restoreFocusRef.current = true;
+                  setEditing(undefined);
+                }}
               >
                 Cancel
               </button>
@@ -606,11 +623,17 @@ function CommentItem({ comment }: { comment: Comment }) {
             <p>{comment.body}</p>
             {isAuthor && (
               <div className={s.commentActions}>
-                <button type="button" onClick={() => setEditing(comment.body)}>
+                <button
+                  ref={editBtnRef}
+                  type="button"
+                  aria-label={`Edit comment by ${comment.email}`}
+                  onClick={() => setEditing(comment.body)}
+                >
                   Edit
                 </button>
                 <button
                   type="button"
+                  aria-label={`Delete comment by ${comment.email}`}
                   onClick={() =>
                     confirm(
                       'Delete this comment?',
@@ -636,6 +659,7 @@ function CommentItem({ comment }: { comment: Comment }) {
 export function Comments({ hide }: { hide: () => void }) {
   const { card, write, pending } = useCard();
   const saving = useRef(false);
+  const inputRef = useRef<HTMLTextAreaElement>(null);
   const [requestId, setRequestId] = useState(() => crypto.randomUUID());
   const [body, setBody] = useState('');
   useRecoveryDraft('Comment', body);
@@ -675,6 +699,7 @@ export function Comments({ hide }: { hide: () => void }) {
         }}
       >
         <textarea
+          ref={inputRef}
           aria-label="Write a comment"
           placeholder="Write a comment…"
           maxLength={5000}
@@ -694,6 +719,7 @@ export function Comments({ hide }: { hide: () => void }) {
               onClick={() => {
                 setBody('');
                 setFocused(false);
+                inputRef.current?.focus({ preventScroll: true });
               }}
             >
               Cancel

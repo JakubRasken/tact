@@ -1,3 +1,4 @@
+import { TrelloImport } from './components/TrelloImport';
 import { Login, Logout } from './Login';
 import { localDay, subscribeLocalDay } from './card/model';
 import { findBoardCard } from './board/selectors';
@@ -40,6 +41,7 @@ import {
   Star,
   Table2,
   Users,
+  Upload,
 } from 'lucide-react';
 import { AccessError, api, client } from './lib/api';
 import { Actions, Modal, Toast } from './components/Controls';
@@ -102,7 +104,7 @@ function Workspace() {
   const cache = useQueryClient();
   const [drawer, setDrawer] = useState(false);
   const [dialog, setDialog] = useState<
-    'share' | 'search' | 'archive' | 'archivedBoards'
+    'share' | 'search' | 'archive' | 'archivedBoards' | 'trello'
   >();
   const [edit, setEdit] = useState<Edit>();
   const [error, setError] = useState('');
@@ -289,12 +291,17 @@ function Workspace() {
 
   return (
     <div className={styles.workspace}>
-      <a href="#main-content" className="skip-link">
+      <a
+        href="#main-content" className="skip-link"
+        tabIndex={drawer ? -1 : undefined}
+        aria-hidden={drawer || undefined}
+      >
         Skip to main content
       </a>
       {drawer && (
         <button
           type="button"
+          tabIndex={-1}
           aria-label="Close navigation"
           className={styles.scrim}
           onClick={() => setDrawer(false)}
@@ -379,7 +386,10 @@ function Workspace() {
                   <Avatar key={m.id} email={m.email} size="sm" decorative />
                 ))}
                 {memberList.length > 4 && (
-                  <span className={`${styles.avatarMore} tabular`}>
+                  <span
+                    className={`${styles.avatarMore} tabular`}
+                    aria-hidden="true"
+                  >
                     +{memberList.length - 4}
                   </span>
                 )}
@@ -636,11 +646,18 @@ function Workspace() {
                   <Plus aria-hidden="true" />
                   <span>Create board</span>
                 </button>
+                <button type="button" className={styles.newBoard} onClick={() => setDialog('trello')}>
+                  <Upload aria-hidden="true" />
+                  <span>Import from Trello</span>
+                </button>
               </div>
             </div>
           </div>
         )}
       </main>
+      {dialog === 'trello' && (
+        <TrelloImport close={() => setDialog(undefined)} archive={() => setDialog('archivedBoards')} />
+      )}
 
       {dialog === 'search' && <Search close={() => setDialog(undefined)} />}
       <Suspense

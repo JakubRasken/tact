@@ -53,6 +53,31 @@ function compositeWhite(base: Rgb, alpha: number): Rgb {
   ];
 }
 
+function compositeRgba(
+  fg: Rgb,
+  fgAlpha: number,
+  bg: Rgb,
+): Rgb {
+  return [
+    Math.round(fg[0] * fgAlpha + bg[0] * (1 - fgAlpha)),
+    Math.round(fg[1] * fgAlpha + bg[1] * (1 - fgAlpha)),
+    Math.round(fg[2] * fgAlpha + bg[2] * (1 - fgAlpha)),
+  ];
+}
+
+function parseRgba(value: string): { rgb: Rgb; alpha: number } {
+  const match = value.match(
+    /rgba\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)\s*,\s*([\d.]+)\s*\)/,
+  );
+  if (!match) {
+    throw new Error(`Invalid rgba color: ${value}`);
+  }
+  return {
+    rgb: [Number(match[1]), Number(match[2]), Number(match[3])],
+    alpha: Number(match[4]),
+  };
+}
+
 function readToken(css: string, name: string): string {
   const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   const match = css.match(new RegExp(`${escaped}:\\s*([^;]+);`));
@@ -87,6 +112,54 @@ describe('Accessibility contrast tokens', () => {
     const danger = parseHex(readToken(tokens, '--danger'));
     const dangerText = parseHex(readToken(tokens, '--danger-text'));
     expect(contrastRatio(danger, dangerText)).toBeGreaterThanOrEqual(4.5);
+  });
+
+  it('meets contrast targets for muted text on smoked/clear glass and active sidebar indicators', () => {
+    const tokens = readWeb('styles/tokens.css');
+    const sidebarCss = readWeb('components/Sidebar.module.css');
+    const menuCss = readWeb('components/SmokedMenu.module.css');
+
+    // Active sidebar focus ring and starred icon on --pill-active-bg (#f5f5f7)
+    const activeBg = parseHex(readToken(tokens, '--pill-active-bg'));
+    const activeFg = parseHex(readToken(tokens, '--pill-active-fg'));
+    expect(sidebarCss).toContain('.navRowActive:focus-visible');
+    expect(sidebarCss).toContain('outline-color: var(--pill-active-fg);');
+    expect(contrastRatio(activeFg, activeBg)).toBeGreaterThanOrEqual(4.5);
+
+    const activeStarMatch = sidebarCss.match(
+      /\.navRowActive \.starIcon\s*\{[^}]*color:\s*(#[\da-fA-F]{6})/,
+    );
+    expect(activeStarMatch).not.toBeNull();
+    expect(
+      contrastRatio(parseHex(activeStarMatch![1]), activeBg),
+    ).toBeGreaterThanOrEqual(3.0);
+
+    // SmokedMenu .rowValue over Frosted & Clear glass menu backgrounds over dark/mid backdrops
+    const rowValueMatch = menuCss.match(
+      /\.rowValue\s*\{[^}]*color:\s*(rgba\([^)]+\))/,
+    );
+    expect(rowValueMatch).not.toBeNull();
+    const rowValue = parseRgba(rowValueMatch![1]);
+    const clearBlock = tokens.split(":root[data-glass='clear']")[1];
+    const clearMenuBg = parseRgba(readToken(clearBlock, '--glass-menu-bg'));
+    const midBackdrop: Rgb = [96, 96, 102];
+    const clearMenuSurface = compositeRgba(
+      clearMenuBg.rgb,
+      clearMenuBg.alpha,
+      midBackdrop,
+    );
+    const compositedRowValue = compositeRgba(
+      rowValue.rgb,
+      rowValue.alpha,
+      clearMenuSurface,
+    );
+    expect(
+      contrastRatio(compositedRowValue, clearMenuSurface),
+    ).toBeGreaterThanOrEqual(4.5);
+
+    // Reduced transparency and high contrast media query overrides exist
+    expect(tokens).toContain('@media (prefers-reduced-transparency: reduce)');
+    expect(tokens).toContain('@media (prefers-contrast: more)');
   });
 
   it('meets WCAG 2.1 AA (4.5:1) for all built-in label palette colors using ink()', () => {
@@ -152,17 +225,27 @@ describe('Accessibility roles, labels, and focus styles', () => {
     const sidebar = readWeb('components/Sidebar.tsx');
     const archive = readWeb('components/ArchiveDrawer.tsx');
     const search = readWeb('components/Search.tsx');
+    const menuCss = readWeb('components/SmokedMenu.module.css');
+    const editor = readWeb('components/Editor.tsx');
+    const share = readWeb('components/Share.tsx');
 
     expect(controls).toContain('aria-haspopup="dialog"');
     expect(controls).toContain("role={tone === 'status' ? 'status' : 'alert'}");
     expect(canvas).toContain('aria-haspopup="dialog"');
+    expect(canvas).toContain('<h2 className="sr-only">{list.title}</h2>');
+    expect(canvas).toContain('label="Move left"');
+    expect(canvas).toContain('label="Move right"');
     expect(sidebar).toContain('id="workspace-nav"');
+    expect(sidebar).toContain('<nav className={s.navArea} aria-label="Workspace">');
     expect(sidebar).toContain("aria-current={isOverview ? 'page' : undefined}");
     expect(sidebar).toContain("aria-current={isAgents ? 'page' : undefined}");
     expect(sidebar).toContain('role="img"\n                      aria-label="Starred"');
     expect(archive).toContain('aria-label="Archived item type"');
     expect(search).toContain('aria-label="Search cards"');
     expect(search).toContain('<p role="status" aria-live="polite">');
+    expect(menuCss).toContain('.panel:focus-visible');
+    expect(editor).toContain('className="field-label"');
+    expect(share).toContain('className="field-label"');
   });
 
   it('labels card detail controls, checklists, and color swatches clearly', () => {
@@ -171,16 +254,24 @@ describe('Accessibility roles, labels, and focus styles', () => {
     const picker = readWeb('card/Picker.tsx');
     const dates = readWeb('card/Dates.tsx');
 
+    expect(dialog).toContain('aria-label={`Card details: ${cardTitle(card ?? summary)}`}');
     expect(dialog).toContain('aria-label="Loading card"');
     expect(dialog).toContain('aria-haspopup="dialog"');
     expect(dialog).toContain("aria-expanded={popup?.panel === 'Actions'}");
+    expect(dialog).toContain("aria-expanded={activePanel === 'Members'}");
+    expect(dialog).toContain("aria-expanded={activePanel === 'Labels'}");
+    expect(dialog).toContain("aria-expanded={activePanel === 'Dates'}");
     expect(dialog).toContain("tone={error || warning ? 'error' : 'status'}");
     expect(sections).toContain('aria-label="Comments"');
     expect(sections).toContain('aria-pressed={hideChecked}');
+    expect(sections).toContain("aria-expanded={activePanel === 'Attachment'}");
     expect(sections).toContain(
       "aria-label={group ? `${group.title} progress` : 'Checklist progress'}",
     );
     expect(sections).toContain('aria-label={`Delete ${group.title} checklist`}');
+    expect(sections).toContain('aria-label={`Edit comment by ${comment.email}`}');
+    expect(sections).toContain('aria-label={`Delete comment by ${comment.email}`}');
+    expect(picker).toContain('label="Move card"');
     expect(picker).toContain("aria-label={'Color ' + swatch.name}");
     expect(picker).toContain("aria-label={'Cover ' + swatch.name}");
     expect(dates).toContain('<strong aria-live="polite">');
@@ -196,6 +287,12 @@ describe('Accessibility roles, labels, and focus styles', () => {
     expect(agents).toContain('aria-label={r.name}');
     expect(agents).toContain('aria-label={label}');
     expect(agents).toContain('aria-label={`Approve ${title}`}');
+    expect(agents).toContain(
+      'aria-label={`Show ${nextBatch} more in ${label}`}',
+    );
+    expect(agents).toContain(
+      'aria-label={`Collapse ${label} to ${COLUMN_TASK_LIMIT} tasks`}',
+    );
     expect(agents).toContain(
       'aria-label={`View PR for ${title} (opens in new tab)`}',
     );

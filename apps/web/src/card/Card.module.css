@@ -179,7 +179,7 @@
   opacity: 0;
 }
 
-.list:focus-within {
+.list:has(:focus-visible) {
   outline: 2px solid var(--focus-ring);
   outline-offset: 2px;
 }
@@ -236,6 +236,7 @@
   width: 100%;
   text-align: left;
   overflow-wrap: anywhere;
+  border-radius: var(--radius-xs);
 }
 
 .title textarea {
@@ -317,6 +318,10 @@
   align-items: center;
   gap: 5px;
   flex-wrap: wrap;
+}
+
+.memberRow > button:not(.mini) {
+  border-radius: 50%;
 }
 
 .labels {
@@ -459,6 +464,16 @@
   gap: 11px;
   min-height: 36px;
   margin-left: 2px;
+}
+
+.checkTarget {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 24px;
+  height: 24px;
+  margin: -4px;
+  cursor: pointer;
 }
 
 .item form,
@@ -749,7 +764,7 @@
 
 .calendar span {
   font-size: 11px;
-  color: var(--text-muted);
+  color: var(--text-secondary);
   padding: 4px;
 }
 
@@ -792,7 +807,7 @@
   border-color: rgba(255, 255, 255, 0.34);
 }
 
-.upload:focus-within {
+.upload:has(:focus-visible) {
   outline: 2px solid var(--focus-ring);
   outline-offset: 2px;
 }

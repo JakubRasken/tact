@@ -22,6 +22,8 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 
 // Even a well-formed error envelope can contain internal diagnostics.
 const publicMessages = new Set([
+  'Invalid or incomplete Trello board export.',
+  'Trello export exceeds 8 MiB.',
   'Only owners can manage board members.',
   'Only the owner can modify this board.',
   'Only the owner can restore this board.',

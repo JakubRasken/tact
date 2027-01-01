@@ -507,6 +507,677 @@ describe('Card search, card details, and attachments', () => {
     });
   });
 
+  describe('attachment lifecycle and download authorization', () => {
+    const owner = 'owner@example.invalid';
+    const member = 'member@example.invalid';
+    const outsider = 'outsider@example.invalid';
+    const pngBytes = new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10]);
+
+    function checkStorage(live: string[], pending: string[], objects: string[]) {
+      const keys = (table: 'attachments' | 'pending_file_deletes') =>
+        sqlite
+          .prepare(`SELECT object_key FROM ${table}`)
+          .all()
+          .map((row) => row.object_key)
+          .sort();
+      expect(keys('attachments')).toEqual([...live].sort());
+      expect(keys('pending_file_deletes')).toEqual([...pending].sort());
+      expect([...bucket.objects.keys()].sort()).toEqual([...objects].sort());
+      expect(
+        sqlite
+          .prepare(
+            'SELECT count(*) AS orphans FROM attachments WHERE card_id NOT IN (SELECT id FROM cards)',
+          )
+          .get(),
+      ).toEqual({ orphans: 0 });
+      expect(sqlite.prepare('PRAGMA foreign_key_check').all()).toEqual([]);
+    }
+
+    it('cascades attachment rows and drains R2 objects on active card, archived card, list, and board deletion without orphans', async () => {
+      const board = await createBoard(owner, 'Lifecycle');
+      const peer = await addMember(owner, board.id, member);
+      const list = await createList(owner, board.id, 'Primary');
+      const card = await createCard(owner, list.id, 'Active card');
+      const sibling = await createCard(owner, list.id, 'Sibling card');
+
+      const cover = await readJson<Attachment>(
+        await uploadAttachment(owner, card.id, 'cover.png', pngBytes, 'image/png'),
+      );
+      const memberFile = await readJson<Attachment>(
+        await uploadAttachment(member, card.id, 'spec.txt', 'spec bytes', 'text/plain'),
+      );
+      const siblingFile = await readJson<Attachment>(
+        await uploadAttachment(owner, sibling.id, 'keep.txt', 'keep bytes', 'text/plain'),
+      );
+      expect(
+        (
+          await request(
+            owner,
+            `/api/cards/${card.id}`,
+            jsonRequest('PATCH', { coverAttachmentId: cover.id }),
+          )
+        ).status,
+      ).toBe(200);
+      // Remove the member who uploaded memberFile before deleting the card.
+      expect(
+        (
+          await request(owner, `/api/boards/${board.id}/members/${peer.id}`, {
+            method: 'DELETE',
+          })
+        ).status,
+      ).toBe(204);
+
+      const keepKey = `cards/${sibling.id}/${siblingFile.id}`;
+      expect(
+        (await request(owner, `/api/cards/${card.id}`, { method: 'DELETE' }))
+          .status,
+      ).toBe(204);
+      checkStorage([keepKey], [], [keepKey]);
+      expect(
+        (await request(owner, `/api/attachments/${cover.id}/download`)).status,
+      ).toBe(404);
+      expect(
+        (await request(owner, `/api/attachments/${memberFile.id}/download`))
+          .status,
+      ).toBe(404);
+
+      // Archived card on an active list retains its file until permanently deleted.
+      const archivedCard = await createCard(owner, list.id, 'Archived card');
+      const archivedFile = await readJson<Attachment>(
+        await uploadAttachment(
+          owner,
+          archivedCard.id,
+          'archived.txt',
+          'archived bytes',
+          'text/plain',
+        ),
+      );
+      const archivedKey = `cards/${archivedCard.id}/${archivedFile.id}`;
+      expect(
+        (
+          await request(
+            owner,
+            `/api/cards/${archivedCard.id}`,
+            jsonRequest('PATCH', { archived: true }),
+          )
+        ).status,
+      ).toBe(204);
+      expect(
+        (await request(owner, `/api/attachments/${archivedFile.id}/download`))
+          .status,
+      ).toBe(404);
+      checkStorage([keepKey, archivedKey], [], [keepKey, archivedKey]);
+      expect(
+        (
+          await request(owner, `/api/cards/${archivedCard.id}`, {
+            method: 'DELETE',
+          })
+        ).status,
+      ).toBe(204);
+      checkStorage([keepKey], [], [keepKey]);
+
+      // Lists and boards have no HTTP DELETE routes (archive-only API).
+      const secondList = await createList(owner, board.id, 'Second list');
+      expect(
+        (await request(owner, `/api/lists/${secondList.id}`, { method: 'DELETE' }))
+          .status,
+      ).toBe(404);
+      expect(
+        (await request(owner, `/api/boards/${board.id}`, { method: 'DELETE' }))
+          .status,
+      ).toBe(404);
+
+      // Storage-level list cascade deletes active & archived card attachments and queues R2 cleanup.
+      const listActive = await createCard(owner, secondList.id, 'List active');
+      const listArchived = await createCard(owner, secondList.id, 'List archived');
+      const listActiveCover = await readJson<Attachment>(
+        await uploadAttachment(
+          owner,
+          listActive.id,
+          'list-cover.png',
+          pngBytes,
+          'image/png',
+        ),
+      );
+      const listArchivedFile = await readJson<Attachment>(
+        await uploadAttachment(
+          owner,
+          listArchived.id,
+          'list-old.txt',
+          'old',
+          'text/plain',
+        ),
+      );
+      expect(
+        (
+          await request(
+            owner,
+            `/api/cards/${listActive.id}`,
+            jsonRequest('PATCH', { coverAttachmentId: listActiveCover.id }),
+          )
+        ).status,
+      ).toBe(200);
+      expect(
+        (
+          await request(
+            owner,
+            `/api/cards/${listArchived.id}`,
+            jsonRequest('PATCH', { archived: true }),
+          )
+        ).status,
+      ).toBe(204);
+
+      const listKey1 = `cards/${listActive.id}/${listActiveCover.id}`;
+      const listKey2 = `cards/${listArchived.id}/${listArchivedFile.id}`;
+      sqlite.prepare('DELETE FROM lists WHERE id = ?').run(secondList.id);
+      checkStorage(
+        [keepKey],
+        [listKey1, listKey2],
+        [keepKey, listKey1, listKey2],
+      );
+
+      // A subsequent attachment write drains pending_file_deletes and removes cascaded R2 objects.
+      const survivorBoard = await createBoard(owner, 'Survivor');
+      const survivorList = await createList(owner, survivorBoard.id, 'Keep');
+      const survivorCard = await createCard(owner, survivorList.id, 'Keep card');
+      const survivorFile = await readJson<Attachment>(
+        await uploadAttachment(
+          owner,
+          survivorCard.id,
+          'survivor.txt',
+          'safe',
+          'text/plain',
+        ),
+      );
+      const survivorKey = `cards/${survivorCard.id}/${survivorFile.id}`;
+      checkStorage([keepKey, survivorKey], [], [keepKey, survivorKey]);
+
+      // Storage-level board cascade deletes attachments across active & archived lists/cards
+      // (including cover images and former-member uploads) without touching another board.
+      const archivedList = await createList(owner, board.id, 'Archived list');
+      const archivedListCard = await createCard(
+        owner,
+        archivedList.id,
+        'Nested archived',
+      );
+      const rejoined = await addMember(owner, board.id, member);
+      const nestedCover = await readJson<Attachment>(
+        await uploadAttachment(
+          member,
+          archivedListCard.id,
+          'nested.png',
+          pngBytes,
+          'image/png',
+        ),
+      );
+      expect(
+        (
+          await request(
+            owner,
+            `/api/cards/${archivedListCard.id}`,
+            jsonRequest('PATCH', { coverAttachmentId: nestedCover.id }),
+          )
+        ).status,
+      ).toBe(200);
+      expect(
+        (
+          await request(owner, `/api/boards/${board.id}/members/${rejoined.id}`, {
+            method: 'DELETE',
+          })
+        ).status,
+      ).toBe(204);
+      expect(
+        (
+          await request(
+            owner,
+            `/api/lists/${archivedList.id}`,
+            jsonRequest('PATCH', { archived: true }),
+          )
+        ).status,
+      ).toBe(204);
+
+      const nestedKey = `cards/${archivedListCard.id}/${nestedCover.id}`;
+      sqlite.prepare('DELETE FROM boards WHERE id = ?').run(board.id);
+      checkStorage(
+        [survivorKey],
+        [keepKey, nestedKey],
+        [survivorKey, keepKey, nestedKey],
+      );
+
+      // Next file operation drains the queued board-cascade keys from R2.
+      const afterDrain = await readJson<Attachment>(
+        await uploadAttachment(
+          owner,
+          survivorCard.id,
+          'drain.txt',
+          'ok',
+          'text/plain',
+        ),
+      );
+      const afterDrainKey = `cards/${survivorCard.id}/${afterDrain.id}`;
+      checkStorage(
+        [survivorKey, afterDrainKey],
+        [],
+        [survivorKey, afterDrainKey],
+      );
+    });
+
+    it('rejects unauthenticated, outsider, and enumerated download/preview requests uniformly without touching R2', async () => {
+      const board = await createBoard(owner, 'Private');
+      await createBoard(outsider, 'Unrelated');
+      const list = await createList(owner, board.id, 'Docs');
+      const card = await createCard(owner, list.id, 'Secrets');
+      const archivedCard = await createCard(owner, list.id, 'Archived');
+
+      const txt = await readJson<Attachment>(
+        await uploadAttachment(owner, card.id, 'secret.txt', 'top secret', 'text/plain'),
+      );
+      const img = await readJson<Attachment>(
+        await uploadAttachment(owner, card.id, 'diagram.png', pngBytes, 'image/png'),
+      );
+      const archivedFile = await readJson<Attachment>(
+        await uploadAttachment(owner, archivedCard.id, 'old.txt', 'old', 'text/plain'),
+      );
+      expect(
+        (
+          await request(
+            owner,
+            `/api/cards/${archivedCard.id}`,
+            jsonRequest('PATCH', { archived: true }),
+          )
+        ).status,
+      ).toBe(204);
+
+      // IDs are opaque UUID v4 values and responses never expose R2 object keys.
+      const uuidV4 =
+        /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+      expect(txt.id).toMatch(uuidV4);
+      expect(img.id).toMatch(uuidV4);
+      expect('objectKey' in txt).toBe(false);
+
+      const getSpy = vi.spyOn(bucket, 'get');
+      const prodEnv: Env = {
+        APP_ENV: 'production',
+        DB: database,
+        ATTACHMENTS: bucket as unknown as Env['ATTACHMENTS'],
+      };
+
+      // Unauthenticated requests fail closed with 401 before touching D1 attachments or R2.
+      for (const path of [
+        `/api/attachments/${txt.id}/download`,
+        `/api/attachments/${img.id}/preview`,
+        `/api/attachments/${crypto.randomUUID()}/download`,
+      ]) {
+        const res = await app.request(`http://localhost${path}`, {}, prodEnv);
+        expect(res.status, path).toBe(401);
+        expect(res.headers.get('cache-control')).toBe('private, no-store');
+        expect(await readJson<ErrorBody>(res)).toEqual({
+          error: { code: 'UNAUTHORIZED', message: 'Authentication required.' },
+        });
+      }
+      expect(getSpy).not.toHaveBeenCalled();
+
+      // Authenticated outsider sees identical 404 responses and identical query counts
+      // across real IDs, archived IDs, random UUIDs, and traversal strings.
+      const prepareSpy = vi.spyOn(sqlite, 'prepare');
+      const probes = [
+        txt.id,
+        img.id,
+        archivedFile.id,
+        crypto.randomUUID(),
+        '..%2F..%2Fetc%2Fpasswd',
+      ];
+      const queryCounts: number[] = [];
+      try {
+        for (const probe of probes) {
+          for (const action of ['download', 'preview'] as const) {
+            prepareSpy.mockClear();
+            const res = await request(
+              outsider,
+              `/api/attachments/${probe}/${action}`,
+            );
+            queryCounts.push(prepareSpy.mock.calls.length);
+            expect(res.status, `${probe}/${action}`).toBe(404);
+            expect(res.headers.get('cache-control')).toBe('private, no-store');
+            expect(await readJson<ErrorBody>(res)).toEqual({
+              error: { code: 'NOT_FOUND', message: 'Not found.' },
+            });
+          }
+        }
+      } finally {
+        prepareSpy.mockRestore();
+      }
+      expect(new Set(queryCounts).size).toBe(1);
+      expect(getSpy).not.toHaveBeenCalled();
+    });
+
+    it('revokes download, preview, upload, and delete access immediately when a member is removed or leaves', async () => {
+      const board = await createBoard(owner, 'Shared');
+      const peer = await addMember(owner, board.id, member);
+      const list = await createList(owner, board.id, 'Files');
+      const card = await createCard(owner, list.id, 'Brief');
+
+      const ownerFile = await readJson<Attachment>(
+        await uploadAttachment(owner, card.id, 'owner.txt', 'owner data', 'text/plain'),
+      );
+      const memberImg = await readJson<Attachment>(
+        await uploadAttachment(member, card.id, 'member.png', pngBytes, 'image/png'),
+      );
+
+      // Member has access while on the board.
+      expect(
+        await (
+          await request(member, `/api/attachments/${ownerFile.id}/download`)
+        ).text(),
+      ).toBe('owner data');
+      expect(
+        (await request(member, `/api/attachments/${memberImg.id}/preview`))
+          .status,
+      ).toBe(200);
+
+      // Owner removes member: access to both owner's and member's own files ends immediately.
+      expect(
+        (
+          await request(owner, `/api/boards/${board.id}/members/${peer.id}`, {
+            method: 'DELETE',
+          })
+        ).status,
+      ).toBe(204);
+
+      const getSpy = vi.spyOn(bucket, 'get');
+      for (const path of [
+        `/api/attachments/${ownerFile.id}/download`,
+        `/api/attachments/${memberImg.id}/download`,
+        `/api/attachments/${memberImg.id}/preview`,
+      ]) {
+        const res = await request(member, path);
+        expect(res.status, path).toBe(404);
+      }
+      expect(
+        (
+          await request(member, `/api/attachments/${memberImg.id}`, {
+            method: 'DELETE',
+          })
+        ).status,
+      ).toBe(404);
+      expect(
+        (
+          await uploadAttachment(
+            member,
+            card.id,
+            'after-removal.txt',
+            'nope',
+            'text/plain',
+          )
+        ).status,
+      ).toBe(404);
+      expect(getSpy).not.toHaveBeenCalled();
+      getSpy.mockRestore();
+
+      // Owner retains access and former member authorship remains intact.
+      expect(
+        new Uint8Array(
+          await (
+            await request(owner, `/api/attachments/${memberImg.id}/preview`)
+          ).arrayBuffer(),
+        ),
+      ).toEqual(pngBytes);
+      const detail = await readJson<CardDetail>(
+        await request(owner, `/api/cards/${card.id}`),
+      );
+      expect(
+        detail.attachments.find((a) => a.id === memberImg.id)?.userId,
+      ).toBe(peer.id);
+
+      // Rejoining restores access; leaving the board revokes access again immediately.
+      await addMember(owner, board.id, member);
+      expect(
+        (await request(member, `/api/attachments/${ownerFile.id}/download`))
+          .status,
+      ).toBe(200);
+      expect(
+        (
+          await request(member, `/api/boards/${board.id}/members/${peer.id}`, {
+            method: 'DELETE',
+          })
+        ).status,
+      ).toBe(204);
+      expect(
+        (await request(member, `/api/attachments/${ownerFile.id}/download`))
+          .status,
+      ).toBe(404);
+      expect(
+        (await request(member, `/api/attachments/${memberImg.id}/preview`))
+          .status,
+      ).toBe(404);
+    });
+
+    it.each([
+      'deleted card',
+      'archived card',
+      'archived list',
+      'archived board',
+      'removed member',
+    ] as const)(
+      'rolls back R2 objects and returns 404 when %s happens mid-upload',
+      async (cause) => {
+        const board = await createBoard(owner, 'Race');
+        const peer = await addMember(owner, board.id, member);
+        const list = await createList(owner, board.id, 'Uploads');
+        const card = await createCard(owner, list.id, 'Target');
+
+        const originalPut = bucket.put.bind(bucket);
+        let raced = false;
+        const putSpy = vi
+          .spyOn(bucket, 'put')
+          .mockImplementation(async (key, value) => {
+            await originalPut(key, value);
+            if (!raced) {
+              raced = true;
+              if (cause === 'deleted card') {
+                sqlite.prepare('DELETE FROM cards WHERE id = ?').run(card.id);
+              } else if (cause === 'archived card') {
+                sqlite
+                  .prepare(
+                    "UPDATE cards SET archived_at = '2026-01-01T00:00:00.000Z' WHERE id = ?",
+                  )
+                  .run(card.id);
+              } else if (cause === 'archived list') {
+                sqlite
+                  .prepare(
+                    "UPDATE lists SET archived_at = '2026-01-01T00:00:00.000Z' WHERE id = ?",
+                  )
+                  .run(list.id);
+              } else if (cause === 'archived board') {
+                sqlite
+                  .prepare(
+                    "UPDATE boards SET archived_at = '2026-01-01T00:00:00.000Z' WHERE id = ?",
+                  )
+                  .run(board.id);
+              } else {
+                sqlite
+                  .prepare(
+                    'DELETE FROM board_members WHERE board_id = ? AND user_id = ?',
+                  )
+                  .run(board.id, peer.id);
+              }
+            }
+          });
+        try {
+          const response = await uploadAttachment(
+            member,
+            card.id,
+            'race.txt',
+            'in-flight bytes',
+            'text/plain',
+          );
+          expect(raced).toBe(true);
+          await expectError(response, 404, 'NOT_FOUND', 'Not found.');
+          checkStorage([], [], []);
+        } finally {
+          putSpy.mockRestore();
+        }
+      },
+    );
+
+    it('queues R2 cleanup in pending_file_deletes when rollback delete fails after mid-upload card deletion', async () => {
+      const board = await createBoard(owner, 'Race rollback');
+      const list = await createList(owner, board.id, 'Uploads');
+      const card = await createCard(owner, list.id, 'Doomed');
+      const survivor = await createCard(owner, list.id, 'Survivor');
+
+      const originalPut = bucket.put.bind(bucket);
+      let uploadedKey = '';
+      const putSpy = vi
+        .spyOn(bucket, 'put')
+        .mockImplementation(async (key, value) => {
+          uploadedKey = key;
+          await originalPut(key, value);
+          sqlite.prepare('DELETE FROM cards WHERE id = ?').run(card.id);
+          bucket.failDelete = true;
+        });
+      try {
+        const res = await uploadAttachment(
+          owner,
+          card.id,
+          'lost.txt',
+          'bytes',
+          'text/plain',
+        );
+        await expectError(res, 404, 'NOT_FOUND', 'Not found.');
+        expect(uploadedKey).toMatch(new RegExp(`^cards/${card.id}/`));
+        checkStorage([], [uploadedKey], [uploadedKey]);
+      } finally {
+        putSpy.mockRestore();
+        bucket.failDelete = false;
+      }
+
+      // Next upload drains the queued rollback key so no R2 orphan remains.
+      const next = await readJson<Attachment>(
+        await uploadAttachment(owner, survivor.id, 'ok.txt', 'ok', 'text/plain'),
+      );
+      const nextKey = `cards/${survivor.id}/${next.id}`;
+      checkStorage([nextKey], [], [nextKey]);
+    });
+
+    it.each([
+      'archived card',
+      'archived list',
+      'archived board',
+      'removed member',
+      'demoted owner',
+      'already deleted',
+    ] as const)(
+      'guards DELETE /api/attachments/:id against concurrent %s',
+      async (cause) => {
+        const board = await createBoard(owner, 'Delete race');
+        const peer = await addMember(owner, board.id, member);
+        const coOwner = await addMember(
+          owner,
+          board.id,
+          'co@example.invalid',
+          'owner',
+        );
+        const list = await createList(owner, board.id, 'Files');
+        const card = await createCard(owner, list.id, 'Target');
+        const cover = await readJson<Attachment>(
+          await uploadAttachment(
+            member,
+            card.id,
+            'cover.png',
+            pngBytes,
+            'image/png',
+          ),
+        );
+        expect(
+          (
+            await request(
+              owner,
+              `/api/cards/${card.id}`,
+              jsonRequest('PATCH', { coverAttachmentId: cover.id }),
+            )
+          ).status,
+        ).toBe(200);
+        const key = `cards/${card.id}/${cover.id}`;
+        const actor = cause === 'demoted owner' ? coOwner.email : member;
+
+        const originalBatch = database.batch.bind(database);
+        let raced = false;
+        const batchSpy = vi
+          .spyOn(database, 'batch')
+          .mockImplementation(async (statements) => {
+            if (!raced) {
+              raced = true;
+              if (cause === 'archived card') {
+                sqlite
+                  .prepare(
+                    "UPDATE cards SET archived_at = '2026-01-01T00:00:00.000Z' WHERE id = ?",
+                  )
+                  .run(card.id);
+              } else if (cause === 'archived list') {
+                sqlite
+                  .prepare(
+                    "UPDATE lists SET archived_at = '2026-01-01T00:00:00.000Z' WHERE id = ?",
+                  )
+                  .run(list.id);
+              } else if (cause === 'archived board') {
+                sqlite
+                  .prepare(
+                    "UPDATE boards SET archived_at = '2026-01-01T00:00:00.000Z' WHERE id = ?",
+                  )
+                  .run(board.id);
+              } else if (cause === 'removed member') {
+                sqlite
+                  .prepare(
+                    'DELETE FROM board_members WHERE board_id = ? AND user_id = ?',
+                  )
+                  .run(board.id, peer.id);
+              } else if (cause === 'demoted owner') {
+                sqlite
+                  .prepare(
+                    "UPDATE board_members SET role = 'member' WHERE board_id = ? AND user_id = ?",
+                  )
+                  .run(board.id, coOwner.id);
+              } else {
+                sqlite
+                  .prepare('DELETE FROM attachments WHERE id = ?')
+                  .run(cover.id);
+              }
+            }
+            return originalBatch(statements);
+          });
+        try {
+          const response = await request(actor, `/api/attachments/${cover.id}`, {
+            method: 'DELETE',
+          });
+          expect(raced).toBe(true);
+          if (cause === 'demoted owner') {
+            await expectError(
+              response,
+              403,
+              'FORBIDDEN',
+              'Only the uploader or a board owner can delete this attachment.',
+            );
+          } else {
+            await expectError(response, 404, 'NOT_FOUND', 'Not found.');
+          }
+          if (cause === 'already deleted') {
+            checkStorage([], [key], [key]);
+          } else {
+            checkStorage([key], [], [key]);
+            expect(
+              sqlite
+                .prepare('SELECT cover_attachment_id FROM cards WHERE id = ?')
+                .get(card.id),
+            ).toEqual({ cover_attachment_id: cover.id });
+          }
+        } finally {
+          batchSpy.mockRestore();
+        }
+      },
+    );
+  });
+
   describe('card comments', () => {
     const owner = 'owner@example.invalid';
     const member = 'member@example.invalid';

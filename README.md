@@ -61,7 +61,7 @@ Click a card to edit its title and Markdown description, apply board labels, set
 
 Use the paperclip or drop a file on the card details to attach up to 10 MiB per file. Select the filename to download it; verified image attachments (PNG, JPEG, WebP, GIF, AVIF) also show inline previews and can be used as card covers.
 
-Drag list headers or cards to reorder them. On touchscreens, press and hold before dragging. With a card or list header focused, use **Alt + arrow keys**. The server verifies the destination and stores a decimal position between the neighbors. A rejected move rolls back and shows an error.
+Drag list headers or cards to reorder them. On touchscreens, press and hold before dragging. With a card or list header focused, use **Alt/Option + arrow keys**. The server verifies the destination and stores a decimal position between the neighbors. A rejected move rolls back and shows an error.
 
 On phones, drag toward either edge to reveal the next list. Move back toward the center before dragging to another edge. Tap the comments icon to jump to the discussion.
 
@@ -115,7 +115,7 @@ npx wrangler dev --local --port 8794 --inspector-port 9294 --var DEV_USER_EMAIL:
 
 ### Keyboard shortcuts
 
-See [docs/keyboard-shortcuts.md](docs/keyboard-shortcuts.md) for the complete reference covering global search (`Cmd/Ctrl + K`), board reordering (`Alt`/`Option` + arrow keys), opening cards, search and menu navigation, and card dialog/modal keys.
+See [docs/keyboard-shortcuts.md](docs/keyboard-shortcuts.md) for the complete reference covering global search (`Cmd/Ctrl + K`), board reordering (`Alt`/`Option` + arrow keys), quick-adding cards (`N`), opening cards, search and menu navigation, and card dialog/modal keys.
 
 ## Agents overview
 
@@ -220,6 +220,12 @@ npm run backup:d1 -- backup --remote --output "$backup"
 
 Back up the private R2 bucket separately with your chosen object-storage backup tooling, so D1 data and attachment objects can be restored independently. `scripts/backup-d1.mjs` does not run on a schedule, does not back up R2 blobs, and does not perform remote restores. Keep both backups private and test restores periodically.
 
+## Import a Trello board
+
+On the boards overview, select **Import from Trello** and choose a single board JSON export (up to 8 MiB). The signed-in account owns the new board. Repeating an import for the same Trello board ID returns the existing board without syncing changes. Closed boards, lists and cards stay archived. Due dates use the UTC calendar day. Label shades use the base color. Members, comments, attachments and activity history are omitted.
+
+The authenticated endpoint is `POST /api/imports/trello` with an application/json body. It returns `{ id, created, archived }` with HTTP 201 on creation or 200 on repeat. Use names up to 200 characters, label names up to 64 and descriptions up to 20,000.
+
 ## Future implementation notes
 
 - **Automation** — Store board-scoped triggers and actions in D1 and evaluate them in the Worker on card create, move and update events. Prefer a constrained action model over arbitrary code, enforce permissions of the acting user, make side effects idempotent, and record runs for auditing.
@@ -227,7 +233,6 @@ Back up the private R2 bucket separately with your chosen object-storage backup 
 - **Email** — Send notifications through a transactional email provider from an async Worker path with per-user preferences, rate limits and unsubscribe handling. Avoid leaking board content in messages. Any inbound email-to-card path needs sender verification, allowlisting and attachment size checks.
 - **WebSockets** — Use Durable Objects for board-level fan-out after authenticating the session and board membership during the upgrade. Broadcast only after D1 commits, include a version for reconnect/resync, fall back to polling, and never rely on the socket for authorization.
 - **Native mobile** — Reuse the REST API and `packages/shared` schemas, with an explicit token or OIDC authentication flow for installed apps. Store tokens in platform secure storage, cache boards offline with conflict handling, and keep fractional ordering semantics consistent.
-- **Trello import** — Provide an idempotent one-time importer for an exported board into a new Tact board. Map lists, cards, labels and positions, queue attachment imports through R2 within existing size limits, report skipped files, and note that Tact's single-owner login only signs in the configured owner unless multi-user authentication is added.
 
 ## License
 

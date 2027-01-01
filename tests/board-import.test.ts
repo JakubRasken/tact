@@ -175,7 +175,7 @@ class MemoryR2Bucket {
     return {
       size: entry.body.byteLength,
       customMetadata: entry.customMetadata,
-      body: new Response(entry.body).body,
+      body: new Response(entry.body.slice()).body,
     };
   }
 
@@ -242,7 +242,7 @@ function devEnv(email: string): Env {
 
 function request(email: string, path: string, init?: RequestInit): Promise<Response> {
   return Promise.resolve(
-    app.fetch(new Request(`http://tact.test${path}`, init), devEnv(email)),
+    app.fetch(new Request(`http://localhost${path}`, init), devEnv(email)),
   );
 }
 

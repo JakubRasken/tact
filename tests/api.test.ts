@@ -383,6 +383,71 @@ describe('Tact API', () => {
     sqlite.close();
   });
 
+  describe('Trello board import', () => {
+    const email = 'owner@example.com';
+    const send = (data: unknown, user = email) =>
+      request(user, '/api/imports/trello', jsonRequest('POST', data));
+    const fixture = {
+      id: 'source', name: 'Roadmap', desc: 'Board notes',
+      lists: [{ id: 'old', name: 'Old', closed: true, pos: 20 }, { id: 'todo', name: 'Todo', pos: 10 }],
+      labels: [{ id: 'red', name: 'Urgent', color: 'red' }],
+      cards: [
+        { id: 'b', name: 'Later', idList: 'todo', pos: 2, closed: true },
+        { id: 'a', name: 'First', idList: 'todo', pos: 1, desc: 'Details',
+          due: '2026-03-04T12:00:00.000Z', dueComplete: true, idLabels: ['red'],
+          labels: [{ id: 'red', name: 'Urgent', color: 'red' }], idChecklists: ['group'] },
+        { id: 'c', name: 'Hidden', idList: 'old' },
+      ],
+      checklists: [{ id: 'group', name: 'Launch', idCard: 'a', checkItems: [
+        { id: 'two', name: 'Ship', state: 'incomplete', pos: 2 },
+        { id: 'one', name: 'Test', state: 'complete', pos: 1 },
+      ] }],
+    };
+
+    it('round-trips the hierarchy and archive states and preserves local edits on retry', async () => {
+      const response = await send(fixture);
+      expect(response.status).toBe(201);
+      const { id } = await readJson<{ id: string }>(response);
+      const path = '/api/boards/' + id;
+      expect(await (await request(email, path + '/export')).json()).toMatchObject({
+        title: 'Roadmap', description: 'Board notes', role: 'owner',
+        lists: [
+          { title: 'Todo', cards: [
+            { title: 'First', description: 'Details', completed: true, dueDate: '2026-03-04',
+              badges: { labels: [{ name: 'Urgent', color: '#eb5a46' }], total: 2, done: 1 },
+              checklists: [{ title: 'Launch' }],
+              checklist: [{ title: 'Test', completed: true }, { title: 'Ship', completed: false }] },
+            { title: 'Later', archived: true },
+          ] },
+          { title: 'Old', archived: true, cards: [{ title: 'Hidden', archived: false }] },
+        ],
+      });
+      await request(email, path, jsonRequest('PATCH', { title: 'Edited' }));
+      expect(await (await send(fixture)).json()).toEqual({ id, created: false, archived: false });
+      expect(await (await request(email, path)).json()).toMatchObject({
+        title: 'Edited', lists: [{ cards: [{ title: 'First' }] }],
+      });
+      expect(sqlite.prepare('SELECT count(*) AS n FROM cards').get()).toMatchObject({ n: 3 });
+      const other = await send({ ...fixture, closed: true }, 'second@example.com');
+      expect(await other.json()).toMatchObject({ id: expect.not.stringMatching(id), archived: true, created: true });
+    });
+
+    it('rejects broken references and duplicate IDs without creating a board', async () => {
+      expect((await send({ ...fixture, lists: [] })).status).toBe(400);
+      expect((await send({ ...fixture, cards: [...fixture.cards, fixture.cards[0]] })).status).toBe(400);
+      expect((await send({ ...fixture, checklists: [] })).status).toBe(400);
+      expect(await (await request(email, '/api/boards')).json()).toEqual([]);
+    });
+
+    it('imports over 100 cards and ignores unrelated Trello history', async () => {
+      const cards = Array.from({ length: 125 }, (_, i) => ({
+        id: String(i), name: 'Task ' + i, idList: 'todo', desc: 'x'.repeat(2000),
+      }));
+      expect((await send({ ...fixture, cards, checklists: [], actions: cards })).status).toBe(201);
+      expect(sqlite.prepare('SELECT count(*) AS n FROM cards').get()).toMatchObject({ n: 125 });
+    });
+  });
+
   it('proxies the agents overview without D1 statements', async () => {
     const statements = vi.spyOn(sqlite, 'prepare');
     const email = 'owner@example.com';
@@ -622,6 +687,8 @@ describe('Tact API', () => {
     type Case = [method: string, path: string, statuses: Statuses, body?: unknown, variant?: string];
     const cases: Case[] = [
       // boards.ts and members.ts, including the last-owner triggers in 0004_sharing.sql
+      ['POST', '/imports/trello', [401, 201, 201, 201], { id: 'source', name: 'New', lists: [], cards: [] }],
+      ['POST', '/boards/import', [401, 201, 201, 201], 'board export'],
       ['POST', '/boards', [401, 201, 201, 201], title],
       ['PATCH', '/boards/:board', admin(200), title],
       ['PATCH', '/boards/:board', admin(204), archive, 'archive'],
@@ -766,6 +833,11 @@ describe('Tact API', () => {
           'move card': { listId: target.id, previousCardId: null, nextCardId: null },
           assign: { assigneeId: other.id },
         };
+        if (body === 'board export') {
+          const response = await request(owner, `/api/boards/${board.id}/export`);
+          expect(response.status).toBe(200);
+          payloads[body] = await response.json();
+        }
         const init = jsonRequest(method, typeof body === 'string' ? payloads[body] : body);
         if (body === 'upload') {
           const form = new FormData();

@@ -1,5 +1,5 @@
 import type { Handler } from 'hono';
-import { getCookie, setCookie } from 'hono/cookie';
+import { setCookie } from 'hono/cookie';
 import { bodyLimit } from 'hono/body-limit';
 import { UserSchema } from '@tact/shared';
 import type { AppEnv, Env } from './env';
@@ -27,9 +27,28 @@ async function digest(env: Env, token: string) {
   return hex(new Uint8Array(await crypto.subtle.digest('SHA-256', encode(input))));
 }
 
+// Parse the session cookie with one strict parser for both auth and logout,
+// rejecting duplicate __Host-tact cookies to prevent cookie-shadowing ambiguity.
+function sessionToken(request: Request): string | undefined {
+  const header = request.headers.get('cookie');
+  if (!header) return;
+  let token: string | undefined;
+  for (const pair of header.split(';')) {
+    const eq = pair.indexOf('=');
+    if (eq === -1) continue;
+    const rawName = pair.slice(0, eq);
+    if (rawName.trim() !== cookie) continue;
+    if (token !== undefined || rawName.trimStart() !== cookie) return;
+    const value = pair.slice(eq + 1);
+    if (!/^[a-f0-9]{64}$/.test(value)) return;
+    token = value;
+  }
+  return token;
+}
+
 export async function sessionEmail(request: Request, env: Env) {
   const account = owner(env);
-  const token = request.headers.get('cookie')?.match(/(?:^|;\s*)__Host-tact=([a-f0-9]{64})(?:;|$)/)?.[1];
+  const token = sessionToken(request);
   if (!account || !token) throw new Error('Missing session');
   const valid = await env.DB.prepare('SELECT 1 FROM owner_sessions WHERE digest = ? AND expires > ?')
     .bind(await digest(env, token), now()).first();
@@ -44,7 +63,10 @@ async function reserve(db: D1Database, bucket: string, limit: number, time: numb
     WHERE attempts < ? RETURNING attempts`).bind(bucket, time + 900, limit).first();
 }
 
-export const limitLogin = bodyLimit({ maxSize: 4096 });
+export const limitLogin = bodyLimit({
+  maxSize: 4096,
+  onError: c => c.json(apiError('VALIDATION_ERROR', 'Request body too large.'), 413),
+});
 
 export const login: Handler<AppEnv> = async c => {
   const account = owner(c.env);
@@ -88,7 +110,7 @@ export const logout: Handler<AppEnv> = async c => {
   if (c.req.header('Origin') !== new URL(c.req.url).origin) {
     return c.json(apiError('FORBIDDEN', 'Invalid request.'), 403);
   }
-  const token = getCookie(c, cookie);
+  const token = sessionToken(c.req.raw);
   if (token) await c.env.DB.prepare('DELETE FROM owner_sessions WHERE digest = ?')
     .bind(await digest(c.env, token)).run();
   setCookie(c, cookie, '', { ...options, maxAge: 0 });

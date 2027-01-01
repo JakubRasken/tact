@@ -196,12 +196,43 @@
   gap: 0;
 }
 
-.titleText {
+.titleText,
+.cardOpen {
   flex: 1;
   min-width: 0;
 }
 
+.cardOpen {
+  text-align: left;
+  color: inherit;
+  font: inherit;
+  letter-spacing: inherit;
+  line-height: inherit;
+  text-decoration: inherit;
+  cursor: inherit;
+  border-radius: var(--radius-xs);
+}
+
+.cardOpen::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  border-radius: var(--radius-lg);
+}
+
+.cardOpen:focus-visible {
+  outline: none;
+}
+
+.cardOpen:focus-visible::after {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: -2px;
+}
+
 .quickCheck {
+  position: relative;
+  z-index: 2;
   flex: none;
   display: grid;
   place-items: center;
@@ -252,8 +283,13 @@
   transition: opacity 160ms var(--ease-spring);
 }
 
+.task [data-comments-shortcut] {
+  position: relative;
+  z-index: 2;
+}
+
 .task:hover .editHint,
-.task:focus-visible .editHint {
+.task:focus-within .editHint {
   opacity: 1;
 }
 

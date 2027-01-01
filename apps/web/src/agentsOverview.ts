@@ -1,8 +1,13 @@
 import type { Overview } from '@tact/shared';
 
 type Runner = Overview['runners'][number];
+export type AgentTask = Overview['tasks'][number];
 
 export const columns = ['Todo', 'Working', 'Ready-Approve', 'Shipped'] as const;
+export type Column = (typeof columns)[number];
+
+export const COLUMN_TASK_LIMIT = 20;
+export const COLUMN_TASK_STEP = 20;
 const clock = new Intl.DateTimeFormat('en-GB', {
   timeZone: 'Europe/Prague',
   hour: '2-digit',
@@ -67,7 +72,7 @@ export function runnerFreshness(r: Runner, now: number, offline: boolean) {
   };
 }
 
-export function taskColumn(status: string): typeof columns[number] {
+export function taskColumn(status: string): Column {
   switch (status) {
     case 'queued': return 'Ready-Approve';
     case 'running': return 'Working';
@@ -75,4 +80,53 @@ export function taskColumn(status: string): typeof columns[number] {
     // Approved tasks await a runner. Keep failures and unknown states visible.
     default: return 'Todo';
   }
+}
+
+function shippedTimestamp(task: AgentTask): number {
+  const completed = Date.parse(task.completed_at ?? '');
+  if (Number.isFinite(completed)) return completed;
+  const updated = Date.parse(task.updated_at);
+  return Number.isFinite(updated) ? updated : -Infinity;
+}
+
+export function columnTasks(
+  tasks: readonly AgentTask[],
+  column: Column,
+): AgentTask[] {
+  const matched = tasks.filter((t) => taskColumn(t.status) === column);
+  if (column !== 'Shipped') return matched;
+  return matched.sort((a, b) => {
+    const diff = shippedTimestamp(b) - shippedTimestamp(a);
+    return Number.isNaN(diff) ? 0 : diff;
+  });
+}
+
+export function sliceColumnTasks<T>(
+  tasks: readonly T[],
+  limit = COLUMN_TASK_LIMIT,
+  step = COLUMN_TASK_STEP,
+  defaultLimit = COLUMN_TASK_LIMIT,
+) {
+  const baseLimit = Number.isFinite(defaultLimit)
+    ? Math.max(1, Math.floor(defaultLimit))
+    : COLUMN_TASK_LIMIT;
+  const safeLimit = Number.isFinite(limit)
+    ? Math.max(baseLimit, Math.floor(limit))
+    : baseLimit;
+  const safeStep = Number.isFinite(step)
+    ? Math.max(1, Math.floor(step))
+    : COLUMN_TASK_STEP;
+  const total = tasks.length;
+  const visible = tasks.slice(0, safeLimit);
+  const hiddenCount = Math.max(0, total - visible.length);
+  const nextBatch = Math.min(safeStep, hiddenCount);
+  const canCollapse = total > baseLimit && visible.length > baseLimit;
+  return {
+    visible,
+    total,
+    hiddenCount,
+    nextBatch,
+    canExpand: hiddenCount > 0,
+    canCollapse,
+  };
 }

@@ -1,5 +1,5 @@
 import { CardBadges, Chip } from '../card/Badges';
-import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
+import { useEffect, useId, useRef, useState, type KeyboardEvent } from 'react';
 import { useQueryClient, useMutation } from '@tanstack/react-query';
 import {
   DndContext,
@@ -14,6 +14,8 @@ import {
 import {
   Archive,
   ArchiveX,
+  ArrowLeft,
+  ArrowRight,
   ArrowRightLeft,
   ArrowUpDown,
   CheckCircle2,
@@ -80,11 +82,13 @@ export default function BoardCanvas({
   const [target, setTarget] = useState<Target>();
   const [adding, setAdding] = useState<string>();
   const [announcement, setAnnouncement] = useState('');
-  const pendingFocusRef = useRef<{ kind: 'card' | 'list'; id: string } | null>(
-    null,
-  );
+  const pendingFocusRef = useRef<{
+    kind: 'card' | 'list' | 'list-menu';
+    id: string;
+  } | null>(null);
   const newListBtnRef = useRef<HTMLButtonElement>(null);
   const restoreNewListFocusRef = useRef(false);
+  const restoreAddCardListRef = useRef<string | null>(null);
   const addCardBtnRefs = useRef(new Map<string, HTMLButtonElement | null>());
   const cache = useQueryClient();
   const queryKey = boardQueryKey(board.id);
@@ -94,8 +98,10 @@ export default function BoardCanvas({
     if (!pending || !canvas.current) return;
     const selector =
       pending.kind === 'card'
-        ? `[data-card="${CSS.escape(pending.id)}"]`
-        : `[data-lane="${CSS.escape(pending.id)}"] button[aria-keyshortcuts]`;
+        ? `[data-card="${CSS.escape(pending.id)}"] [data-card-open]`
+        : pending.kind === 'list-menu'
+          ? `[data-lane="${CSS.escape(pending.id)}"] button[data-list-menu]`
+          : `[data-lane="${CSS.escape(pending.id)}"] button[aria-keyshortcuts]`;
     const el = canvas.current.querySelector<HTMLElement>(selector);
     if (el) {
       pendingFocusRef.current = null;
@@ -107,6 +113,11 @@ export default function BoardCanvas({
     if (adding !== 'list' && restoreNewListFocusRef.current) {
       restoreNewListFocusRef.current = false;
       newListBtnRef.current?.focus();
+    }
+    if (!adding && restoreAddCardListRef.current) {
+      const targetListId = restoreAddCardListRef.current;
+      restoreAddCardListRef.current = null;
+      addCardBtnRefs.current.get(targetListId)?.focus();
     }
   }, [adding]);
   const sensors = useSensors(
@@ -140,6 +151,18 @@ export default function BoardCanvas({
   function reset() {
     setActive(undefined);
     setTarget(undefined);
+  }
+  function moveListBy(list: Column, direction: -1 | 1) {
+    const source = visibleBoard.lists.findIndex((l) => l.id === list.id);
+    const destIndex = source + direction;
+    const dest = visibleBoard.lists[destIndex];
+    if (source < 0 || !dest) return;
+    if (!commit({ kind: 'list', item: list }, { listId: dest.id, index: 0 }))
+      return;
+    pendingFocusRef.current = { kind: 'list-menu', id: list.id };
+    setAnnouncement(
+      `Moved list ${list.title} to position ${destIndex + 1} of ${visibleBoard.lists.length}.`,
+    );
   }
   function keyMove(
     e: KeyboardEvent,
@@ -197,7 +220,7 @@ export default function BoardCanvas({
       }}
       accessibility={{
         screenReaderInstructions: {
-          draggable: 'Use Alt and arrow keys to move.',
+          draggable: 'Use Alt (or Option on macOS) and arrow keys to move.',
         },
       }}
     >
@@ -234,6 +257,9 @@ export default function BoardCanvas({
             onOpenCard={onOpenCard}
             onToggleComplete={onToggleComplete}
             onListOp={(path, body) => listOp.mutate({ path, body })}
+            canMoveLeft={i > 0}
+            canMoveRight={i < visibleBoard.lists.length - 1}
+            onMoveList={(dir) => moveListBy(list, dir)}
             keyMove={keyMove}
             add={() => setAdding(list.id)}
             addButtonRef={(el) => {
@@ -246,10 +272,13 @@ export default function BoardCanvas({
                 boardId={board.id}
                 listId={list.id}
                 onError={onError}
-                close={() => setAdding(undefined)}
-                onCancel={() => {
+                close={() => {
+                  restoreAddCardListRef.current = list.id;
                   setAdding(undefined);
-                  addCardBtnRefs.current.get(list.id)?.focus();
+                }}
+                onCancel={() => {
+                  restoreAddCardListRef.current = list.id;
+                  setAdding(undefined);
                 }}
               />
             )}
@@ -308,12 +337,20 @@ export default function BoardCanvas({
 function ListMenu({
   list,
   allLists,
+  locked,
+  canMoveLeft,
+  canMoveRight,
+  onMoveList,
   onRename,
   onArchive,
   onListOp,
 }: {
   list: Column;
   allLists: Column[];
+  locked: boolean;
+  canMoveLeft: boolean;
+  canMoveRight: boolean;
+  onMoveList: (direction: -1 | 1) => void;
   onRename: () => void;
   onArchive: () => void;
   onListOp: (path: string, body?: unknown) => void;
@@ -334,6 +371,7 @@ function ListMenu({
         type="button"
         className="icon"
         ref={trigger}
+        data-list-menu=""
         aria-expanded={open}
         aria-haspopup="dialog"
         aria-label={list.title + ' actions'}
@@ -359,6 +397,7 @@ function ListMenu({
                 label="Rename"
                 onEnter={onRowEnter}
                 onClick={() => {
+                  trigger.current?.focus({ preventScroll: true });
                   close();
                   onRename();
                 }}
@@ -372,6 +411,30 @@ function ListMenu({
                   onListOp('/lists/' + list.id + '/copy');
                 }}
               />
+              {canMoveLeft && (
+                <SmokedMenuRow
+                  icon={<ArrowLeft />}
+                  label="Move left"
+                  disabled={locked}
+                  onEnter={onRowEnter}
+                  onClick={() => {
+                    close();
+                    onMoveList(-1);
+                  }}
+                />
+              )}
+              {canMoveRight && (
+                <SmokedMenuRow
+                  icon={<ArrowRight />}
+                  label="Move right"
+                  disabled={locked}
+                  onEnter={onRowEnter}
+                  onClick={() => {
+                    close();
+                    onMoveList(1);
+                  }}
+                />
+              )}
               {list.cards.length > 1 && (
                 <SmokedSubmenu
                   expanded={expanded === 'sort'}
@@ -464,6 +527,7 @@ function ListMenu({
                 destructive
                 onEnter={onRowEnter}
                 onClick={() => {
+                  trigger.current?.focus({ preventScroll: true });
                   close();
                   onArchive();
                 }}
@@ -486,6 +550,9 @@ interface LaneProps
   insertion?: number;
   draggedId?: string;
   onListOp: (path: string, body?: unknown) => void;
+  canMoveLeft: boolean;
+  canMoveRight: boolean;
+  onMoveList: (direction: -1 | 1) => void;
   keyMove: (
     e: KeyboardEvent,
     item: DragItem,
@@ -509,6 +576,9 @@ function Lane({
   onOpenCard,
   onToggleComplete,
   onListOp,
+  canMoveLeft,
+  canMoveRight,
+  onMoveList,
   keyMove,
   add,
   addButtonRef,
@@ -530,6 +600,7 @@ function Lane({
       data-dragging={drag.isDragging}
     >
       <div className={s.heading} ref={drag.setNodeRef}>
+        <h2 className="sr-only">{list.title}</h2>
         <button
           type="button"
           className={s.handle}
@@ -567,6 +638,10 @@ function Lane({
         <ListMenu
           list={fullList}
           allLists={allLists}
+          locked={locked}
+          canMoveLeft={canMoveLeft}
+          canMoveRight={canMoveRight}
+          onMoveList={onMoveList}
           onRename={() => onEdit({ kind: 'list', item: fullList })}
           onArchive={() =>
             onEdit({ kind: 'list', item: fullList, archive: true })
@@ -616,51 +691,72 @@ function Task({
     disabled: locked,
   });
   return (
-    <div
+    <article
       className={s.task}
       ref={drag.setNodeRef}
-      {...drag.attributes}
       {...drag.listeners}
-      role="button"
-      tabIndex={0}
-      aria-label={cardTitle(card)}
-      aria-keyshortcuts="Alt+ArrowLeft Alt+ArrowRight Alt+ArrowUp Alt+ArrowDown"
       data-card={card.id}
       data-before={before}
       data-dragging={drag.isDragging}
-      onClick={(event) =>
+      onClick={(event) => {
+        const target = event.target as Element;
+        if (target.closest('button')) return;
         onOpen(
           opensComments(
-            event.target as Element,
+            target,
             window.matchMedia('(max-width: 850px)').matches,
           ),
-        )
-      }
-      onKeyDown={(e) => {
-        if (e.key === 'Enter' || e.key === ' ') {
-          if (e.target === e.currentTarget) {
-            e.preventDefault();
-            onOpen();
-            return;
-          }
-        }
-        onKey(e);
+        );
       }}
+      onKeyDown={onKey}
     >
-      <CardFace card={card} onToggleComplete={onToggleComplete} />
-    </div>
+      <CardFace
+        card={card}
+        onOpen={() => onOpen()}
+        onToggleComplete={onToggleComplete}
+        dragDescribedBy={drag.attributes['aria-describedby']}
+        disabled={locked}
+      />
+    </article>
   );
 }
 
 function CardFace({
   card,
+  onOpen,
   onToggleComplete,
+  dragDescribedBy,
+  disabled,
 }: {
   card: Card;
+  onOpen?: () => void;
   onToggleComplete?: () => void;
+  dragDescribedBy?: string;
+  disabled?: boolean;
 }) {
+  const baseId = useId();
   const description = cardPreview(card.description);
   const hasCover = !!(card.coverAttachmentId || card.coverColor);
+  const hasLabels = !!card.badges?.labels.length;
+  const meta = card.badges;
+  const hasBadges = !!(
+    meta &&
+    (meta.total ||
+      meta.comments ||
+      meta.attachments ||
+      meta.assignees?.length ||
+      meta.assigneeEmail ||
+      card.completed ||
+      card.startDate ||
+      card.dueDate)
+  );
+  const labelsId = hasLabels ? `${baseId}-labels` : undefined;
+  const previewId = description ? `${baseId}-preview` : undefined;
+  const badgesId = hasBadges ? `${baseId}-badges` : undefined;
+  const describedBy =
+    [labelsId, previewId, badgesId, dragDescribedBy].filter(Boolean).join(' ') ||
+    undefined;
+
   return (
     <span className={s.face} data-cover={hasCover || undefined}>
       {card.coverAttachmentId ? (
@@ -674,14 +770,14 @@ function CardFace({
       ) : card.coverColor ? (
         <span
           className={s.coverBar}
-          style={{ background: card.coverColor }}
+          style={{ backgroundColor: card.coverColor }}
           aria-hidden="true"
         />
       ) : null}
       <span className={s.faceBody}>
-        {!!card.badges?.labels.length && (
-          <span className={s.labelSet}>
-            {card.badges.labels.map((label) => (
+        {hasLabels && (
+          <span id={labelsId} className={s.labelSet}>
+            {card.badges!.labels.map((label) => (
               <Chip key={label.id} label={label} />
             ))}
           </span>
@@ -707,11 +803,33 @@ function CardFace({
               )}
             </button>
           )}
-          <span className={s.titleText}>{cardTitle(card)}</span>
+          {onOpen ? (
+            <button
+              type="button"
+              className={s.cardOpen}
+              data-card-open=""
+              aria-keyshortcuts="Alt+ArrowLeft Alt+ArrowRight Alt+ArrowUp Alt+ArrowDown"
+              aria-describedby={describedBy}
+              aria-disabled={disabled || undefined}
+              onClick={() => onOpen()}
+            >
+              {cardTitle(card)}
+            </button>
+          ) : (
+            <span className={s.titleText}>{cardTitle(card)}</span>
+          )}
           <Pencil className={s.editHint} aria-hidden="true" />
         </span>
-        {description && <span className={s.preview}>{description}</span>}
-        <CardBadges card={card} />
+        {description && (
+          <span id={previewId} className={s.preview}>
+            {description}
+          </span>
+        )}
+        {hasBadges && (
+          <span id={badgesId}>
+            <CardBadges card={card} />
+          </span>
+        )}
       </span>
     </span>
   );

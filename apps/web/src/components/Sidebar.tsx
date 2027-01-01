@@ -128,7 +128,7 @@ export function Sidebar({
             type="button"
             className={s.railBtn}
             aria-label="Search cards"
-            title="Search (⌘K)"
+            title="Search (⌘K / Ctrl+K)"
             onClick={() => {
               onCloseDrawer();
               onOpenSearch();
@@ -164,6 +164,7 @@ export function Sidebar({
               onOpenSearch();
             }}
             aria-label="Search cards"
+            title="Search (⌘K / Ctrl+K)"
           >
             <SearchIcon aria-hidden="true" />
             <span>Search</span>
@@ -195,7 +196,7 @@ export function Sidebar({
           </button>
         </div>
 
-        <div className={s.navArea}>
+        <nav className={s.navArea} aria-label="Workspace">
           <div
             ref={navHighlight.containerRef}
             className={s.navList}
@@ -284,7 +285,7 @@ export function Sidebar({
               );
             })}
           </div>
-        </div>
+        </nav>
 
         {preferencesSlot}
 

@@ -6,12 +6,15 @@ import Agents from '../apps/web/src/Agents';
 import { expect, it, vi } from 'vitest';
 import { OverviewSchema } from '@tact/shared';
 import {
+  COLUMN_TASK_LIMIT,
   columns,
+  columnTasks,
   duration,
   taskColumn,
   quotaBar,
   quotaReset,
   runnerFreshness,
+  sliceColumnTasks,
 } from '../apps/web/src/agentsOverview';
 
 const at = '2026-03-29T00:30:00Z';
@@ -604,4 +607,126 @@ it('shows task context and safe summary fallbacks in the board and details', () 
     'Task three', 'team/project', 'codex', 'medium', 'done', 'Created', 'Updated',
     'Claimed', 'Completed', at, task.pr_url]) expect(html).toContain(value);
   expect(html).not.toContain('private instructions');
+});
+
+it('sorts shipped tasks by recency while preserving hub order for active columns', () => {
+  const makeTask = (id: string, status: string, updated_at: string, completed_at?: string | null) => ({
+    id,
+    repo: 'team/project',
+    title: `Task ${id}`,
+    agent: 'codex',
+    risk: 'low',
+    status,
+    updated_at,
+    completed_at: completed_at ?? null,
+    claimed_at: null,
+    pr_url: null,
+  });
+
+  const input = OverviewSchema.parse({
+    generated_at: at,
+    runners: [],
+    tasks: [
+      makeTask('ship-old', 'done', '2026-03-20T10:00:00Z', '2026-03-20T10:00:00Z'),
+      makeTask('ship-mid-no-completed', 'done', '2026-03-25T10:00:00Z', null),
+      makeTask('ship-tie-a', 'done', '2026-03-28T10:00:00Z', '2026-03-28T10:00:00Z'),
+      makeTask('ship-tie-b', 'done', '2026-03-28T10:00:00Z', '2026-03-28T10:00:00Z'),
+      makeTask('ship-newest', 'done', '2026-03-29T00:00:00Z', '2026-03-29T00:00:00Z'),
+      makeTask('todo-first', 'approved', '2026-03-20T00:00:00Z'),
+      makeTask('todo-second', 'failed', '2026-03-29T00:00:00Z'),
+      makeTask('ready-first', 'queued', '2026-03-20T00:00:00Z'),
+      makeTask('ready-second', 'queued', '2026-03-29T00:00:00Z'),
+    ],
+  }).tasks;
+
+  const snapshot = input.map((t) => t.id);
+  expect(columnTasks(input, 'Shipped').map((t) => t.id)).toEqual([
+    'ship-newest',
+    'ship-tie-a',
+    'ship-tie-b',
+    'ship-mid-no-completed',
+    'ship-old',
+  ]);
+  expect(columnTasks(input, 'Todo').map((t) => t.id)).toEqual([
+    'todo-first',
+    'todo-second',
+  ]);
+  expect(columnTasks(input, 'Ready-Approve').map((t) => t.id)).toEqual([
+    'ready-first',
+    'ready-second',
+  ]);
+  expect(input.map((t) => t.id)).toEqual(snapshot);
+});
+
+it('slices long columns in chunks with accurate counts and collapse state', () => {
+  const items = Array.from({ length: 45 }, (_, i) => i + 1);
+  expect(sliceColumnTasks(items.slice(0, 20))).toEqual({
+    visible: items.slice(0, 20),
+    total: 20,
+    hiddenCount: 0,
+    nextBatch: 0,
+    canExpand: false,
+    canCollapse: false,
+  });
+  expect(sliceColumnTasks(items)).toEqual({
+    visible: items.slice(0, COLUMN_TASK_LIMIT),
+    total: 45,
+    hiddenCount: 25,
+    nextBatch: 20,
+    canExpand: true,
+    canCollapse: false,
+  });
+  expect(sliceColumnTasks(items, 40)).toEqual({
+    visible: items.slice(0, 40),
+    total: 45,
+    hiddenCount: 5,
+    nextBatch: 5,
+    canExpand: true,
+    canCollapse: true,
+  });
+  expect(sliceColumnTasks(items, 45)).toEqual({
+    visible: items,
+    total: 45,
+    hiddenCount: 0,
+    nextBatch: 0,
+    canExpand: false,
+    canCollapse: true,
+  });
+  expect(sliceColumnTasks(items.slice(0, 12), 40)).toEqual({
+    visible: items.slice(0, 12),
+    total: 12,
+    hiddenCount: 0,
+    nextBatch: 0,
+    canExpand: false,
+    canCollapse: false,
+  });
+  expect(sliceColumnTasks(items, NaN, NaN).visible).toHaveLength(COLUMN_TASK_LIMIT);
+});
+
+it('limits initial rendered shipped tasks to recent 20 while preserving total count', () => {
+  const tasks = Array.from({ length: 45 }, (_, i) => {
+    const ts = new Date(Date.UTC(2026, 2, 1, 0, i)).toISOString();
+    return {
+      id: `ship-${i + 1}`,
+      repo: 'team/project',
+      title: `Shipped item #${i + 1}`,
+      agent: 'codex',
+      risk: 'low',
+      status: 'done',
+      updated_at: ts,
+      completed_at: ts,
+    };
+  });
+  const html = renderAgents(
+    OverviewSchema.parse({ generated_at: at, runners: [], tasks }),
+  );
+  expect(html).toContain('<h3>Shipped</h3><span');
+  expect(html).toContain('>45</span>');
+  expect(html).toContain('Showing 20 of 45');
+  expect(html).toContain('aria-label="Show 20 more in Shipped"');
+  expect(html).not.toContain('aria-label="Collapse Shipped');
+  expect(html).toContain('<h4>Shipped item #45</h4>');
+  expect(html).toContain('<h4>Shipped item #26</h4>');
+  expect(html).not.toContain('<h4>Shipped item #25</h4>');
+  expect(html).not.toContain('<h4>Shipped item #1</h4>');
 });
