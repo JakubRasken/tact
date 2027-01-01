@@ -220,11 +220,19 @@
 }
 
 .dateCell {
-  display: inline-block;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
   padding: 2px 7px;
   border-radius: 6px;
   font-size: 12px;
   color: var(--text-secondary);
+}
+
+.dateCell svg {
+  width: 13px;
+  height: 13px;
+  flex: none;
 }
 
 .dateCell[data-done='true'] {

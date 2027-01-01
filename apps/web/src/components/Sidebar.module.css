@@ -149,7 +149,8 @@
   display: flex;
   align-items: center;
   gap: 8px;
-  color: rgba(245, 245, 247, 0.78);
+  color: rgba(245, 245, 247, 0.84);
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.4);
   font-size: 13.5px;
   text-align: left;
 }
@@ -163,7 +164,7 @@
 .searchPill svg {
   width: 15px;
   height: 15px;
-  color: rgba(245, 245, 247, 0.66);
+  color: rgba(245, 245, 247, 0.78);
 }
 
 .searchPill span {
@@ -318,12 +319,23 @@
   color: var(--pill-active-fg);
 }
 
+.navRowActive:focus-visible {
+  outline-color: var(--pill-active-fg);
+  outline-offset: -3px;
+}
+
 .starIcon {
   width: 13px !important;
   height: 13px !important;
   color: #e9c46a !important;
   fill: #e9c46a;
   opacity: 0.9;
+}
+
+.navRowActive .starIcon {
+  color: #7c5600 !important;
+  fill: #b47b00;
+  opacity: 1;
 }
 
 .account {
@@ -334,7 +346,8 @@
   margin-top: 8px;
   border-top: 1px solid rgba(255, 255, 255, 0.10);
   font-size: 12.5px;
-  color: rgba(245, 245, 247, 0.78);
+  color: rgba(245, 245, 247, 0.86);
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.45);
   opacity: var(--chrome-muted-opacity);
   transition: opacity var(--dur-glass) var(--ease-spring);
 }

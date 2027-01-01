@@ -196,7 +196,7 @@ export function Sidebar({
           </button>
         </div>
 
-        <div className={s.navArea}>
+        <nav className={s.navArea} aria-label="Workspace">
           <div
             ref={navHighlight.containerRef}
             className={s.navList}
@@ -285,7 +285,7 @@ export function Sidebar({
               );
             })}
           </div>
-        </div>
+        </nav>
 
         {preferencesSlot}
 

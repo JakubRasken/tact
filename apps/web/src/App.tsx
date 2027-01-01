@@ -291,12 +291,17 @@ function Workspace() {
 
   return (
     <div className={styles.workspace}>
-      <a href="#main-content" className="skip-link">
+      <a
+        href="#main-content" className="skip-link"
+        tabIndex={drawer ? -1 : undefined}
+        aria-hidden={drawer || undefined}
+      >
         Skip to main content
       </a>
       {drawer && (
         <button
           type="button"
+          tabIndex={-1}
           aria-label="Close navigation"
           className={styles.scrim}
           onClick={() => setDrawer(false)}
@@ -381,7 +386,10 @@ function Workspace() {
                   <Avatar key={m.id} email={m.email} size="sm" decorative />
                 ))}
                 {memberList.length > 4 && (
-                  <span className={`${styles.avatarMore} tabular`}>
+                  <span
+                    className={`${styles.avatarMore} tabular`}
+                    aria-hidden="true"
+                  >
                     +{memberList.length - 4}
                   </span>
                 )}
