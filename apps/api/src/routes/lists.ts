@@ -1,5 +1,5 @@
 import { createId } from '../lib/createId';
-import { nextCardTimestamp } from '../db/cardVersion';
+import { NEXT_CARD_TIMESTAMP_SQL, nextCardTimestamp } from '../db/cardVersion';
 import { chunk } from '../lib/chunk';
 import { Hono } from 'hono';
 import {
@@ -126,7 +126,13 @@ listRoutes.patch('/lists/:id', async (c) => {
     .set(parsed.data.archived
       ? { archivedAt: now, updatedAt: now }
       : { title: parsed.data.title, updatedAt: now })
-    .where(and(eq(lists.id, listId), isNull(lists.archivedAt)))
+    .where(
+      and(
+        eq(lists.id, listId),
+        isNull(lists.archivedAt),
+        exists(visibleBoardQuery(db, list.boardId, user.id)),
+      ),
+    )
     .returning({
       id: lists.id,
       boardId: lists.boardId,
@@ -641,7 +647,7 @@ listRoutes.post('/lists/:id/move-cards', async (c) => {
   // the move so another request cannot claim a position between them.
   await c.env.DB.prepare(`
     UPDATE cards
-    SET list_id = ?, position = plan.new_position, updated_at = ?
+    SET list_id = ?, position = plan.new_position, updated_at = ${NEXT_CARD_TIMESTAMP_SQL}
     FROM (
       SELECT id AS card_id,
         (SELECT coalesce(max(position), 0) FROM cards

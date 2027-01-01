@@ -1,5 +1,5 @@
 import { createId } from '../lib/createId';
-import { nextCardTimestamp } from '../db/cardVersion';
+import { NEXT_CARD_TIMESTAMP_SQL, nextCardTimestamp } from '../db/cardVersion';
 import { readPage } from '../lib/page';
 import { chunk } from '../lib/chunk';
 import { Hono } from 'hono';
@@ -295,7 +295,7 @@ cardRoutes.on(
              WHERE cm.card_id = ?
              LIMIT 1
            ),
-           updated_at = ?
+           updated_at = ${NEXT_CARD_TIMESTAMP_SQL}
            WHERE id = ?
              AND EXISTS (
                SELECT 1 FROM board_members bm
@@ -324,7 +324,7 @@ cardRoutes.on(
              WHERE cm.card_id = ?
              LIMIT 1
            ),
-           updated_at = ?
+           updated_at = ${NEXT_CARD_TIMESTAMP_SQL}
            WHERE id = ?`,
         ).bind(found.boardId, cardId, now, cardId),
       ]);

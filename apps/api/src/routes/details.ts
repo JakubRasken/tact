@@ -46,8 +46,16 @@ detailRoutes.on(['PATCH', 'DELETE'], '/labels/:id', async (c) => {
   const [label] = await db.select().from(labels).where(where);
   if (!label || !(await visibleBoard(db, label.boardId, user.id)))
     return missing(c);
+  const writable = and(
+    where,
+    exists(visibleBoardQuery(db, label.boardId, user.id)),
+  );
   if (c.req.method === 'DELETE') {
-    await db.delete(labels).where(where);
+    const [deleted] = await db
+      .delete(labels)
+      .where(writable)
+      .returning({ id: labels.id });
+    if (!deleted) return missing(c);
     return c.body(null, 204);
   }
   const data = await input(
@@ -58,8 +66,9 @@ detailRoutes.on(['PATCH', 'DELETE'], '/labels/:id', async (c) => {
   const [updated] = await db
     .update(labels)
     .set(data.value)
-    .where(where)
+    .where(writable)
     .returning();
+  if (!updated) return missing(c);
   return c.json(updated);
 });
 
@@ -116,8 +125,16 @@ detailRoutes.on(['PATCH', 'DELETE'], '/checklists/:id', async (c) => {
   const [group] = await db.select().from(checklists).where(where);
   if (!group || !(await visibleCard(db, group.cardId, user.id)))
     return missing(c);
+  const writable = and(
+    where,
+    exists(visibleCardQuery(db, group.cardId, user.id)),
+  );
   if (c.req.method === 'DELETE') {
-    await db.delete(checklists).where(where);
+    const [deleted] = await db
+      .delete(checklists)
+      .where(writable)
+      .returning({ id: checklists.id });
+    if (!deleted) return missing(c);
     return c.body(null, 204);
   }
   const data = await input(c, ChecklistGroupInputSchema);
@@ -125,8 +142,9 @@ detailRoutes.on(['PATCH', 'DELETE'], '/checklists/:id', async (c) => {
   const [updated] = await db
     .update(checklists)
     .set({ title: data.value.title })
-    .where(where)
+    .where(writable)
     .returning();
+  if (!updated) return missing(c);
   return c.json(updated);
 });
 
@@ -163,8 +181,16 @@ detailRoutes.on(['PATCH', 'DELETE'], '/checklist/:id', async (c) => {
   const [item] = await db.select().from(checklistItems).where(where);
   if (!item || !(await visibleCard(db, item.cardId, user.id)))
     return missing(c);
+  const writable = and(
+    where,
+    exists(visibleCardQuery(db, item.cardId, user.id)),
+  );
   if (c.req.method === 'DELETE') {
-    await db.delete(checklistItems).where(where);
+    const [deleted] = await db
+      .delete(checklistItems)
+      .where(writable)
+      .returning({ id: checklistItems.id });
+    if (!deleted) return missing(c);
     return c.body(null, 204);
   }
   const data = await input(c, ChecklistUpdateSchema);
@@ -172,8 +198,9 @@ detailRoutes.on(['PATCH', 'DELETE'], '/checklist/:id', async (c) => {
   const [updated] = await db
     .update(checklistItems)
     .set(data.value)
-    .where(where)
+    .where(writable)
     .returning();
+  if (!updated) return missing(c);
   return c.json(updated);
 });
 
