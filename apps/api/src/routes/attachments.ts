@@ -1,12 +1,26 @@
 import { Hono } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
-import { and, count, eq, exists, inArray, isNull, sql } from 'drizzle-orm';
+import {
+  and,
+  count,
+  eq,
+  exists,
+  inArray,
+  isNotNull,
+  isNull,
+  sql,
+} from 'drizzle-orm';
 import { MAX_ATTACHMENT_BYTES } from '@tact/shared';
 import {
   attachments,
   boardMembers,
   boards,
+  cardLabels,
+  cardMembers,
   cards,
+  checklistItems,
+  checklists,
+  comments,
   lists,
   pendingFileDeletes,
 } from '../db/schema';
@@ -339,9 +353,10 @@ attachmentRoutes.delete('/cards/:id', async (c) => {
   const { db, user } = await account(c);
   const id = c.req.param('id');
   // Allow permanent deletion of both active and archived cards on accessible boards.
-  const accessibleList = db
-    .select({ id: lists.id })
-    .from(lists)
+  const accessibleCard = db
+    .select({ id: cards.id })
+    .from(cards)
+    .innerJoin(lists, eq(lists.id, cards.listId))
     .innerJoin(boards, eq(boards.id, lists.boardId))
     .innerJoin(
       boardMembers,
@@ -351,10 +366,22 @@ attachmentRoutes.delete('/cards/:id', async (c) => {
         isNull(boards.archivedAt),
       ),
     )
-    .where(and(eq(lists.id, cards.listId), isNull(lists.archivedAt)));
-  const [deleted] = await db.delete(cards)
-    .where(and(eq(cards.id, id), exists(accessibleList)))
-    .returning({ id: cards.id });
+    .where(and(eq(cards.id, id), isNull(lists.archivedAt)));
+  const deletable = exists(accessibleCard);
+  const target = and(eq(cards.id, id), deletable);
+  const [, , , , , , , [deleted]] = await db.batch([
+    db.delete(cardMembers).where(and(eq(cardMembers.cardId, id), deletable)),
+    db.delete(cardLabels).where(and(eq(cardLabels.cardId, id), deletable)),
+    db.delete(checklistItems).where(and(eq(checklistItems.cardId, id), deletable)),
+    db.delete(checklists).where(and(eq(checklists.cardId, id), deletable)),
+    db.delete(comments).where(and(eq(comments.cardId, id), deletable)),
+    db
+      .update(cards)
+      .set({ coverAttachmentId: null })
+      .where(and(target, isNotNull(cards.coverAttachmentId))),
+    db.delete(attachments).where(and(eq(attachments.cardId, id), deletable)),
+    db.delete(cards).where(target).returning({ id: cards.id }),
+  ]);
   if (!deleted) return missing(c);
   await cleanup(db, c.env.ATTACHMENTS);
   return c.body(null, 204);
