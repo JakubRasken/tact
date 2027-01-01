@@ -1,5 +1,6 @@
 import { sql, type SQLWrapper } from 'drizzle-orm';
 import { needsRebalance, positionBetween, POSITION_STEP } from '@tact/shared';
+import { NEXT_CARD_TIMESTAMP_SQL } from '../db/cardVersion';
 
 // Mirror positionBetween(tail, null) without reading the tail outside INSERT.
 export function nextPositionSql(column: SQLWrapper) {
@@ -82,10 +83,11 @@ export async function applyRebalance(
   now: string,
 ) {
   const parent = table === 'cards' ? 'list_id' : 'board_id';
+  const updatedAt = table === 'cards' ? NEXT_CARD_TIMESTAMP_SQL : '?';
   const writes = [{ id: source.id, position: placement.position }, ...placement.rebalanced];
   const result = await db.prepare(`
     UPDATE ${table}
-    SET ${parent} = ?, position = json_extract(plan.value, '$.position'), updated_at = ?
+    SET ${parent} = ?, position = json_extract(plan.value, '$.position'), updated_at = ${updatedAt}
     FROM json_each(?) AS plan
     WHERE ${table}.id = json_extract(plan.value, '$.id')
       AND EXISTS (
