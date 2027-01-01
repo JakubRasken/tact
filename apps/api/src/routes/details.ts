@@ -46,8 +46,22 @@ detailRoutes.on(['PATCH', 'DELETE'], '/labels/:id', async (c) => {
   const [label] = await db.select().from(labels).where(where);
   if (!label || !(await visibleBoard(db, label.boardId, user.id)))
     return missing(c);
+  const target = and(
+    where,
+    eq(labels.boardId, label.boardId),
+    exists(visibleBoardQuery(db, label.boardId, user.id)),
+  );
   if (c.req.method === 'DELETE') {
-    await db.delete(labels).where(where);
+    const [, [deleted]] = await db.batch([
+      db.delete(cardLabels).where(
+        and(
+          eq(cardLabels.labelId, label.id),
+          exists(db.select({ id: labels.id }).from(labels).where(target)),
+        ),
+      ),
+      db.delete(labels).where(target).returning({ id: labels.id }),
+    ]);
+    if (!deleted) return missing(c);
     return c.body(null, 204);
   }
   const data = await input(
@@ -58,8 +72,9 @@ detailRoutes.on(['PATCH', 'DELETE'], '/labels/:id', async (c) => {
   const [updated] = await db
     .update(labels)
     .set(data.value)
-    .where(where)
+    .where(target)
     .returning();
+  if (!updated) return missing(c);
   return c.json(updated);
 });
 
@@ -82,11 +97,19 @@ detailRoutes.on(
         .values({ cardId, labelId })
         .onConflictDoNothing();
     } else {
-      await db
-        .delete(cardLabels)
-        .where(
-          and(eq(cardLabels.cardId, cardId), eq(cardLabels.labelId, labelId)),
-        );
+      const [, visible] = await db.batch([
+        db
+          .delete(cardLabels)
+          .where(
+            and(
+              eq(cardLabels.cardId, cardId),
+              eq(cardLabels.labelId, labelId),
+              exists(visibleCardQuery(db, cardId, user.id)),
+            ),
+          ),
+        visibleCardQuery(db, cardId, user.id),
+      ]);
+      if (!visible.length) return missing(c);
     }
     return c.body(null, 204);
   },
@@ -116,8 +139,22 @@ detailRoutes.on(['PATCH', 'DELETE'], '/checklists/:id', async (c) => {
   const [group] = await db.select().from(checklists).where(where);
   if (!group || !(await visibleCard(db, group.cardId, user.id)))
     return missing(c);
+  const target = and(
+    where,
+    eq(checklists.cardId, group.cardId),
+    exists(visibleCardQuery(db, group.cardId, user.id)),
+  );
   if (c.req.method === 'DELETE') {
-    await db.delete(checklists).where(where);
+    const [, [deleted]] = await db.batch([
+      db.delete(checklistItems).where(
+        and(
+          eq(checklistItems.checklistId, group.id),
+          exists(db.select({ id: checklists.id }).from(checklists).where(target)),
+        ),
+      ),
+      db.delete(checklists).where(target).returning({ id: checklists.id }),
+    ]);
+    if (!deleted) return missing(c);
     return c.body(null, 204);
   }
   const data = await input(c, ChecklistGroupInputSchema);
@@ -125,8 +162,9 @@ detailRoutes.on(['PATCH', 'DELETE'], '/checklists/:id', async (c) => {
   const [updated] = await db
     .update(checklists)
     .set({ title: data.value.title })
-    .where(where)
+    .where(target)
     .returning();
+  if (!updated) return missing(c);
   return c.json(updated);
 });
 
@@ -163,8 +201,17 @@ detailRoutes.on(['PATCH', 'DELETE'], '/checklist/:id', async (c) => {
   const [item] = await db.select().from(checklistItems).where(where);
   if (!item || !(await visibleCard(db, item.cardId, user.id)))
     return missing(c);
+  const target = and(
+    where,
+    eq(checklistItems.cardId, item.cardId),
+    exists(visibleCardQuery(db, item.cardId, user.id)),
+  );
   if (c.req.method === 'DELETE') {
-    await db.delete(checklistItems).where(where);
+    const [deleted] = await db
+      .delete(checklistItems)
+      .where(target)
+      .returning({ id: checklistItems.id });
+    if (!deleted) return missing(c);
     return c.body(null, 204);
   }
   const data = await input(c, ChecklistUpdateSchema);
@@ -172,8 +219,9 @@ detailRoutes.on(['PATCH', 'DELETE'], '/checklist/:id', async (c) => {
   const [updated] = await db
     .update(checklistItems)
     .set(data.value)
-    .where(where)
+    .where(target)
     .returning();
+  if (!updated) return missing(c);
   return c.json(updated);
 });
 

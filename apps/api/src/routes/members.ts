@@ -1,8 +1,26 @@
 import { readPage } from '../lib/page';
 import { Hono } from 'hono';
-import { and, asc, eq, sql } from 'drizzle-orm';
+import {
+  and,
+  asc,
+  eq,
+  exists,
+  inArray,
+  isNull,
+  notExists,
+  or,
+  sql,
+} from 'drizzle-orm';
 import { AddMemberSchema, ChangeRoleSchema } from '@tact/shared';
-import { boardMembers, users } from '../db/schema';
+import type { Db } from '../db/client';
+import {
+  boardMembers,
+  boards,
+  cardMembers,
+  cards,
+  lists,
+  users,
+} from '../db/schema';
 import { getOrCreateUser } from '../db/users';
 import { visibleBoard } from '../db/access';
 import type { AppEnv } from '../env';
@@ -17,6 +35,15 @@ const denied = (c: Ctx) =>
 function isOwner(boardId: string, userId: string) {
   return sql`EXISTS (SELECT 1 FROM board_members AS actor JOIN boards b ON actor.board_id=b.id
  WHERE actor.board_id=${boardId} AND actor.user_id=${userId} AND actor.role='owner' AND b.archived_at IS NULL)`;
+}
+
+function activeBoard(db: Db, boardId: string) {
+  return exists(
+    db
+      .select({ id: boards.id })
+      .from(boards)
+      .where(and(eq(boards.id, boardId), isNull(boards.archivedAt))),
+  );
 }
 
 memberRoutes.get('/boards/:boardId/members', async (c) => {
@@ -80,11 +107,76 @@ memberRoutes.on(
     if (!existing) return missing(c);
     const where = and(
       membership,
-      leaving ? undefined : isOwner(boardId, user.id),
+      leaving ? activeBoard(db, boardId) : isOwner(boardId, user.id),
     );
     let changed;
     if (c.req.method === 'DELETE') {
-      [changed] = await db.delete(boardMembers).where(where).returning();
+      // Guard follow-up cleanup with NOT EXISTS on membership so an ignored
+      // delete (e.g. last-owner trigger or lost authority) leaves all rows intact.
+      const removed = notExists(
+        db
+          .select({ userId: boardMembers.userId })
+          .from(boardMembers)
+          .where(membership),
+      );
+      const boardListIds = db
+        .select({ id: lists.id })
+        .from(lists)
+        .where(eq(lists.boardId, boardId));
+      const boardCardIds = db
+        .select({ id: cards.id })
+        .from(cards)
+        .innerJoin(lists, eq(lists.id, cards.listId))
+        .where(eq(lists.boardId, boardId));
+      const remainingAssignees = db
+        .select({ userId: cardMembers.userId })
+        .from(cardMembers)
+        .innerJoin(
+          boardMembers,
+          and(
+            eq(boardMembers.boardId, boardId),
+            eq(boardMembers.userId, cardMembers.userId),
+          ),
+        )
+        .where(eq(cardMembers.cardId, cards.id));
+
+      const [[deleted]] = await db.batch([
+        db.delete(boardMembers).where(where).returning(),
+        db.delete(cardMembers).where(
+          and(
+            eq(cardMembers.userId, userId),
+            inArray(cardMembers.cardId, boardCardIds),
+            removed,
+          ),
+        ),
+        // Keep legacy cards.assignee_id aligned with remaining card_members on
+        // this board (clear_assignments clears it to NULL without promoting a
+        // remaining assignee).
+        db
+          .update(cards)
+          .set({
+            assigneeId: sql`(
+              SELECT cm.user_id
+              FROM card_members cm
+              JOIN board_members bm
+                ON bm.board_id = ${boardId} AND bm.user_id = cm.user_id
+              WHERE cm.card_id = ${cards.id}
+              ORDER BY cm.user_id ASC
+              LIMIT 1
+            )`,
+          })
+          .where(
+            and(
+              inArray(cards.listId, boardListIds),
+              removed,
+              or(
+                eq(cards.assigneeId, userId),
+                and(isNull(cards.assigneeId), exists(remainingAssignees)),
+              ),
+            ),
+          ),
+      ]);
+      changed = deleted;
     } else {
       const body = await input(c, ChangeRoleSchema);
       if (!body.ok) return body.response;
@@ -94,7 +186,10 @@ memberRoutes.on(
         .where(where)
         .returning();
     }
-    if (!changed)
+    if (!changed) {
+      if (leaving && !(await visibleBoard(db, boardId, user.id))) {
+        return missing(c);
+      }
       return c.json(
         apiError(
           'CONFLICT',
@@ -104,6 +199,7 @@ memberRoutes.on(
         ),
         409,
       );
+    }
     return c.body(null, 204);
   },
 );
