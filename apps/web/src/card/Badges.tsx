@@ -55,7 +55,7 @@ export function Chip({ label }: { label: Label }) {
   return (
     <span
       className={s.chip}
-      style={{ background: label.color, color: ink(label.color) }}
+      style={{ backgroundColor: label.color, color: ink(label.color) }}
       title={label.name}
     >
       {label.name}
