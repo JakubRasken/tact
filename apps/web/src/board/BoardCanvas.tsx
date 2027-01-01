@@ -197,7 +197,7 @@ export default function BoardCanvas({
       }}
       accessibility={{
         screenReaderInstructions: {
-          draggable: 'Use Alt and arrow keys to move.',
+          draggable: 'Use Alt (or Option on macOS) and arrow keys to move.',
         },
       }}
     >

@@ -61,7 +61,7 @@ Click a card to edit its title and Markdown description, apply board labels, set
 
 Use the paperclip or drop a file on the card details to attach up to 10 MiB per file. Select the filename to download it; verified image attachments (PNG, JPEG, WebP, GIF, AVIF) also show inline previews and can be used as card covers.
 
-Drag list headers or cards to reorder them. On touchscreens, press and hold before dragging. With a card or list header focused, use **Alt + arrow keys**. The server verifies the destination and stores a decimal position between the neighbors. A rejected move rolls back and shows an error.
+Drag list headers or cards to reorder them. On touchscreens, press and hold before dragging. With a card or list header focused, use **Alt/Option + arrow keys**. The server verifies the destination and stores a decimal position between the neighbors. A rejected move rolls back and shows an error.
 
 On phones, drag toward either edge to reveal the next list. Move back toward the center before dragging to another edge. Tap the comments icon to jump to the discussion.
 
@@ -115,7 +115,7 @@ npx wrangler dev --local --port 8794 --inspector-port 9294 --var DEV_USER_EMAIL:
 
 ### Keyboard shortcuts
 
-See [docs/keyboard-shortcuts.md](docs/keyboard-shortcuts.md) for the complete reference covering global search (`Cmd/Ctrl + K`), board reordering (`Alt`/`Option` + arrow keys), opening cards, search and menu navigation, and card dialog/modal keys.
+See [docs/keyboard-shortcuts.md](docs/keyboard-shortcuts.md) for the complete reference covering global search (`Cmd/Ctrl + K`), board reordering (`Alt`/`Option` + arrow keys), quick-adding cards (`N`), opening cards, search and menu navigation, and card dialog/modal keys.
 
 ## Agents overview
 
