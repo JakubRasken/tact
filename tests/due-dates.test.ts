@@ -556,7 +556,7 @@ describe('API date-only round-trip and due-date sorting', () => {
     };
   }
 
-  function apiRequest(path: string, method = 'GET', body?: unknown): Promise<Response> {
+  async function apiRequest(path: string, method = 'GET', body?: unknown): Promise<Response> {
     return app.request(
       `http://localhost${path}`,
       body === undefined
