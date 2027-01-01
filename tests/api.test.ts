@@ -1205,6 +1205,43 @@ describe('Tact API', () => {
     }
   });
 
+  it.each(['download', 'preview'])('revokes attachment %s even for the uploader', async action => {
+    const owner = 'owner@example.invalid';
+    const board = await createBoard(owner, 'Private');
+    const member = await addMember(owner, board.id, 'member@example.invalid');
+    const list = await createList(owner, board.id, 'Todo');
+    const card = await createCard(owner, list.id, 'Private card');
+    sqlite.prepare(`
+      INSERT INTO attachments(id,card_id,user_id,object_key,filename,content_type,size,created_at)
+      VALUES ('file',?,?,'private-key','image.png','image/png',1,'t')
+    `).run(card.id, member.id);
+    const bucket = {
+      get: vi.fn().mockResolvedValue({
+        body: 'x', size: 1, customMetadata: { verifiedType: 'image/png' },
+      }),
+      delete: vi.fn(),
+    };
+    const file = (env: Env, method = 'GET') => app.request(
+      'http://localhost/api/attachments/file' + (method === 'GET' ? '/' + action : ''),
+      { method },
+      { ...env, ATTACHMENTS: bucket as unknown as Env['ATTACHMENTS'] },
+    );
+    const actor = developmentEnv(member.email);
+    expect(await (await file(actor)).text()).toBe('x');
+    expect(bucket.get).toHaveBeenCalledWith('private-key');
+    bucket.get.mockClear();
+
+    const membership = `/api/boards/${board.id}/members/${member.id}`;
+    expect((await request(owner, membership, { method: 'DELETE' })).status).toBe(204);
+    expect((await file(productionEnv())).status).toBe(401);
+    expect((await file(developmentEnv('outsider@example.invalid'))).status).toBe(404);
+    expect((await file(actor)).status).toBe(404);
+    expect((await file(actor, 'DELETE')).status).toBe(404);
+    expect(bucket.get).not.toHaveBeenCalled();
+    expect(bucket.delete).not.toHaveBeenCalled();
+    expect(await (await file(developmentEnv(owner))).text()).toBe('x');
+  });
+
   it('immediately revokes board, child and search access while preserving unrelated ownership', async () => {
     const owner = 'owner@example.invalid';
     const member = 'member@example.invalid';
@@ -1214,12 +1251,13 @@ describe('Tact API', () => {
     const path = `/api/boards/${shared.id}`;
     const list = await createList(member, shared.id, 'Todo');
     const card = await createCard(member, list.id, 'Needle');
+    expect((await request(member, path + '/export')).status).toBe(200);
     const search = async () => readJson(await request(member, '/api/search?q=needle'));
     expect(await search()).toMatchObject({ results: [{ id: card.id }] });
     expect((await request(member, path + '/star', jsonRequest('PATCH', { starred: true }))).status).toBe(200);
     expect((await request(owner, path + '/members/' + actor.id, { method: 'DELETE' })).status).toBe(204);
 
-    for (const url of [path, path + '/members', path + '/archived', `/api/cards/${card.id}`]) {
+    for (const url of [path, path + '/export', path + '/members', path + '/archived', `/api/cards/${card.id}`]) {
       expect((await request(member, url)).status, url).toBe(404);
     }
     const post = jsonRequest('POST', { title: 'Blocked' });
