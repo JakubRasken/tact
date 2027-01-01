@@ -81,7 +81,7 @@ However, the two paths **diverge** in subtle ways:
 | **Diacritics / accents** | Significant (`prilis` does not match `PŘÍLIŠ`) | Significant (`prilis` does not match `PŘÍLIŠ`) |
 | **Unicode NFC vs. NFD** | Not normalized (decomposed `e` + U+0301 will not match precomposed `é`) | Not normalized |
 | **Input debounce** | **180 ms** (`Search.tsx`) | **None** — runs synchronously on every keystroke (`FilterMenu.tsx`) |
-| **Result ordering** | `boards.title ASC, boards.id ASC, lists.position ASC, cards.position ASC, cards.id ASC` (no relevance ranking; title hits do not rank above description hits) | Preserves existing list/card `position` order (no relevance ranking) |
+| **Result ordering** | `boards.title ASC, boards.id ASC, lists.position ASC, lists.id ASC, cards.position ASC, cards.id ASC` (no relevance ranking; title hits do not rank above description hits) | Preserves existing list/card `position` order (no relevance ranking) |
 
 ---
 
@@ -147,7 +147,7 @@ Exact semantics of each group:
 1. **Unindexed full scan in `GET /api/search` (`apps/api/src/routes/search.ts`):**
    - There is **no FTS5 virtual table** or text index in `apps/api/migrations/` (`0001`–`0007`) or `apps/api/src/db/schema.ts`.
    - Every search joins `board_members` (`board_members_user_id_idx`) → `boards` → `lists` (`lists_board_id_idx`) → `cards` (`cards_list_id_idx`) and runs `instr(replace(...lower(col)...), lower(?)) > 0` across both `cards.title` (up to 200 chars) and `cards.description` (up to 20,000 chars) for **every active card** accessible to the user.
-   - Ordering by `boards.title ASC, boards.id ASC, lists.position ASC, cards.position ASC, cards.id ASC` spans three tables and `boards` has no index on `(title, id)`, so SQLite must sort matching rows in a temporary B-tree. *(Exact `EXPLAIN QUERY PLAN` for `GET /api/search` and real D1 latency/CPU timings are **unverified** — no shell or D1 execution was run; `tests/api.test.ts` asserts `EXPLAIN QUERY PLAN` only for `lists`, `cards`, `comments`, and `checklist_items`.)*
+   - Ordering by `boards.title ASC, boards.id ASC, lists.position ASC, lists.id ASC, cards.position ASC, cards.id ASC` spans three tables and `boards` has no index on `(title, id)`, so SQLite must sort matching rows in a temporary B-tree. *(Exact `EXPLAIN QUERY PLAN` for `GET /api/search` and real D1 latency/CPU timings are **unverified** — no shell or D1 execution was run; `tests/api.test.ts` asserts `EXPLAIN QUERY PLAN` only for `lists`, `cards`, `comments`, and `checklist_items`.)*
    - Bound parameter count stays safely below D1's 100-parameter cap even in the worst case: up to 14 distinct Czech letters × 2 params + 1 needle = 29 params per column × 2 columns = 58 + 3 (`userId`, `limit`, `offset`) = **61 bound parameters max** (tested under `assertD1Limits` in `tests/api.test.ts`).
    - Deep `OFFSET` pagination (`LIMIT 51 OFFSET ?`): each **Show more** click re-executes the full text scan and sort, discarding `offset` rows.
 
