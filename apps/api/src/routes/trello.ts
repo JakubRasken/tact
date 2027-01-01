@@ -112,7 +112,7 @@ async function destination(user: string, source: string) {
 }
 
 export async function importTrello(c: Ctx) {
-  const body = await readJson(c, false, 'trello');
+  const body = await readJson(c, { maxBytes: 8 * 1024 * 1024, maxArrayLength: Infinity });
   if (!body.ok) return body.response;
   const parsed = boardSchema.safeParse(body.value);
   const invalid = () => c.json(apiError('VALIDATION_ERROR', 'Invalid or incomplete Trello board export.'), 400);
