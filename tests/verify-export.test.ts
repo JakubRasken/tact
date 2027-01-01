@@ -27,6 +27,33 @@ function file(overrides = {}) {
   return JSON.stringify({ ...board, lists: [{ ...list, cards: [{ ...card, ...overrides }] }] });
 }
 
+function v1File(boardOverrides: Record<string, unknown> = {}, cardOverrides: Record<string, unknown> = {}) {
+  return JSON.stringify({
+    formatVersion: 1,
+    omissions: {
+      attachmentBytes: 'Metadata only.',
+      otherMemberStars: 'Caller star only.',
+      userAccounts: 'Excluded.',
+    },
+    createdAt: time,
+    updatedAt: time,
+    ...board,
+    members: [{ ...member, role: 'owner', createdAt: time }],
+    ...boardOverrides,
+    lists: [{
+      ...list,
+      cards: [{
+        ...card,
+        createdAt: time,
+        archivedAt: null,
+        cardMemberIds: ['m'],
+        attachments: [{ ...card.attachments[0], objectKey: 'cards/c/a' }],
+        ...cardOverrides,
+      }],
+    }],
+  });
+}
+
 it('accepts a minimal board', () => {
   const result = run(JSON.stringify({ ...board, lists: [] }));
   expect(result.status).toBe(0);
@@ -36,6 +63,12 @@ it('accepts a minimal board', () => {
 it('counts active cards inside archived lists', () => {
   const result = run(file());
   expect(result.status).toBe(0);
+  expect(result.stdout).toContain('lists=1 cards=1 checklists=1 checklistItems=1 comments=1 attachments=1');
+});
+
+it('accepts a complete v1 export with all v1 metadata fields', () => {
+  const result = run(v1File());
+  expect(result.status, result.stderr).toBe(0);
   expect(result.stdout).toContain('lists=1 cards=1 checklists=1 checklistItems=1 comments=1 attachments=1');
 });
 
@@ -50,6 +83,16 @@ it.each([
   ['missing comments', file({ comments: [] }), 'count mismatch'],
   ['malformed JSON', '{bad}', 'Malformed JSON'],
   ['truncated file', file().slice(0, -5), 'truncated'],
+  ['extra board field', JSON.stringify({ ...board, lists: [], unexpected: true }), 'Unrecognized key'],
+  ['extra card field', file({ unexpected: 1 }), 'Unrecognized key'],
+  ['unsupported formatVersion', v1File({ formatVersion: 2 }), 'formatVersion'],
+  ['v1 missing omissions', v1File({ omissions: undefined }), 'omissions: required in v1 export'],
+  ['card archivedAt mismatch', v1File({}, { archived: true, archivedAt: null }), 'inconsistent archivedAt'],
+  ['duplicate member email', v1File({ members: [{ id: 'm', email: 'owner@example.invalid', role: 'owner', createdAt: time }, { id: 'm2', email: 'OWNER@example.invalid', role: 'member', createdAt: time }] }), 'duplicate email'],
+  ['board with zero owners', v1File({ members: [{ id: 'm', email: 'owner@example.invalid', role: 'member', createdAt: time }] }), 'missing owner'],
+  ['invalid cardMemberIds', v1File({}, { cardMemberIds: ['missing'] }), 'cardMemberIds'],
+  ['comment email mismatch with member', v1File({}, { comments: [{ ...card.comments[0], email: 'other@example.invalid' }] }), 'comments[0].email'],
+  ['deeply nested JSON', '['.repeat(20) + ']'.repeat(20), 'maximum depth'],
 ])('rejects %s', (_, source, finding) => {
   const result = run(source);
   expect(result.status).toBe(1);

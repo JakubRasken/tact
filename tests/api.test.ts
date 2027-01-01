@@ -688,6 +688,7 @@ describe('Tact API', () => {
     const cases: Case[] = [
       // boards.ts and members.ts, including the last-owner triggers in 0004_sharing.sql
       ['POST', '/imports/trello', [401, 201, 201, 201], { id: 'source', name: 'New', lists: [], cards: [] }],
+      ['POST', '/boards/import', [401, 201, 201, 201], 'board export'],
       ['POST', '/boards', [401, 201, 201, 201], title],
       ['PATCH', '/boards/:board', admin(200), title],
       ['PATCH', '/boards/:board', admin(204), archive, 'archive'],
@@ -832,6 +833,11 @@ describe('Tact API', () => {
           'move card': { listId: target.id, previousCardId: null, nextCardId: null },
           assign: { assigneeId: other.id },
         };
+        if (body === 'board export') {
+          const response = await request(owner, `/api/boards/${board.id}/export`);
+          expect(response.status).toBe(200);
+          payloads[body] = await response.json();
+        }
         const init = jsonRequest(method, typeof body === 'string' ? payloads[body] : body);
         if (body === 'upload') {
           const form = new FormData();

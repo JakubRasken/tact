@@ -1,5 +1,6 @@
 import type { Context } from 'hono';
 import type { ZodError, ZodType } from 'zod';
+import { exceedsJsonDepth, MAX_JSON_DEPTH } from '@tact/shared';
 import type { AppEnv } from '../env';
 import { apiError } from '../errors';
 import { getDb } from '../db/client';
@@ -15,14 +16,28 @@ export async function account(c: Ctx) {
 export const missing = (c: Ctx) =>
   c.json(apiError('NOT_FOUND', 'Not found.'), 404);
 
-const maxJsonBytes = 128 * 1024;
+const defaultMaxJsonBytes = 128 * 1024;
+const defaultMaxArrayLength = 100;
 
-function hasOversizedArray(value: unknown): boolean {
+export interface ReadJsonOptions {
+  allowEmpty?: boolean;
+  maxBytes?: number;
+  maxArrayLength?: number;
+  maxDepth?: number;
+}
+
+function formatByteLimit(bytes: number): string {
+  if (bytes % (1024 * 1024) === 0) return `${bytes / (1024 * 1024)} MiB`;
+  if (bytes % 1024 === 0) return `${bytes / 1024} KiB`;
+  return `${bytes} bytes`;
+}
+
+function hasOversizedArray(value: unknown, maxArrayLength: number): boolean {
   // Walk iteratively so deeply nested JSON cannot exhaust the call stack.
   const pending = [value];
   while (pending.length) {
     const item = pending.pop();
-    if (Array.isArray(item) && item.length > 100) return true;
+    if (Array.isArray(item) && item.length > maxArrayLength) return true;
     if (item && typeof item === 'object') {
       for (const child of Object.values(item)) pending.push(child);
     }
@@ -33,9 +48,14 @@ function hasOversizedArray(value: unknown): boolean {
 /** Parse a JSON request body, returning a 400 response on malformed input. */
 export async function readJson(
   ctx: Ctx,
-  allowEmpty = false,
-  mode: 'standard' | 'trello' = 'standard',
+  options: boolean | ReadJsonOptions = false,
 ): Promise<{ ok: true; value: unknown } | { ok: false; response: Response }> {
+  const {
+    allowEmpty = false,
+    maxBytes = defaultMaxJsonBytes,
+    maxArrayLength = defaultMaxArrayLength,
+    maxDepth = MAX_JSON_DEPTH,
+  } = typeof options === 'boolean' ? { allowEmpty: options } : options;
   // Optional copy requests may omit both the body and its content type.
   const isJson = ctx.req.header('content-type')?.split(';')[0].trim().toLowerCase() ===
     'application/json';
@@ -54,21 +74,37 @@ export async function readJson(
       if (chunk.done) break;
       if (!isJson && chunk.value.byteLength) return unsupported();
       bytes += chunk.value.byteLength;
-      if (bytes > (mode === 'trello' ? 8 * 1024 * 1024 : maxJsonBytes)) {
+      if (bytes > maxBytes) {
         void reader.cancel().catch(() => {});
         return {
           ok: false,
-          response: ctx.json(apiError('VALIDATION_ERROR', mode === 'trello' ? 'Trello export exceeds 8 MiB.' : 'JSON body exceeds 128 KiB.'), 413),
+          response: ctx.json(
+            apiError('VALIDATION_ERROR', `JSON body exceeds ${formatByteLimit(maxBytes)}.`),
+            413,
+          ),
         };
       }
       text += decoder.decode(chunk.value, { stream: true });
     }
     if (allowEmpty && !bytes) return { ok: true, value: {} };
-    const value: unknown = JSON.parse(text + decoder.decode());
-    if (mode === 'standard' && hasOversizedArray(value)) {
+    const rawText = text + decoder.decode();
+    if (exceedsJsonDepth(rawText, maxDepth)) {
       return {
         ok: false,
-        response: ctx.json(apiError('VALIDATION_ERROR', 'Arrays may contain at most 100 items.'), 400),
+        response: ctx.json(
+          apiError('VALIDATION_ERROR', 'JSON nesting exceeds maximum depth.'),
+          400,
+        ),
+      };
+    }
+    const value: unknown = JSON.parse(rawText);
+    if (hasOversizedArray(value, maxArrayLength)) {
+      return {
+        ok: false,
+        response: ctx.json(
+          apiError('VALIDATION_ERROR', `Arrays may contain at most ${maxArrayLength} items.`),
+          400,
+        ),
       };
     }
     return { ok: true, value };

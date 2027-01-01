@@ -1,9 +1,14 @@
 import { readPage } from '../lib/page';
 import { boardExport, boardCards, toCard } from '../db/details';
+import { importBoard } from '../db/importBoard';
 import { Hono } from 'hono';
 import { and, asc, desc, eq, exists, isNotNull, isNull } from 'drizzle-orm';
 import {
+  BoardImportV1Schema,
   CreateBoardInputSchema,
+  MAX_BOARD_IMPORT_ARRAY_ITEMS,
+  MAX_BOARD_IMPORT_BYTES,
+  MAX_BOARD_IMPORT_DEPTH,
   StarBoardSchema,
   UpdateBoardInputSchema,
 } from '@tact/shared';
@@ -88,6 +93,26 @@ boardRoutes.post('/boards', async (c) => {
     ...(description ? { description } : {}),
   };
   return c.json(board, 201);
+});
+
+boardRoutes.post('/boards/import', async (c) => {
+  const body = await readJson(c, {
+    maxBytes: MAX_BOARD_IMPORT_BYTES,
+    maxDepth: MAX_BOARD_IMPORT_DEPTH,
+    maxArrayLength: MAX_BOARD_IMPORT_ARRAY_ITEMS,
+  });
+  if (!body.ok) {
+    return body.response;
+  }
+  const parsed = BoardImportV1Schema.safeParse(body.value);
+  if (!parsed.success) {
+    return validationError(c, parsed.error);
+  }
+
+  const db = getDb(c.env);
+  const user = await getOrCreateUser(db, c.get('email'));
+  const result = await importBoard(db, user, parsed.data);
+  return c.json(result, 201);
 });
 
 boardRoutes.get('/boards/:id/export', async (c) => {
