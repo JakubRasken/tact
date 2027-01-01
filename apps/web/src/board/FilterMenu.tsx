@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import type { BoardDetail, BoardMember, Label } from '@tact/shared';
 import {
   Check,
@@ -51,17 +51,19 @@ export function FilterMenu({
   const count = activeFilterCount(filter);
 
   // Collect unique labels currently present on the board
-  const labelMap = new Map<string, Label>();
-  for (const list of board.lists) {
-    for (const card of list.cards) {
-      for (const lbl of card.badges?.labels ?? []) {
-        labelMap.set(lbl.id, lbl);
+  const boardLabels = useMemo(() => {
+    const labelMap = new Map<string, Label>();
+    for (const list of board.lists) {
+      for (const card of list.cards) {
+        for (const lbl of card.badges?.labels ?? []) {
+          labelMap.set(lbl.id, lbl);
+        }
       }
     }
-  }
-  const boardLabels = Array.from(labelMap.values()).sort((a, b) =>
-    a.name.localeCompare(b.name),
-  );
+    return Array.from(labelMap.values()).sort((a, b) =>
+      a.name.localeCompare(b.name),
+    );
+  }, [board]);
 
   function toggleLabel(id: string) {
     const exists = filter.labelIds.includes(id);

@@ -35,6 +35,23 @@ export function publicAttachment({
   return { id, cardId, userId, filename, contentType, size, createdAt };
 }
 
+export const cardColumns = {
+  id: cards.id,
+  listId: cards.listId,
+  title: cards.title,
+  description: cards.description,
+  startDate: cards.startDate,
+  dueDate: cards.dueDate,
+  completed: cards.completed,
+  assigneeId: cards.assigneeId,
+  coverColor: cards.coverColor,
+  coverAttachmentId: cards.coverAttachmentId,
+  position: cards.position,
+  updatedAt: cards.updatedAt,
+};
+
+type CardColumnsRow = Pick<typeof cards.$inferSelect, keyof typeof cardColumns>;
+
 export function toCard({
   updatedAt,
   id,
@@ -48,7 +65,7 @@ export function toCard({
   assigneeId,
   coverColor,
   coverAttachmentId,
-}: typeof cards.$inferSelect): Card {
+}: CardColumnsRow): Card {
   return {
     updatedAt,
     id,
@@ -143,55 +160,19 @@ export async function cardDetail(
   };
 }
 
-// Indexed counts keep comment text and attachment data out of board loads.
-export async function boardCards(db: Db, boardId: string, ids: string[] | 'all') {
-  if (!ids.length) return [];
-  // Only exports request all cards, including archived lists and cards.
-  const scope = ids === 'all' ? eq(lists.boardId, boardId) : and(
-    // Bind large pages as one JSON array to stay under D1's 100-parameter limit.
-    ids.length > 90
-      ? sql`${cards.id} IN (SELECT value FROM json_each(${JSON.stringify(ids)}))`
-      : inArray(cards.id, ids),
-    eq(lists.boardId, boardId),
-    isNull(lists.archivedAt),
-    isNull(cards.archivedAt),
-  );
-  const [rows, links, memberLinks] = await db.batch([
-    db
-      .select({
-        card: cards,
-        assigneeEmail: users.email,
-        // Exports already load these collections. Avoid four extra scans per card.
-        ...(ids === 'all' ? {} : {
-          total: sql<number>`(select count(*) from checklist_items ci where ci.card_id = ${cards.id})`,
-          done: sql<number>`(select count(*) from checklist_items ci where ci.card_id = ${cards.id} and ci.completed = 1)`,
-          attachments: sql<number>`(select count(*) from attachments a where a.card_id = ${cards.id})`,
-          comments: sql<number>`(select count(*) from comments co where co.card_id = ${cards.id})`,
-        }),
-      })
-      .from(cards)
-      .innerJoin(lists, eq(lists.id, cards.listId))
-      .leftJoin(users, eq(users.id, cards.assigneeId))
-      .where(scope)
-      .orderBy(asc(cards.position), asc(cards.id)),
-    db
-      .select({ cardId: cardLabels.cardId, label: labels })
-      .from(cardLabels)
-      .innerJoin(labels, eq(labels.id, cardLabels.labelId))
-      .innerJoin(cards, eq(cards.id, cardLabels.cardId))
-      .innerJoin(lists, eq(lists.id, cards.listId))
-      .where(and(scope, eq(labels.boardId, boardId)))
-      .orderBy(asc(labels.name), asc(labels.id)),
-    db
-      .select({ cardId: cardMembers.cardId, id: users.id, email: users.email })
-      .from(cardMembers)
-      .innerJoin(users, eq(users.id, cardMembers.userId))
-      .innerJoin(cards, eq(cards.id, cardMembers.cardId))
-      .innerJoin(lists, eq(lists.id, cards.listId))
-      .where(scope)
-      .orderBy(asc(users.email)),
-  ]);
+type BoardCardBadges = NonNullable<Card['badges']>;
+type ExportCardRow = Card & {
+  createdAt: string;
+  archivedAt: string | null;
+  archived: boolean;
+  cardMemberIds: string[];
+  badges: BoardCardBadges;
+};
 
+function groupCardLinks(
+  links: Array<{ cardId: string; label: Label }>,
+  memberLinks: Array<{ cardId: string; id: string; email: string }>,
+) {
   const groupedLabels = new Map<string, Label[]>();
   for (const { cardId, label } of links) {
     const bucket = groupedLabels.get(cardId) ?? [];
@@ -206,31 +187,133 @@ export async function boardCards(db: Db, boardId: string, ids: string[] | 'all')
     groupedMembers.set(cardId, bucket);
   }
 
+  return { groupedLabels, groupedMembers };
+}
+
+function mergeLegacyAssignee(
+  card: Pick<CardColumnsRow, 'assigneeId'>,
+  assigneeEmail: string | null,
+  assignees: Member[],
+) {
+  if (
+    card.assigneeId &&
+    assigneeEmail &&
+    !assignees.some((m) => m.id === card.assigneeId)
+  ) {
+    assignees.unshift({ id: card.assigneeId, email: assigneeEmail });
+  }
+}
+
+// Indexed counts keep comment text and attachment data out of board loads.
+export async function boardCards(
+  db: Db,
+  boardId: string,
+  ids: string[],
+): Promise<Card[]>;
+export async function boardCards(
+  db: Db,
+  boardId: string,
+  ids: 'all',
+): Promise<ExportCardRow[]>;
+export async function boardCards(
+  db: Db,
+  boardId: string,
+  ids: string[] | 'all',
+): Promise<Card[] | ExportCardRow[]> {
+  if (!ids.length) return [];
+  // Only exports request all cards, including archived lists and cards.
+  const scope = ids === 'all' ? eq(lists.boardId, boardId) : and(
+    // Bind large pages as one JSON array to stay under D1's 100-parameter limit.
+    ids.length > 90
+      ? sql`${cards.id} IN (SELECT value FROM json_each(${JSON.stringify(ids)}))`
+      : inArray(cards.id, ids),
+    eq(lists.boardId, boardId),
+    isNull(lists.archivedAt),
+    isNull(cards.archivedAt),
+  );
+  const labelsQuery = db
+    .select({ cardId: cardLabels.cardId, label: labels })
+    .from(cardLabels)
+    .innerJoin(labels, eq(labels.id, cardLabels.labelId))
+    .innerJoin(cards, eq(cards.id, cardLabels.cardId))
+    .innerJoin(lists, eq(lists.id, cards.listId))
+    .where(and(scope, eq(labels.boardId, boardId)))
+    .orderBy(asc(labels.name), asc(labels.id));
+  const membersQuery = db
+    .select({ cardId: cardMembers.cardId, id: users.id, email: users.email })
+    .from(cardMembers)
+    .innerJoin(users, eq(users.id, cardMembers.userId))
+    .innerJoin(cards, eq(cards.id, cardMembers.cardId))
+    .innerJoin(lists, eq(lists.id, cards.listId))
+    .where(scope)
+    .orderBy(asc(users.email));
+
+  if (ids === 'all') {
+    // Exports already load detail collections; avoid four extra scans per card.
+    const [rows, links, memberLinks] = await db.batch([
+      db
+        .select({ card: cards, assigneeEmail: users.email })
+        .from(cards)
+        .innerJoin(lists, eq(lists.id, cards.listId))
+        .leftJoin(users, eq(users.id, cards.assigneeId))
+        .where(scope)
+        .orderBy(asc(cards.position), asc(cards.id)),
+      labelsQuery,
+      membersQuery,
+    ]);
+    const { groupedLabels, groupedMembers } = groupCardLinks(links, memberLinks);
+    return rows.map(({ card, assigneeEmail }) => {
+      const assignees = groupedMembers.get(card.id) ?? [];
+      // Preserve the actual join rows before merging legacy-only assignments.
+      const cardMemberIds = assignees.map((m) => m.id);
+      mergeLegacyAssignee(card, assigneeEmail, assignees);
+      return {
+        ...toCard(card),
+        createdAt: card.createdAt,
+        archivedAt: card.archivedAt,
+        archived: card.archivedAt !== null,
+        cardMemberIds,
+        assigneeIds: assignees.map((m) => m.id),
+        badges: {
+          total: 0,
+          done: 0,
+          comments: 0,
+          attachments: 0,
+          assigneeEmail,
+          labels: groupedLabels.get(card.id) ?? [],
+          assignees,
+        },
+      };
+    });
+  }
+
+  const [rows, links, memberLinks] = await db.batch([
+    db
+      .select({
+        card: cardColumns,
+        assigneeEmail: users.email,
+        total: sql<number>`(select count(*) from checklist_items ci where ci.card_id = ${cards.id})`,
+        done: sql<number>`(select count(*) from checklist_items ci where ci.card_id = ${cards.id} and ci.completed = 1)`,
+        attachments: sql<number>`(select count(*) from attachments a where a.card_id = ${cards.id})`,
+        comments: sql<number>`(select count(*) from comments co where co.card_id = ${cards.id})`,
+      })
+      .from(cards)
+      .innerJoin(lists, eq(lists.id, cards.listId))
+      .leftJoin(users, eq(users.id, cards.assigneeId))
+      .where(scope)
+      .orderBy(asc(cards.position), asc(cards.id)),
+    labelsQuery,
+    membersQuery,
+  ]);
+
+  const { groupedLabels, groupedMembers } = groupCardLinks(links, memberLinks);
   return rows.map(({ card, ...counts }) => {
     const assignees = groupedMembers.get(card.id) ?? [];
-    // Preserve the actual join rows before merging legacy-only assignments.
-    const exportFields = ids === 'all' ? {
-      createdAt: card.createdAt,
-      archivedAt: card.archivedAt,
-      archived: card.archivedAt !== null,
-      cardMemberIds: assignees.map(m => m.id),
-    } : {};
-    if (
-      card.assigneeId &&
-      counts.assigneeEmail &&
-      !assignees.some((m) => m.id === card.assigneeId)
-    ) {
-      assignees.unshift({ id: card.assigneeId, email: counts.assigneeEmail });
-    }
+    mergeLegacyAssignee(card, counts.assigneeEmail, assignees);
     return {
       ...toCard(card),
-      ...exportFields,
       assigneeIds: assignees.map((m) => m.id),
       badges: {
-        total: 0,
-        done: 0,
-        comments: 0,
-        attachments: 0,
         ...counts,
         labels: groupedLabels.get(card.id) ?? [],
         assignees,

@@ -1,5 +1,5 @@
 import { readPage } from '../lib/page';
-import { boardExport, boardCards, toCard } from '../db/details';
+import { boardExport, boardCards, cardColumns, toCard } from '../db/details';
 import { Hono } from 'hono';
 import { and, asc, desc, eq, exists, isNotNull, isNull } from 'drizzle-orm';
 import {
@@ -112,14 +112,26 @@ boardRoutes.get('/boards/:id', async (c) => {
 
   // One slot per active card, or one for an empty list. A list can span pages.
   const slots = await db
-    .select({ list: lists, cardId: cards.id })
+    .select({
+      listId: lists.id,
+      listTitle: lists.title,
+      listPosition: lists.position,
+      cardId: cards.id,
+    })
     .from(lists)
     .leftJoin(cards, and(eq(cards.listId, lists.id), isNull(cards.archivedAt)))
     .where(and(eq(lists.boardId, boardId), isNull(lists.archivedAt)))
     .orderBy(asc(lists.position), asc(lists.id), asc(cards.position), asc(cards.id))
     .limit(page.limit).offset(page.offset);
   const visible = page.take(slots);
-  const listRows = [...new Map(visible.map(({ list }) => [list.id, list])).values()];
+  const listRows = [
+    ...new Map(
+      visible.map(({ listId, listTitle, listPosition }) => [
+        listId,
+        { id: listId, boardId, title: listTitle, position: listPosition },
+      ]),
+    ).values(),
+  ];
   const cardIds = visible.flatMap(({ cardId }) => cardId === null ? [] : [cardId]);
   const cardRows = await boardCards(db, boardId, cardIds);
   const cardsByList = new Map<string, Card[]>();
@@ -289,13 +301,18 @@ boardRoutes.get('/boards/:id/archived', async (c) => {
 
   const [archivedLists, archivedCards] = await db.batch([
     db
-      .select()
+      .select({
+        id: lists.id,
+        boardId: lists.boardId,
+        title: lists.title,
+        position: lists.position,
+      })
       .from(lists)
       .where(and(eq(lists.boardId, boardId), isNotNull(lists.archivedAt)))
       .orderBy(desc(lists.archivedAt), desc(lists.id))
       .limit(page.limit).offset(page.offset),
     db
-      .select({ card: cards, listTitle: lists.title })
+      .select({ card: cardColumns, listTitle: lists.title })
       .from(cards)
       .innerJoin(lists, eq(lists.id, cards.listId))
       .where(and(eq(lists.boardId, boardId), isNotNull(cards.archivedAt)))
@@ -304,12 +321,7 @@ boardRoutes.get('/boards/:id/archived', async (c) => {
   ]);
 
   const result: ArchivedItems = {
-    lists: page.take(archivedLists).map((l) => ({
-      id: l.id,
-      boardId: l.boardId,
-      title: l.title,
-      position: l.position,
-    })),
+    lists: page.take(archivedLists),
     cards: page.take(archivedCards).map(({ card, listTitle }) => ({
       ...toCard(card),
       listTitle,
