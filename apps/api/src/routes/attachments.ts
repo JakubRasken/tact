@@ -10,7 +10,7 @@ import {
   lists,
   pendingFileDeletes,
 } from '../db/schema';
-import { visibleBoard, visibleCard } from '../db/access';
+import { visibleCard, visibleCardQuery } from '../db/access';
 import { publicAttachment } from '../db/details';
 import type { Db } from '../db/client';
 import type { AppEnv } from '../env';
@@ -143,16 +143,21 @@ attachmentRoutes.post(
     }
     let inserted = false;
     try {
-      // Recheck atomically after R2 writes so concurrent uploads cannot overfill a card.
+      // Recheck visibility and the per-card cap atomically after R2 writes so
+      // concurrent uploads, archival, deletion, or member removal cannot leave
+      // unauthorized rows or orphaned R2 objects.
       const rows = await db.all(sql`
         INSERT INTO attachments (id, card_id, user_id, object_key, filename, content_type, size, created_at)
         SELECT ${id}, ${cardId}, ${user.id}, ${objectKey}, ${row.filename},
                ${row.contentType}, ${row.size}, ${row.createdAt}
         WHERE (${used}) < ${maxFilesPerCard}
+          AND EXISTS ${visibleCardQuery(db, cardId, user.id)}
         RETURNING id
       `);
       inserted = rows.length > 0;
-      if (!inserted) return cardFull(c);
+      if (!inserted) {
+        return (await visibleCard(db, cardId, user.id)) ? cardFull(c) : missing(c);
+      }
     } finally {
       if (!inserted) {
         try {
@@ -176,14 +181,33 @@ attachmentRoutes.post(
 
 async function authorizedAttachment(c: Ctx, id: string) {
   const { db, user } = await account(c);
-  const [file] = await db
-    .select()
+  const [found] = await db
+    .select({
+      file: attachments,
+      boardId: lists.boardId,
+      role: boardMembers.role,
+    })
     .from(attachments)
-    .where(eq(attachments.id, id));
-  if (!file) return;
-  const card = await visibleCard(db, file.cardId, user.id);
-  if (!card) return;
-  return { db, file, user, boardId: card.boardId };
+    .innerJoin(cards, eq(cards.id, attachments.cardId))
+    .innerJoin(lists, eq(lists.id, cards.listId))
+    .innerJoin(boards, eq(boards.id, lists.boardId))
+    .innerJoin(
+      boardMembers,
+      and(
+        eq(boardMembers.boardId, boards.id),
+        eq(boardMembers.userId, user.id),
+        isNull(boards.archivedAt),
+      ),
+    )
+    .where(
+      and(
+        eq(attachments.id, id),
+        isNull(cards.archivedAt),
+        isNull(lists.archivedAt),
+      ),
+    );
+  if (!found) return;
+  return { db, file: found.file, user, boardId: found.boardId, role: found.role };
 }
 
 attachmentRoutes.get('/attachments/:id/download', async (c) => {
@@ -247,13 +271,34 @@ attachmentRoutes.get('/attachments/:id/preview', async (c) => {
 attachmentRoutes.delete('/attachments/:id', async (c) => {
   const found = await authorizedAttachment(c, c.req.param('id'));
   if (!found) return missing(c);
-  if (found.file.userId !== found.user.id) {
-    const board = await visibleBoard(found.db, found.boardId, found.user.id);
-    if (!board) return missing(c);
-    if (board.role !== 'owner')
-      return c.json(apiError('FORBIDDEN', 'Only the uploader or a board owner can delete this attachment.'), 403);
+  if (found.file.userId !== found.user.id && found.role !== 'owner') {
+    return c.json(
+      apiError('FORBIDDEN', 'Only the uploader or a board owner can delete this attachment.'),
+      403,
+    );
   }
-  await found.db.batch([
+  const ownerCheck =
+    found.file.userId === found.user.id
+      ? undefined
+      : exists(
+          found.db
+            .select({ id: boardMembers.userId })
+            .from(boardMembers)
+            .where(
+              and(
+                eq(boardMembers.boardId, found.boardId),
+                eq(boardMembers.userId, found.user.id),
+                eq(boardMembers.role, 'owner'),
+              ),
+            ),
+        );
+  const deletable = and(
+    eq(attachments.id, found.file.id),
+    eq(attachments.cardId, found.file.cardId),
+    exists(visibleCardQuery(found.db, found.file.cardId, found.user.id)),
+    ownerCheck,
+  );
+  const [, [deleted]] = await found.db.batch([
     found.db
       .update(cards)
       .set({ coverAttachmentId: null, updatedAt: new Date().toISOString() })
@@ -261,10 +306,31 @@ attachmentRoutes.delete('/attachments/:id', async (c) => {
         and(
           eq(cards.id, found.file.cardId),
           eq(cards.coverAttachmentId, found.file.id),
+          exists(
+            found.db
+              .select({ id: attachments.id })
+              .from(attachments)
+              .where(deletable),
+          ),
         ),
       ),
-    found.db.delete(attachments).where(eq(attachments.id, found.file.id)),
+    found.db
+      .delete(attachments)
+      .where(deletable)
+      .returning({ id: attachments.id }),
   ]);
+  if (!deleted) {
+    if (
+      found.file.userId !== found.user.id &&
+      (await authorizedAttachment(c, found.file.id))
+    ) {
+      return c.json(
+        apiError('FORBIDDEN', 'Only the uploader or a board owner can delete this attachment.'),
+        403,
+      );
+    }
+    return missing(c);
+  }
   await cleanup(found.db, c.env.ATTACHMENTS);
   return c.body(null, 204);
 });
