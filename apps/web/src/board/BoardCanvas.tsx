@@ -674,7 +674,7 @@ function CardFace({
       ) : card.coverColor ? (
         <span
           className={s.coverBar}
-          style={{ background: card.coverColor }}
+          style={{ backgroundColor: card.coverColor }}
           aria-hidden="true"
         />
       ) : null}

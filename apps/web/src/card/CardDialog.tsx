@@ -433,7 +433,7 @@ export default function CardDialog({
             ) : card?.coverColor ? (
               <div
                 className={s.sheetCoverBar}
-                style={{ background: card.coverColor }}
+                style={{ backgroundColor: card.coverColor }}
                 aria-hidden="true"
               />
             ) : null}

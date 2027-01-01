@@ -77,7 +77,7 @@ export function BoardTableView({
                       {card.coverColor && (
                         <span
                           className={s.coverDot}
-                          style={{ background: card.coverColor }}
+                          style={{ backgroundColor: card.coverColor }}
                           aria-hidden="true"
                         />
                       )}
