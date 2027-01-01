@@ -758,7 +758,7 @@ Searches active cards' `title` and `description` across all active lists on all 
 - **Query parameters (`SearchQuerySchema`, non-strict):**
   - `q` (string, required) — validated with `TitleSchema` (trimmed, 1–200 chars; failure messages literally say `"Title is required."` / `"Title must be 200 characters or fewer."`). Matches literally (including `%`, `_`, `\`) with case-folding for ASCII and Czech diacritics (`áčďéěíňóřšťúůýž`).
   - `offset` (integer >= 0, optional, default `0`) — coerced from query string (`z.coerce.number().int().nonnegative().default(0)`).
-- **Pagination & ordering:** Page size is `50`, ordered by `boards.title ASC, boards.id ASC, lists.position ASC, cards.position ASC, cards.id ASC`.
+- **Pagination & ordering:** Page size is `50`, ordered by `boards.title ASC, boards.id ASC, lists.position ASC, lists.id ASC, cards.position ASC, cards.id ASC`.
 - **Response `200 OK`:** `SearchPage`:
   ```json
   {

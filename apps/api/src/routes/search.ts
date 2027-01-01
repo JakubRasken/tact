@@ -57,6 +57,7 @@ searchRoutes.get('/search', async (c) => {
       asc(boards.title),
       asc(boards.id),
       asc(lists.position),
+      asc(lists.id),
       asc(cards.position),
       asc(cards.id),
     )

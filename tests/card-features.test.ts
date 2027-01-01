@@ -2027,7 +2027,7 @@ describe('Card search, card details, and attachments', () => {
       jsonRequest('POST', { name: 'Metadata label', color: '#f87462' })));
     expect((await request(owner, path + '/labels/' + label.id, { method: 'PUT' })).status).toBe(204);
     expect((await request(owner, path + '/comments',
-      jsonRequest('POST', { body: 'Metadata comment' }))).status).toBe(201);
+      jsonRequest('POST', { body: 'Metadata comment ŘEKA' }))).status).toBe(201);
     const group = await readJson<ChecklistGroup>(await request(owner, path + '/checklists',
       jsonRequest('POST', { title: 'Metadata group' })));
     expect((await request(owner, path + '/checklist',
@@ -2046,9 +2046,59 @@ describe('Card search, card details, and attachments', () => {
     await expectMatches(' přílohy ', [accented.id]);
     await expectMatches('prilohy', [plain.id]);
     await expectMatches('metadata', []);
+    await expectMatches('řeka', []);
+    await expectMatches('reka', []);
     expect((await request(owner, path, jsonRequest('PATCH', { archived: true }))).status).toBe(204);
     await expectMatches('přílohy', []);
     await expectMatches('prilohy', [plain.id]);
+    expect((await request(owner, path + '/restore', { method: 'POST' })).status).toBe(200);
+    await expectMatches('přílohy', [accented.id]);
+  });
+
+  it('intersects board filters and clears back to active cards in list order', async () => {
+    const owner = 'owner@example.invalid';
+    const board = await createBoard(owner, 'River');
+    const path = '/api/boards/' + board.id;
+    const member = await addMember(owner, board.id, 'member@example.invalid');
+    const label = await readJson<Label>(await request(owner, path + '/labels',
+      jsonRequest('POST', { name: 'Water', color: '#f87462' })));
+    const a = await createList(owner, board.id, 'A');
+    const b = await createList(owner, board.id, 'B');
+    const [first, second] = a.id < b.id ? [a, b] : [b, a];
+    sqlite.prepare('UPDATE lists SET position = 1 WHERE board_id = ?').run(board.id);
+    const title = await createCard(owner, first.id, 'ŘEKA');
+    const description = await createCard(owner, first.id, 'Draft', 'ŘEKA');
+    const plain = await createCard(owner, first.id, 'Reka');
+    const unassigned = await createCard(owner, second.id, 'Řeka');
+    const unlabeled = await createCard(owner, second.id, 'řeka');
+    const archived = await createCard(owner, second.id, 'Řeka');
+    for (const card of [title, description, plain, unassigned, unlabeled, archived]) {
+      const url = '/api/cards/' + card.id;
+      if (card !== unlabeled) {
+        expect((await request(owner, url + '/labels/' + label.id, { method: 'PUT' })).status).toBe(204);
+      }
+      if (card !== unassigned) {
+        expect((await request(owner, url, jsonRequest('PATCH', {
+          assigneeId: member.id, dueDate: card === description ? null : '2026-01-01',
+        }))).status).toBe(200);
+      }
+    }
+    expect((await request(owner, '/api/cards/' + archived.id,
+      jsonRequest('PATCH', { archived: true }))).status).toBe(204);
+
+    const detail = await readJson<BoardDetail>(await request(owner, path));
+    const ids = (filter: typeof emptyFilter) => filterBoard(detail, filter, '2026-01-02')
+      .lists.flatMap(list => list.cards.map(card => card.id));
+    const combined = { ...emptyFilter, keyword: '  řEkA ', labelIds: [label.id], memberIds: [member.id] };
+    expect(ids(combined)).toEqual([title.id, description.id]);
+    expect(ids({ ...combined, due: 'overdue' })).toEqual([title.id]);
+    expect(ids({ ...combined, keyword: 'reka' })).toEqual([plain.id]);
+    const active = [title.id, description.id, plain.id, unassigned.id, unlabeled.id];
+    expect(ids(emptyFilter)).toEqual(active);
+    expect(ids({ ...emptyFilter, keyword: '   ' })).toEqual(active);
+
+    const page = await readJson<SearchPage>(await request(owner, '/api/search?q=' + encodeURIComponent('řeka')));
+    expect(page.results.map(card => card.id)).toEqual(ids({ ...emptyFilter, keyword: 'řeka' }));
   });
 
   it('searches across accessible boards, paginates results, and validates queries', async () => {
