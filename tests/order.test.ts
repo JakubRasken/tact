@@ -45,6 +45,11 @@ describe('positionBetween', () => {
     expect(positionBetween(Number.MAX_VALUE, null)).toBe(Number.MAX_VALUE);
     expect(needsRebalance(Number.MAX_VALUE, null)).toBe(true);
   });
+
+  it('avoids Infinity overflow between extreme opposite-sign positions', () => {
+    expect(positionBetween(-1e308, 1e308)).toBe(0);
+    expect(needsRebalance(-1e308, 1e308)).toBe(false);
+  });
 });
 
 describe('needsRebalance', () => {
@@ -223,5 +228,68 @@ describe('computePlacement', () => {
     expect(() => computePlacement([sibling('a', Number.MAX_VALUE)], 1)).toThrow(
       RangeError,
     );
+  });
+
+  it('rebalances near the 2^63 fixed-step precision limit without throwing', () => {
+    const siblings = [sibling('a', 2 ** 63), sibling('b', 2 ** 63 + 2048)];
+    const placement = computePlacement(siblings, 1);
+
+    expect(Number.isFinite(placement.position)).toBe(true);
+    expect(placement.position).toBeGreaterThan(siblings[0].position);
+    expect(placement.rebalanced).toHaveLength(1);
+    expect(placement.rebalanced[0].id).toBe('b');
+    expect(Number.isFinite(placement.rebalanced[0].position)).toBe(true);
+    expect(placement.rebalanced[0].position).toBeGreaterThan(
+      placement.position,
+    );
+  });
+
+  it('keeps strict total order across 70 repeated inserts between the same pair', () => {
+    let ordered: Sibling[] = [sibling('left', 1024), sibling('right', 2048)];
+    const expectedIds = ['left', 'right'];
+    let rebalances = 0;
+
+    for (let i = 0; i < 70; i++) {
+      const id = `n${i}`;
+      const plan = planInsertion(ordered, 'left', ordered[1].id);
+      expect(plan).toEqual({ ok: true, insertIndex: 1 });
+      if (!plan.ok) throw new Error('Expected valid insertion plan');
+
+      const placement = computePlacement(ordered, plan.insertIndex);
+      if (placement.rebalanced.length > 0) rebalances++;
+
+      const updates = new Map(
+        placement.rebalanced.map((row) => [row.id, row.position]),
+      );
+      ordered = [
+        ...ordered.map((row) => ({
+          id: row.id,
+          position: updates.get(row.id) ?? row.position,
+        })),
+        { id, position: placement.position },
+      ].sort((a, b) =>
+        a.position !== b.position
+          ? a.position - b.position
+          : a.id < b.id
+            ? -1
+            : a.id > b.id
+              ? 1
+              : 0,
+      );
+      expectedIds.splice(1, 0, id);
+
+      expect(ordered.map((row) => row.id)).toEqual(expectedIds);
+      expect(new Set(ordered.map((row) => row.position)).size).toBe(
+        ordered.length,
+      );
+      for (let j = 0; j < ordered.length; j++) {
+        expect(Number.isFinite(ordered[j].position)).toBe(true);
+        if (j > 0) {
+          expect(ordered[j].position).toBeGreaterThan(ordered[j - 1].position);
+        }
+      }
+    }
+
+    expect(rebalances).toBeGreaterThan(0);
   });
 });

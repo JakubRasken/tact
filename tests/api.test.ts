@@ -87,6 +87,7 @@ function assertD1Limits(sql: string, params: readonly SqlValue[]) {
 
 // Run a second real request after the first move planned its placement, before UPDATE RETURNING.
 let beforeCardUpdate: (() => Promise<void>) | undefined;
+let beforeListUpdate: (() => Promise<void>) | undefined;
 
 class TestD1Statement {
   constructor(
@@ -121,6 +122,11 @@ class TestD1Statement {
     if (beforeCardUpdate && /^\s*update "cards"/i.test(this.sql)) {
       const interleave = beforeCardUpdate;
       beforeCardUpdate = undefined;
+      await interleave();
+    }
+    if (beforeListUpdate && /^\s*update "lists"/i.test(this.sql)) {
+      const interleave = beforeListUpdate;
+      beforeListUpdate = undefined;
       await interleave();
     }
     const statement = this.sqlite.prepare(this.sql);
@@ -380,6 +386,7 @@ describe('Tact API', () => {
 
   afterEach(() => {
     beforeCardUpdate = undefined;
+    beforeListUpdate = undefined;
     sqlite.close();
   });
 
@@ -1848,6 +1855,417 @@ describe('Tact API', () => {
         await check(rows);
       }
     });
+
+    it('rejects a move when a neighbor moves away or another card enters the gap at another position', async () => {
+      const { source, target, a, b, c, d, check } = await fixture();
+      // Move c out of source first so source is [a, b, d] and target is [c].
+      expect((await move(owner, c, target, null, null)).status).toBe(200);
+      await check([a, b, d], [c]);
+
+      // Case 1: another card enters (a, b) at 1280 while 1536 is vacated before owner's UPDATE runs.
+      const x = await createCard(peer, target.id, 'X');
+      beforeCardUpdate = async () => {
+        expect((await move(peer, c, source, a, b)).status).toBe(200);
+        expect((await move(peer, x, source, a, c)).status).toBe(200);
+        expect((await move(peer, c, target, null, null)).status).toBe(200);
+      };
+      expect((await move(owner, d, source, a, b)).status).toBe(409);
+      await check([a, x, b, d], [c]);
+
+      // Case 2: next neighbor b moves away before owner's UPDATE runs.
+      beforeCardUpdate = async () => {
+        expect((await move(peer, b, target, c, null)).status).toBe(200);
+      };
+      expect((await move(owner, d, source, x, b)).status).toBe(409);
+      await check([a, x, d], [c, b]);
+
+      // Refreshed retry succeeds and maintains a strict total order.
+      expect((await move(owner, d, source, a, x)).status).toBe(200);
+      await check([a, d, x], [c, b]);
+    });
+
+    it('rejects a cross-list move when the target list is archived mid-request', async () => {
+      const { source, target, a, b, c, d } = await fixture();
+      beforeCardUpdate = async () => {
+        const res = await request(
+          peer,
+          `/api/lists/${target.id}`,
+          jsonRequest('PATCH', { archived: true }),
+        );
+        expect(res.status).toBe(204);
+      };
+      expect((await move(owner, d, target, null, null)).status).toBe(409);
+      const row = sqlite.prepare('SELECT list_id, archived_at FROM cards WHERE id = ?').get(d.id);
+      expect(row).toEqual({ list_id: source.id, archived_at: null });
+      const activeIds = sqlite
+        .prepare('SELECT id FROM cards WHERE list_id = ? AND archived_at IS NULL ORDER BY position, id')
+        .all(source.id)
+        .map((r) => r.id);
+      expect(activeIds).toEqual([a.id, b.id, c.id, d.id]);
+    });
+
+    it('advances card updatedAt monotonically during a rebalance move', async () => {
+      vi.useFakeTimers({ toFake: ['Date'] });
+      try {
+        const { source, a, b, c } = await fixture();
+        const edited = await request(
+          owner,
+          `/api/cards/${c.id}`,
+          jsonRequest('PATCH', { title: 'Edited' }),
+        );
+        expect(edited.status).toBe(200);
+        const { updatedAt: beforeMove } = await readJson<CardBody>(edited);
+
+        // Force a rebalance move between a and b in the same wall-clock millisecond.
+        sqlite.prepare('UPDATE cards SET position = ? WHERE id = ?').run(1, a.id);
+        sqlite.prepare('UPDATE cards SET position = ? WHERE id = ?').run(1 + Number.EPSILON, b.id);
+
+        const movedRes = await move(owner, c, source, a, b);
+        expect(movedRes.status).toBe(200);
+        const moved = await readJson<CardBody>(movedRes);
+        expect(moved.updatedAt > beforeMove).toBe(true);
+
+        const stale = await request(
+          owner,
+          `/api/cards/${c.id}`,
+          jsonRequest('PATCH', { title: 'Stale', expectedUpdatedAt: beforeMove }),
+        );
+        expect(stale.status).toBe(409);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+  });
+
+  it('keeps interleaved list moves in a strict total order with no duplicates', async () => {
+    const owner = 'owner@example.invalid';
+    const peer = 'peer@example.invalid';
+    const board = await createBoard(owner, 'List Races');
+    await addMember(owner, board.id, peer);
+    const l1 = await createList(owner, board.id, 'L1');
+    const l2 = await createList(owner, board.id, 'L2');
+    const l3 = await createList(owner, board.id, 'L3');
+    const l4 = await createList(owner, board.id, 'L4');
+    const moveList = (user: string, list: ListBody, prev: ListBody | null, next: ListBody | null) =>
+      request(user, `/api/lists/${list.id}/move`, jsonRequest('PATCH', {
+        previousListId: prev?.id ?? null,
+        nextListId: next?.id ?? null,
+      }));
+    const checkLists = async (expected: ListBody[]) => {
+      const { lists } = await readJson<{ lists: ListBody[] }>(
+        await request(owner, `/api/boards/${board.id}`),
+      );
+      expect(lists.map((l) => l.id)).toEqual(expected.map((l) => l.id));
+      expect(new Set(lists.map((l) => l.position)).size).toBe(lists.length);
+      for (let i = 1; i < lists.length; i++) {
+        expect(lists[i].position).toBeGreaterThan(lists[i - 1].position);
+      }
+    };
+
+    beforeListUpdate = async () => {
+      expect((await moveList(peer, l3, l1, l2)).status).toBe(200);
+    };
+    expect((await moveList(owner, l4, l1, l2)).status).toBe(409);
+    await checkLists([l1, l3, l2, l4]);
+
+    // Neighbor l2 moves away before owner's UPDATE runs.
+    beforeListUpdate = async () => {
+      expect((await moveList(peer, l2, l4, null)).status).toBe(200);
+    };
+    expect((await moveList(owner, l4, l3, l2)).status).toBe(409);
+    await checkLists([l1, l3, l4, l2]);
+
+    // Refreshed retry succeeds cleanly.
+    expect((await moveList(owner, l4, l1, l3)).status).toBe(200);
+    await checkLists([l1, l4, l3, l2]);
+  });
+
+  it('keeps strict total order across 60 repeated distinct card inserts between the same pair', async () => {
+    const owner = 'owner@example.invalid';
+    const board = await createBoard(owner, 'Dense Pair');
+    const list = await createList(owner, board.id, 'Column');
+    const left = await createCard(owner, list.id, 'Left Anchor');
+    const right = await createCard(owner, list.id, 'Right Anchor');
+    let nextId = right.id;
+    const expectedIds = [left.id, right.id];
+
+    for (let i = 0; i < 60; i++) {
+      const fresh = await createCard(owner, list.id, `Inserted ${i}`);
+      const moved = await request(
+        owner,
+        `/api/cards/${fresh.id}/move`,
+        jsonRequest('PATCH', {
+          listId: list.id,
+          previousCardId: left.id,
+          nextCardId: nextId,
+        }),
+      );
+      expect(moved.status).toBe(200);
+      nextId = fresh.id;
+      expectedIds.splice(1, 0, fresh.id);
+    }
+
+    const { lists } = await readJson<{ lists: Array<ListBody & { cards: CardBody[] }> }>(
+      await request(owner, `/api/boards/${board.id}`),
+    );
+    const ordered = lists[0].cards;
+    expect(ordered.map((c) => c.id)).toEqual(expectedIds);
+    expect(new Set(ordered.map((c) => c.position)).size).toBe(ordered.length);
+    for (let i = 0; i < ordered.length; i++) {
+      expect(Number.isFinite(ordered[i].position)).toBe(true);
+      if (i > 0) expect(ordered[i].position).toBeGreaterThan(ordered[i - 1].position);
+    }
+  });
+
+  it('avoids collisions near the 2^63 float step limit across moves, copies, move-cards, and restores', async () => {
+    const owner = 'owner@example.invalid';
+    const board = await createBoard(owner, 'Extreme Precision');
+    const source = await createList(owner, board.id, 'Source');
+    const target = await createList(owner, board.id, 'Target');
+    const a = await createCard(owner, target.id, 'A');
+    const b = await createCard(owner, target.id, 'B');
+    const c = await createCard(owner, target.id, 'C');
+    const s1 = await createCard(owner, source.id, 'S1');
+    const s2 = await createCard(owner, source.id, 'S2');
+
+    // Rebalancing between two neighbors 1 ULP apart at 2^63 must succeed without duplicates.
+    sqlite.prepare('UPDATE cards SET position = ? WHERE id = ?').run(2 ** 63, a.id);
+    sqlite.prepare('UPDATE cards SET position = ? WHERE id = ?').run(2 ** 63 + 2048, b.id);
+    expect(
+      (await request(owner, `/api/cards/${c.id}/move`, jsonRequest('PATCH', {
+        listId: target.id, previousCardId: a.id, nextCardId: b.id,
+      }))).status,
+    ).toBe(200);
+
+    // Card copy, move-cards, and colliding restore past 2^63 must all produce distinct positions.
+    const copiedCardRes = await request(owner, `/api/cards/${a.id}/copy`, jsonRequest('POST', {}));
+    expect(copiedCardRes.status).toBe(201);
+    expect(
+      (await request(owner, `/api/lists/${source.id}/move-cards`, jsonRequest('POST', {
+        targetListId: target.id,
+      }))).status,
+    ).toBe(204);
+
+    // Archive a card, force a collision at its archived position, and restore it near 2^63.
+    expect((await request(owner, `/api/cards/${s1.id}`, jsonRequest('PATCH', { archived: true }))).status).toBe(204);
+    sqlite.prepare('UPDATE cards SET position = (SELECT position FROM cards WHERE id = ?) WHERE id = ?')
+      .run(s1.id, s2.id);
+    expect((await request(owner, `/api/cards/${s1.id}/restore`, { method: 'POST' })).status).toBe(200);
+
+    // List copy and colliding list restore near 2^63 must also produce distinct list positions.
+    sqlite.prepare('UPDATE lists SET position = ? WHERE id = ?').run(2 ** 63, target.id);
+    expect((await request(owner, `/api/lists/${target.id}/copy`, jsonRequest('POST', {}))).status).toBe(201);
+    expect((await request(owner, `/api/lists/${source.id}`, jsonRequest('PATCH', { archived: true }))).status).toBe(204);
+    sqlite.prepare('UPDATE lists SET position = ? WHERE id = ?').run(2 ** 63, source.id);
+    expect((await request(owner, `/api/lists/${source.id}/restore`, { method: 'POST' })).status).toBe(200);
+
+    const { lists } = await readJson<{ lists: Array<ListBody & { cards: CardBody[] }> }>(
+      await request(owner, `/api/boards/${board.id}`),
+    );
+    expect(new Set(lists.map((l) => l.position)).size).toBe(lists.length);
+    for (let i = 1; i < lists.length; i++) {
+      expect(lists[i].position).toBeGreaterThan(lists[i - 1].position);
+    }
+    const targetCards = lists.find((l) => l.id === target.id)!.cards;
+    expect(targetCards).toHaveLength(6);
+    expect(new Set(targetCards.map((card) => card.position)).size).toBe(targetCards.length);
+    for (let i = 1; i < targetCards.length; i++) {
+      expect(targetCards[i].position).toBeGreaterThan(targetCards[i - 1].position);
+    }
+  });
+
+  it('breaks tied list positions deterministically in search and tied card sort keys in list sort', async () => {
+    const owner = 'owner@example.invalid';
+    const board = await createBoard(owner, 'Deterministic Ties');
+    const now = new Date().toISOString();
+    sqlite.prepare(
+      `INSERT INTO lists (id, board_id, title, position, created_at, updated_at)
+       VALUES ('list-z', ?, 'Z List', 1024, ?, ?),
+              ('list-a', ?, 'A List', 1024, ?, ?)`,
+    ).run(board.id, now, now, board.id, now, now);
+    sqlite.prepare(
+      `INSERT INTO cards (id, list_id, title, description, position, created_at, updated_at, due_date)
+       VALUES ('card-z', 'list-z', 'TieNeedle', '', 10, ?, ?, '2026-06-01'),
+              ('card-a', 'list-a', 'TieNeedle', '', 5000, ?, ?, '2026-06-01')`,
+    ).run(now, now, now, now);
+
+    const boardData = await readJson<{ lists: Array<ListBody & { cards: CardBody[] }> }>(
+      await request(owner, `/api/boards/${board.id}`),
+    );
+    const boardOrder = boardData.lists.flatMap((l) => l.cards.map((c) => c.id));
+    expect(boardOrder).toEqual(['card-a', 'card-z']);
+
+    const searchData = await readJson<SearchBody>(
+      await request(owner, '/api/search?q=TieNeedle'),
+    );
+    expect(searchData.results.map((r) => r.id)).toEqual(boardOrder);
+
+    // Deterministic tie-breaking in POST /lists/:id/sort across tied dueDate, title, and createdAt.
+    const sortList = await createList(owner, board.id, 'Sortable');
+    sqlite.prepare(
+      `INSERT INTO cards (id, list_id, title, description, position, created_at, updated_at, due_date)
+       VALUES ('c-2', ?, 'Same', '', 1024, '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z', '2026-05-01'),
+              ('c-1', ?, 'same', '', 1024, '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z', '2026-05-01'),
+              ('c-3', ?, 'Undated B', '', 2048, '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z', NULL),
+              ('c-0', ?, 'Undated A', '', 2048, '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z', NULL)`,
+    ).run(sortList.id, sortList.id, sortList.id, sortList.id);
+
+    expect(
+      (await request(owner, `/api/lists/${sortList.id}/sort`, jsonRequest('POST', { by: 'dueDate' }))).status,
+    ).toBe(204);
+    let afterSort = (await readJson<{ lists: Array<ListBody & { cards: CardBody[] }> }>(
+      await request(owner, `/api/boards/${board.id}`),
+    )).lists.find((l) => l.id === sortList.id)!.cards;
+    expect(afterSort.map((c) => c.id)).toEqual(['c-1', 'c-2', 'c-0', 'c-3']);
+    expect(afterSort.map((c) => c.position)).toEqual([1024, 2048, 3072, 4096]);
+
+    expect(
+      (await request(owner, `/api/lists/${sortList.id}/sort`, jsonRequest('POST', { by: 'newest' }))).status,
+    ).toBe(204);
+    afterSort = (await readJson<{ lists: Array<ListBody & { cards: CardBody[] }> }>(
+      await request(owner, `/api/boards/${board.id}`),
+    )).lists.find((l) => l.id === sortList.id)!.cards;
+    expect(afterSort.map((c) => c.id)).toEqual(['c-1', 'c-2', 'c-0', 'c-3']);
+    expect(new Set(afterSort.map((c) => c.position)).size).toBe(4);
+
+    // Force a fresh position tie before sorting case-insensitively by title.
+    sqlite.prepare('UPDATE cards SET position = 1024 WHERE list_id = ?').run(sortList.id);
+    expect(
+      (await request(owner, `/api/lists/${sortList.id}/sort`, jsonRequest('POST', { by: 'title' }))).status,
+    ).toBe(204);
+    afterSort = (await readJson<{ lists: Array<ListBody & { cards: CardBody[] }> }>(
+      await request(owner, `/api/boards/${board.id}`),
+    )).lists.find((l) => l.id === sortList.id)!.cards;
+    expect(afterSort.map((c) => c.id)).toEqual(['c-1', 'c-2', 'c-0', 'c-3']);
+    expect(afterSort.map((c) => c.position)).toEqual([1024, 2048, 3072, 4096]);
+  });
+
+  it('preserves visible list and card order across board archive/restore, export, and Trello import', async () => {
+    const owner = 'owner@example.invalid';
+    const board = await createBoard(owner, 'Round Trip');
+    const l1 = await createList(owner, board.id, 'Backlog');
+    const l2 = await createList(owner, board.id, 'In Progress');
+    const l3 = await createList(owner, board.id, 'Done');
+    const c1 = await createCard(owner, l1.id, 'First');
+    const c2 = await createCard(owner, l1.id, 'Second');
+    const c3 = await createCard(owner, l1.id, 'Third');
+    const c4 = await createCard(owner, l2.id, 'Active');
+
+    // Reorder lists and cards to exercise fractional positions before archive/restore and export.
+    expect(
+      (await request(owner, `/api/lists/${l3.id}/move`, jsonRequest('PATCH', {
+        previousListId: null, nextListId: l1.id,
+      }))).status,
+    ).toBe(200);
+    expect(
+      (await request(owner, `/api/cards/${c3.id}/move`, jsonRequest('PATCH', {
+        listId: l1.id, previousCardId: c1.id, nextCardId: c2.id,
+      }))).status,
+    ).toBe(200);
+    expect(
+      (await request(owner, `/api/cards/${c4.id}/move`, jsonRequest('PATCH', {
+        listId: l3.id, previousCardId: null, nextCardId: null,
+      }))).status,
+    ).toBe(200);
+
+    type VisibleState = { lists: Array<{ id: string; position: number; cards: Array<{ id: string; position: number }> }> };
+    const snapshot = (data: VisibleState) =>
+      data.lists.map((l) => ({ id: l.id, cards: l.cards.map((c) => c.id) }));
+
+    const beforeBoard = await readJson<VisibleState>(await request(owner, `/api/boards/${board.id}`));
+    const beforeExport = await readJson<VisibleState>(await request(owner, `/api/boards/${board.id}/export`));
+    expect(snapshot(beforeBoard)).toEqual([
+      { id: l3.id, cards: [c4.id] },
+      { id: l1.id, cards: [c1.id, c3.id, c2.id] },
+      { id: l2.id, cards: [] },
+    ]);
+    expect(snapshot(beforeExport)).toEqual(snapshot(beforeBoard));
+
+    // Archive and restore the entire board -> visible order and strict positions are preserved.
+    expect((await request(owner, `/api/boards/${board.id}`, jsonRequest('PATCH', { archived: true }))).status).toBe(204);
+    expect((await request(owner, `/api/boards/${board.id}/restore`, { method: 'POST' })).status).toBe(200);
+
+    const afterBoard = await readJson<VisibleState>(await request(owner, `/api/boards/${board.id}`));
+    const afterExport = await readJson<VisibleState>(await request(owner, `/api/boards/${board.id}/export`));
+    expect(snapshot(afterBoard)).toEqual(snapshot(beforeBoard));
+    expect(snapshot(afterExport)).toEqual(snapshot(beforeBoard));
+    expect(new Set(afterBoard.lists.map((l) => l.position)).size).toBe(3);
+
+    // Bulk archive all cards in l1 and restore in reverse order -> original order is preserved.
+    expect((await request(owner, `/api/lists/${l1.id}/archive-cards`, { method: 'POST' })).status).toBe(204);
+    for (const id of [c2.id, c3.id, c1.id]) {
+      expect((await request(owner, `/api/cards/${id}/restore`, { method: 'POST' })).status).toBe(200);
+    }
+    const afterCardRestores = await readJson<VisibleState>(await request(owner, `/api/boards/${board.id}`));
+    const l1Cards = afterCardRestores.lists.find((l) => l.id === l1.id)!.cards;
+    expect(l1Cards.map((c) => c.id)).toEqual([c1.id, c3.id, c2.id]);
+    expect(new Set(l1Cards.map((c) => c.position)).size).toBe(3);
+
+    // Trello import with unsorted/negative/fractional pos values preserves visible order and allows clean follow-up moves.
+    const importRes = await request(owner, '/api/imports/trello', jsonRequest('POST', {
+      id: 'order-roundtrip',
+      name: 'Imported Order',
+      lists: [
+        { id: 't-l3', name: 'Third', pos: 300.5 },
+        { id: 't-l1', name: 'First', pos: -10.25 },
+        { id: 't-l2', name: 'Second', pos: 0.5 },
+        { id: 't-closed', name: 'Archived List', pos: 50, closed: true },
+      ],
+      cards: [
+        { id: 't-c3', name: 'C3', idList: 't-l1', pos: 100.75 },
+        { id: 't-c1', name: 'C1', idList: 't-l1', pos: -5 },
+        { id: 't-c2', name: 'C2', idList: 't-l1', pos: 12.125 },
+        { id: 't-c4', name: 'C4', idList: 't-l2', pos: 2 },
+        { id: 't-c0', name: 'C0', idList: 't-l2', pos: 1 },
+      ],
+      checklists: [
+        {
+          id: 't-g2', name: 'Second Group', idCard: 't-c1', pos: 20,
+          checkItems: [
+            { id: 't-i2', name: 'Step 2', pos: 20, state: 'incomplete' },
+            { id: 't-i1', name: 'Step 1', pos: 10, state: 'complete' },
+          ],
+        },
+        {
+          id: 't-g1', name: 'First Group', idCard: 't-c1', pos: 10,
+          checkItems: [],
+        },
+      ],
+    }));
+    expect(importRes.status).toBe(201);
+    const { id: importedId } = await readJson<{ id: string }>(importRes);
+
+    const importedBoard = await readJson<{
+      lists: Array<ListBody & { cards: CardBody[] }>;
+    }>(await request(owner, `/api/boards/${importedId}`));
+    expect(importedBoard.lists.map((l) => l.title)).toEqual(['First', 'Second', 'Third']);
+    expect(importedBoard.lists[0].cards.map((c) => c.title)).toEqual(['C1', 'C2', 'C3']);
+    expect(importedBoard.lists[1].cards.map((c) => c.title)).toEqual(['C0', 'C4']);
+
+    const importedExport = await readJson<{
+      lists: Array<{ title: string; archived: boolean; cards: Array<{ title: string; checklists: Array<{ title: string }>; checklist: Array<{ title: string }> }> }>;
+    }>(await request(owner, `/api/boards/${importedId}/export`));
+    expect(importedExport.lists.map((l) => l.title)).toEqual(['First', 'Second', 'Archived List', 'Third']);
+    expect(importedExport.lists[0].cards[0].checklists.map((g) => g.title)).toEqual(['First Group', 'Second Group']);
+    expect(importedExport.lists[0].cards[0].checklist.map((item) => item.title)).toEqual(['Step 1', 'Step 2']);
+
+    // Follow-up move on the imported board preserves strict order with no duplicates.
+    const [impL1] = importedBoard.lists;
+    const [impC1, impC2, impC3] = impL1.cards;
+    expect(
+      (await request(owner, `/api/cards/${impC3.id}/move`, jsonRequest('PATCH', {
+        listId: impL1.id, previousCardId: impC1.id, nextCardId: impC2.id,
+      }))).status,
+    ).toBe(200);
+    const afterImpMove = await readJson<{ lists: Array<ListBody & { cards: CardBody[] }> }>(
+      await request(owner, `/api/boards/${importedId}`),
+    );
+    const impCards = afterImpMove.lists[0].cards;
+    expect(impCards.map((c) => c.title)).toEqual(['C1', 'C3', 'C2']);
+    expect(new Set(impCards.map((c) => c.position)).size).toBe(3);
+    for (let i = 1; i < impCards.length; i++) {
+      expect(impCards[i].position).toBeGreaterThan(impCards[i - 1].position);
+    }
   });
 
   it.each(['cards', 'lists'] as const)('appends %s past the fixed-step precision limit', async kind => {
