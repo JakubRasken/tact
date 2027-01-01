@@ -12,7 +12,8 @@ export function positionBetween(
     return Math.min(Number.MAX_VALUE, tail + Math.abs(tail) * Number.EPSILON);
   }
   if (previous === null) return next > 0 ? next / 2 : next - POSITION_STEP;
-  return previous + (next - previous) / 2;
+  const midpoint = previous + (next - previous) / 2;
+  return Number.isFinite(midpoint) ? midpoint : previous / 2 + next / 2;
 }
 
 export function needsRebalance(
