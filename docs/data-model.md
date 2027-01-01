@@ -490,7 +490,7 @@ Tact uses two distinct positioning schemes:
 
 ### 4.5 Search & Cloudflare D1 Limits
 
-- **Search (`GET /api/search`, `apps/api/src/routes/search.ts`):** Searches `cards.title` and `cards.description` across the caller's active boards/lists/cards (`pageSize = 50`, offset pagination with `limit(51)` to compute `nextOffset`). Uses `instr(lower(...), lower(?)) > 0` instead of `LIKE` so `%`, `_`, and `\` match literally and queries never hit D1's 50-byte `LIKE`/`GLOB` pattern limit (`tests/api.test.ts`). Explicitly folds case for the 14 Czech diacritic letters (`áčďéěíňóřšťúůýž`) while preserving diacritics.
+- **Search (`GET /api/search`, `apps/api/src/routes/search.ts`):** Searches `cards.title` and `cards.description` across the caller's active boards/lists/cards (`pageSize = 50`, offset pagination with `limit(51)` to compute `nextOffset`). Uses `instr(lower(...), lower(?)) > 0` instead of `LIKE` so `%`, `_`, and `\` match literally and queries never hit D1's 50-byte `LIKE`/`GLOB` pattern limit (`tests/api.test.ts`). Folds both cases of `áčďéěíňóřšťúůýž` to ASCII base letters.
 - **D1 100 bound-parameter limit:** Multi-row inserts in `POST /api/cards/:id/copy` (`cards.ts`) and `POST /api/lists/:id/copy` (`lists.ts`) are chunked via `chunk()` (`apps/api/src/lib/chunk.ts`: 7 cards, 45 labels/members, 24 checklists, 16 items per statement). `applyRebalance()` (`apps/api/src/lib/order.ts`) binds plans/snapshots as JSON strings parsed by `json_each(?)`. `cleanup()` (`apps/api/src/routes/attachments.ts`) drains `pending_file_deletes` in batches of 80 (`inArray`).
 
 ### 4.6 Summary Matrix: DB-Enforced vs Application-Only Invariants

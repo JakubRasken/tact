@@ -2469,7 +2469,7 @@ describe('Tact API', () => {
     expect(firstCopiedDetail.checklist.map((item) => item.title)).toEqual(['Subtask 1']);
   });
 
-  it('matches Czech case in titles and descriptions while preserving accents and literal punctuation', async () => {
+  it('matches Czech case in titles and descriptions with or without accents and keeps punctuation literal', async () => {
     const owner = 'owner@example.invalid';
     const board = await createBoard(owner, 'Search');
     const list = await createList(owner, board.id, 'Backlog');
@@ -2487,7 +2487,7 @@ describe('Tact API', () => {
     };
     expect(await search('  příliš [.*]+?  ')).toEqual([card.id]);
     expect(await search('ŽLUŤOUČKÝ KŮŇ')).toEqual([card.id]);
-    expect(await search('prilis')).toEqual([]);
+    expect(await search('prilis')).toEqual([card.id]);
     expect(await search('PŘÍLIŠ .*')).toEqual([]);
   });
 
@@ -2498,7 +2498,7 @@ describe('Tact API', () => {
     }
   });
 
-  it('folds Czech case at the trimmed search limit and keeps plain spellings distinct', async () => {
+  it('folds Czech case at the trimmed search limit and matches plain spellings', async () => {
     const owner = 'owner@example.invalid';
     const board = await createBoard(owner, 'Search');
     const list = await createList(owner, board.id, 'Backlog');
@@ -2512,7 +2512,7 @@ describe('Tact API', () => {
     };
 
     expect((await search(`  ${keyword}  `)).results.map(r => r.id)).toEqual([accented.id]);
-    expect((await search('acDeEiNorStUuyZ')).results.map(r => r.id)).toEqual([plain.id]);
+    expect((await search('acDeEiNorStUuyZ')).results.map(r => r.id)).toEqual([accented.id, plain.id]);
     expect(await search('nenalezeno')).toEqual({ results: [], nextOffset: null });
   });
 

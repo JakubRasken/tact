@@ -108,7 +108,7 @@ describe('matchesFilter - keyword, labels, and members', () => {
     const filter = withFilter({ keyword: ' řešení [.*]+? ', labelIds: ['bug'] });
     expect(matchesFilter(card, filter)).toBe(true);
     expect(matchesFilter(card, { ...filter, labelIds: ['other'] })).toBe(false);
-    expect(matchesFilter(card, { ...filter, keyword: 'reseni' })).toBe(false);
+    expect(matchesFilter(card, { ...filter, keyword: 'reseni' })).toBe(true);
   });
 
   it('combines Czech description search with labels, assignees and due dates', () => {
@@ -119,16 +119,16 @@ describe('matchesFilter - keyword, labels, and members', () => {
       dueDate: '2026-04-04',
     });
     const filter = withFilter({
-      keyword: ' příLiŠ ŽluŤouČký KŮŇ ',
-      labelIds: ['bug'],
-      memberIds: ['u2'],
+      keyword: ' prilis zlutoucky kun ',
+      labelIds: ['other', 'bug'],
+      memberIds: ['u3', 'u2'],
       due: 'dueSoon',
     });
     const matches = (changes: Partial<BoardFilter>) =>
       matchesFilter(card, { ...filter, ...changes }, '2026-04-01');
 
     expect(matches({})).toBe(true);
-    expect(matches({ keyword: 'PrIlIs' })).toBe(false);
+    expect(matches({ keyword: 'PrIlIs' })).toBe(true);
     expect(matches({ labelIds: ['other'] })).toBe(false);
     expect(matches({ memberIds: ['u3'] })).toBe(false);
     expect(matches({ due: 'overdue' })).toBe(false);
@@ -139,7 +139,7 @@ describe('matchesFilter - keyword, labels, and members', () => {
     const prefix = 'ř'.repeat(5000);
     const card = makeCard({ description: prefix.toUpperCase() + 'Prilis' });
     expect(matchesFilter(card, withFilter({ keyword: prefix + 'pRiLiS' }))).toBe(true);
-    expect(matchesFilter(card, withFilter({ keyword: prefix + 'příliš' }))).toBe(false);
+    expect(matchesFilter(card, withFilter({ keyword: prefix + 'přílišx' }))).toBe(false);
   });
 
   it('matches trimmed keywords case-insensitively in title or description', () => {
