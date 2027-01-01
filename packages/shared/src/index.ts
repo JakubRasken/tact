@@ -307,3 +307,39 @@ export const CopyCardInputSchema = z
 export * from './positioning';
 export * from './dueDates';
 export { OverviewSchema, type Overview } from './agents';
+
+export type TrelloImportSummary = {
+  imported: {
+    lists: number;
+    archivedLists: number;
+    cards: number;
+    archivedCards: number;
+    labels: number;
+    checklists: number;
+    checklistItems: number;
+    comments: number;
+    urlAttachments: number;
+  };
+  omitted: {
+    members: number;
+    cardAssignments: number;
+    uploadedAttachments: number;
+    urlAttachments: number;
+    coverImages: number;
+    customFields: number;
+    customFieldValues: number;
+    checklistItemDueDates: number;
+    checklistItemAssignees: number;
+    orphanedComments: number;
+    truncatedComments: number;
+    activityActions: number;
+  };
+};
+
+export type TrelloImportResult = {
+  id: string;
+  archived: boolean;
+  created: boolean;
+  summary?: TrelloImportSummary;
+  warnings?: string[];
+};

@@ -92,6 +92,7 @@ Defined `ApiErrorCode` values (`apps/api/src/errors.ts`):
 | | `GET /api/me` | Authenticated | `200` |
 | **Boards** | `GET /api/boards` | Authenticated | `200` |
 | | `POST /api/boards` | Authenticated | `201` |
+| | `POST /api/imports/trello` | Authenticated | `201` / `200` |
 | | `GET /api/boards/:id` | Active board member | `200` |
 | | `PATCH /api/boards/:id` | Active board owner | `200` / `204` |
 | | `PATCH /api/boards/:id/star` | Active board member | `200` |
@@ -260,6 +261,61 @@ Creates a new board and atomically adds the caller as `'owner'`.
   }
   ```
 - **Errors:** `400 VALIDATION_ERROR`, `401 UNAUTHORIZED`, `415 VALIDATION_ERROR`.
+
+### `POST /api/imports/trello`
+
+Imports a single Trello board JSON export into a new Tact board owned by the caller. Implemented in `apps/api/src/routes/trello.ts`.
+
+- **Auth:** Any authenticated user.
+- **Request limits:** Requires `Content-Type: application/json`, body capped at `8 MiB` (`8,388,608` bytes; returns `413 VALIDATION_ERROR` `"Trello export exceeds 8 MiB."` if exceeded). Does not apply the standard 100-item array cap.
+- **Idempotency:** Board ID is deterministically derived from `['trello', user.id, trelloBoard.id]` (`trello-<sha256>`). Repeat imports for the same account and Trello board ID return `200 OK` `{ "id": "trello-...", "archived": false, "created": false }` without modifying the existing board.
+- **Mapping:**
+  - **Board / lists / cards:** Preserves `closed` archive states (`archived_at`), `board.starred`, `board.desc`, `card.desc`, `card.start` (`startDate`, UTC calendar day), `card.due` (`dueDate`, UTC calendar day), `card.dueComplete` (`completed`), and `card.cover.color` (`coverColor`). Sorts lists and per-list cards by Trello `pos` and assigns `1024`-step Tact positions (`POSITION_STEP`).
+  - **Labels:** Preserves all distinct Trello label IDs (including duplicate label names) from `board.labels` and inline `card.labels`; normalizes `_light`/`_dark` shades to Trello base hex colors and falls back to `#6b778c` for colorless/unrecognized values (unnamed labels fall back to trimmed color name or `'Unlabeled'`).
+  - **Checklists:** Preserves checklist and item `pos` ordering (per-card 1-based positions) and `complete`/`incomplete` state.
+  - **URL attachments:** Safe `http:`/`https:` non-upload attachments (`isUpload: false`) are appended to `cards.description` under `### Attached links` as Markdown links within the 20,000-character description limit.
+  - **Comments:** `actions` entries with `type: "commentCard"` matching an imported card are inserted into `comments` under the importing account with the Trello author name prefixed, preserving UTC `createdAt` and `updatedAt` (`data.dateLastEdited`), truncating above 5,000 characters with a warning.
+  - **Explicitly omitted (counted in `summary.omitted` and listed in `warnings`):** Unmatched Trello members and card/checklist assignees (no emails in Trello JSON), uploaded file attachments (`isUpload: true`) and card cover images (no file bytes in Trello JSON), non-`http(s)` or overflowing URL attachments, `customFields` and `customFieldItems`, checklist item `due` dates, comments on deleted/missing cards, and non-comment activity `actions` (plus a warning when `actions.length >= 1000` for Trello's export cap).
+- **Response `201 Created`:** `TrelloImportResult`:
+  ```json
+  {
+    "id": "trello-<sha256>",
+    "archived": false,
+    "created": true,
+    "summary": {
+      "imported": {
+        "lists": 2,
+        "archivedLists": 1,
+        "cards": 3,
+        "archivedCards": 1,
+        "labels": 2,
+        "checklists": 1,
+        "checklistItems": 2,
+        "comments": 1,
+        "urlAttachments": 1
+      },
+      "omitted": {
+        "members": 2,
+        "cardAssignments": 2,
+        "uploadedAttachments": 1,
+        "urlAttachments": 0,
+        "coverImages": 0,
+        "customFields": 1,
+        "customFieldValues": 1,
+        "checklistItemDueDates": 0,
+        "checklistItemAssignees": 0,
+        "orphanedComments": 0,
+        "truncatedComments": 0,
+        "activityActions": 3
+      }
+    },
+    "warnings": [
+      "2 Trello members and 2 card assignments were not imported (Trello exports do not include email addresses)."
+    ]
+  }
+  ```
+- **Response `200 OK` (repeat import):** `{ "id": "trello-<sha256>", "archived": false, "created": false }`.
+- **Errors:** `400 VALIDATION_ERROR` (`"Invalid or incomplete Trello board export."` or `"Invalid JSON body."`), `401 UNAUTHORIZED`, `413 VALIDATION_ERROR` (`"Trello export exceeds 8 MiB."`), `415 VALIDATION_ERROR`.
 
 ### `GET /api/boards/:id`
 

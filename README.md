@@ -222,9 +222,12 @@ Back up the private R2 bucket separately with your chosen object-storage backup 
 
 ## Import a Trello board
 
-On the boards overview, select **Import from Trello** and choose a single board JSON export (up to 8 MiB). The signed-in account owns the new board. Repeating an import for the same Trello board ID returns the existing board without syncing changes. Closed boards, lists and cards stay archived. Due dates use the UTC calendar day. Label shades use the base color. Members, comments, attachments and activity history are omitted.
+On the boards overview, select **Import from Trello** and choose a single board JSON export (up to 8 MiB). The signed-in account owns the new board. Repeating an import for the same Trello board ID returns the existing board without syncing changes.
 
-The authenticated endpoint is `POST /api/imports/trello` with an application/json body. It returns `{ id, created, archived }` with HTTP 201 on creation or 200 on repeat. Use names up to 200 characters, label names up to 64 and descriptions up to 20,000.
+- **Imported:** board title, description, `starred` state, and archived (`closed`) state; lists and cards in Trello `pos` order (normalized to Tact's `1024`-step spacing, keeping closed lists and cards archived in their relative slots); labels (name + color, preserving duplicate label names; shades map to base colors, unrecognized/colorless labels use `#6b778c`); checklists and checklist items with order and completion state; start dates, due dates (UTC calendar day), and `dueComplete`; card cover colors; `http(s)` URL attachments (`isUpload: false`, appended to card descriptions as Markdown links within the 20,000-character limit); and `commentCard` actions from `actions` (saved under the importing account with the Trello author name prefixed, preserving UTC timestamps and edit timestamps, capped at 5,000 characters).
+- **Omitted (explicitly reported in `summary.omitted` and `warnings`):** Trello board members and card/checklist assignees (Trello exports omit email addresses), uploaded file attachments and cover images (Trello JSON exports do not embed file bytes), non-`http(s)` or overflowing URL attachments, custom field definitions and card values, checklist item due dates, comments on deleted cards, and non-comment activity history. Exports with 1,000+ actions also include a warning about Trello's 1,000-action export cap.
+
+The authenticated endpoint is `POST /api/imports/trello` with an `application/json` body. It returns `{ id, created: true, archived, summary, warnings }` with HTTP `201` on creation, or `{ id, created: false, archived }` with HTTP `200` on repeat. Use names up to 200 characters, label names up to 64 and descriptions up to 20,000.
 
 ## Future implementation notes
 
