@@ -1,3 +1,4 @@
+import { createHmac, pbkdf2Sync } from 'node:crypto';
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
@@ -991,6 +992,60 @@ describe('POST /api/boards/import — validation & rejection without side effect
   });
 });
 
+const origin = 'https://tact.example';
+const password = 'import-test-only';
+const salt = Buffer.alloc(16, 7);
+const key = pbkdf2Sync(password, salt, 100000, 32, 'sha256');
+const verifier = createHmac('sha256', key).update('tact-owner-v1').digest('hex');
+
+function ownerPost(path: string, body: unknown, cookie?: string) {
+  const init = jsonRequest('POST', body);
+  const headers = new Headers(init.headers);
+  headers.set('Origin', origin);
+  if (cookie) headers.set('Cookie', cookie);
+  return app.request(origin + path, { ...init, headers }, {
+    APP_ENV: 'production',
+    OWNER_EMAIL: 'owner@example.invalid',
+    OWNER_PASSWORD_HASH: 'v1:' + salt.toString('hex') + ':' + verifier,
+    DB: database,
+    ATTACHMENTS: r2 as unknown as Env['ATTACHMENTS'],
+  } satisfies Env);
+}
+
+async function loginOwner() {
+  const login = await ownerPost('/api/auth/login', { password });
+  expect(login.status).toBe(204);
+  const cookie = login.headers.get('Set-Cookie')?.split(';')[0];
+  if (!cookie) throw new Error('Owner login did not issue a session cookie');
+  return cookie;
+}
+
+describe('POST /api/boards/import with owner sessions', () => {
+  it('rejects a missing cookie even when a valid session exists', async () => {
+    await loginOwner();
+    const before = tableCounts(sqlite);
+    const res = await ownerPost('/api/boards/import', makeValidPayload());
+    await expectError(res, 401, 'UNAUTHORIZED');
+    expect(tableCounts(sqlite)).toEqual(before);
+  });
+
+  it('validates before writing and accepts a valid retry with the same cookie', async () => {
+    const cookie = await loginOwner();
+    const before = tableCounts(sqlite);
+    const payload = makeValidPayload();
+    const invalid = await ownerPost('/api/boards/import', { ...payload, formatVersion: 2 }, cookie);
+    const error = await expectError(invalid, 400, 'VALIDATION_ERROR');
+    expect(error.fields?.formatVersion?.length).toBeGreaterThan(0);
+    expect(tableCounts(sqlite)).toEqual(before);
+
+    const res = await ownerPost('/api/boards/import', payload, cookie);
+    expect(res.status).toBe(201);
+    const board = await readJson<BoardImportResult>(res);
+    expect(board.role).toBe('owner');
+    expect(sqlite.prepare('SELECT id FROM boards').all()).toEqual([{ id: board.id }]);
+  });
+});
+
 describe('POST /api/boards/import — transactional atomicity on partial failure mid-import', () => {
   it.each([
     ['during list inserts (after users, boards, board_members, labels)', /^\s*insert into "lists"/i],
@@ -999,16 +1054,17 @@ describe('POST /api/boards/import — transactional atomicity on partial failure
     ['during comment inserts (final stage of batch)', /^\s*insert into "comments"/i],
   ])('rolls back all tables completely if D1 fails %s', async (_, pattern) => {
     // Seed an existing board owned by caller so we verify caller's pre-existing data stays intact too.
-    const existing = await readJson<Board>(
-      await request('owner@example.invalid', '/api/boards', jsonRequest('POST', { title: 'Existing Board' })),
-    );
+    const cookie = await loginOwner();
+    const seed = await ownerPost('/api/boards', { title: 'Existing Board' }, cookie);
+    expect(seed.status).toBe(201);
+    const existing = await readJson<Board>(seed);
     const before = tableCounts(sqlite);
     expect(before.boards).toBe(1);
     expect(before.users).toBe(1);
 
     // Payload introduces two brand-new users (peer + former) plus board, labels, list, card, checklists, and comment.
     failOnSql = pattern;
-    const res = await request('owner@example.invalid', '/api/boards/import', jsonRequest('POST', makeValidPayload()));
+    const res = await ownerPost('/api/boards/import', makeValidPayload(), cookie);
     expect(failedSqlCount).toBe(1);
     await expectError(res, 500, 'INTERNAL_ERROR', 'Something went wrong.');
 
