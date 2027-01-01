@@ -51,6 +51,16 @@ export function targetFor({ collisions }: DragMoveEvent): Target | undefined {
     return { listId: String(hit.id), index: hit.data.index };
 }
 
+export function nextDragTarget(
+  previous: Target | undefined,
+  next: Target | undefined,
+): Target | undefined {
+  if (previous?.listId === next?.listId && previous?.index === next?.index) {
+    return previous;
+  }
+  return next;
+}
+
 export function projectMove(
   board: BoardDetail,
   drag: DragItem,

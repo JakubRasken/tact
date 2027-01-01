@@ -5,6 +5,7 @@ import { findBoardCard } from './board/selectors';
 import {
   lazy,
   Suspense,
+  useCallback,
   useEffect,
   useMemo,
   useRef,
@@ -167,6 +168,19 @@ function Workspace() {
     },
     onError: (err: Error) => setError(err.message),
   });
+  const handleToggleComplete = useCallback(
+    (item: Card) => quickComplete.mutate(item),
+    [quickComplete.mutate],
+  );
+  const handleOpenCard = useCallback(
+    (id: string, comments?: boolean) => {
+      if (!boardId) return;
+      navigate('/boards/' + boardId + '/cards/' + id, {
+        state: comments ? { comments: true } : null,
+      });
+    },
+    [boardId, navigate],
+  );
 
   const board = current.error instanceof AccessError ? undefined : current.data;
   const today = useSyncExternalStore(subscribeLocalDay, localDay);
@@ -565,15 +579,12 @@ function Workspace() {
                     key={board.id}
                     board={board}
                     visibleBoard={visibleBoard}
+                    today={today}
                     openCardId={card?.id}
                     onEdit={setEdit}
                     onError={setError}
-                    onToggleComplete={(c) => quickComplete.mutate(c)}
-                    onOpenCard={(id, comments) =>
-                      navigate('/boards/' + board.id + '/cards/' + id, {
-                        state: comments ? { comments: true } : null,
-                      })
-                    }
+                    onToggleComplete={handleToggleComplete}
+                    onOpenCard={handleOpenCard}
                   />
                 </Suspense>
               ) : view === 'table' ? (

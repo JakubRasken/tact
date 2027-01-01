@@ -1,5 +1,15 @@
 import { CardBadges, Chip } from '../card/Badges';
-import { useEffect, useId, useRef, useState, type KeyboardEvent } from 'react';
+import { localDay } from '../card/model';
+import {
+  memo,
+  useCallback,
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+  type KeyboardEvent,
+} from 'react';
 import { useQueryClient, useMutation } from '@tanstack/react-query';
 import {
   DndContext,
@@ -40,6 +50,7 @@ import { boardMove } from './move';
 import { boardQueryKey } from './keys';
 import { useEdgeScroll } from './useEdgeScroll';
 import {
+  nextDragTarget,
   projectMove,
   targetFor,
   type Column,
@@ -52,6 +63,7 @@ import s from './BoardCanvas.module.css';
 interface Props {
   board: BoardDetail;
   visibleBoard?: BoardDetail;
+  today?: string;
   openCardId?: string;
   onOpenCard: (id: string, comments?: boolean) => void;
   onError: (message: string) => void;
@@ -62,12 +74,14 @@ interface Props {
 export default function BoardCanvas({
   board,
   visibleBoard = board,
+  today,
   openCardId,
   onOpenCard,
   onError,
   onEdit,
   onToggleComplete,
 }: Props) {
+  const resolvedToday = today ?? localDay();
   const [active, setActive] = useState<DragItem>();
   const { canvas, canScroll, revealDrop, collisionDetection } = useEdgeScroll(
     active?.kind === 'card',
@@ -148,50 +162,70 @@ export default function BoardCanvas({
     });
     return submitted;
   }
+  const latestRef = useRef({ visibleBoard, commit, mutateListOp: listOp.mutate });
+  latestRef.current = { visibleBoard, commit, mutateListOp: listOp.mutate };
+
+  const handleListOp = useCallback((path: string, body?: unknown) => {
+    latestRef.current.mutateListOp({ path, body });
+  }, []);
+
+  const handleStartAdd = useCallback((listId: string) => {
+    setAdding(listId);
+  }, []);
+
+  const handleAddButtonRef = useCallback(
+    (listId: string, el: HTMLButtonElement | null) => {
+      if (el) addCardBtnRefs.current.set(listId, el);
+      else addCardBtnRefs.current.delete(listId);
+    },
+    [],
+  );
+
   function reset() {
     setActive(undefined);
     setTarget(undefined);
   }
-  function moveListBy(list: Column, direction: -1 | 1) {
-    const source = visibleBoard.lists.findIndex((l) => l.id === list.id);
+  const moveListBy = useCallback((list: Column, direction: -1 | 1) => {
+    const { visibleBoard: vb, commit: runCommit } = latestRef.current;
+    const source = vb.lists.findIndex((l) => l.id === list.id);
     const destIndex = source + direction;
-    const dest = visibleBoard.lists[destIndex];
+    const dest = vb.lists[destIndex];
     if (source < 0 || !dest) return;
-    if (!commit({ kind: 'list', item: list }, { listId: dest.id, index: 0 }))
+    if (!runCommit({ kind: 'list', item: list }, { listId: dest.id, index: 0 }))
       return;
     pendingFocusRef.current = { kind: 'list-menu', id: list.id };
     setAnnouncement(
-      `Moved list ${list.title} to position ${destIndex + 1} of ${visibleBoard.lists.length}.`,
+      `Moved list ${list.title} to position ${destIndex + 1} of ${vb.lists.length}.`,
     );
-  }
-  function keyMove(
-    e: KeyboardEvent,
-    item: DragItem,
-    list: Column,
-    index: number,
-  ) {
-    if (!e.altKey || !e.key.startsWith('Arrow')) return;
-    e.preventDefault();
-    const dx = e.key === 'ArrowRight' ? 1 : e.key === 'ArrowLeft' ? -1 : 0;
-    const dy = e.key === 'ArrowDown' ? 1 : e.key === 'ArrowUp' ? -1 : 0;
-    const destListIndex = visibleBoard.lists.indexOf(list) + dx;
-    const dest = visibleBoard.lists[destListIndex];
-    if (!dest || (item.kind === 'list' && !dx) || index + dy < 0) return;
-    const nextIndex = index + dy;
-    if (!commit(item, { listId: dest.id, index: nextIndex })) return;
-    pendingFocusRef.current = { kind: item.kind, id: item.item.id };
-    if (item.kind === 'list') {
-      setAnnouncement(
-        `Moved list ${item.item.title} to position ${destListIndex + 1} of ${visibleBoard.lists.length}.`,
-      );
-    } else {
-      const maxIndex = dest.cards.filter((c) => c.id !== item.item.id).length;
-      const clamped = Math.max(0, Math.min(nextIndex, maxIndex));
-      setAnnouncement(
-        `Moved card ${item.item.title} to position ${clamped + 1} in ${dest.title}.`,
-      );
-    }
-  }
+  }, []);
+
+  const keyMove = useCallback(
+    (e: KeyboardEvent, item: DragItem, list: Column, index: number) => {
+      if (!e.altKey || !e.key.startsWith('Arrow')) return;
+      e.preventDefault();
+      const { visibleBoard: vb, commit: runCommit } = latestRef.current;
+      const dx = e.key === 'ArrowRight' ? 1 : e.key === 'ArrowLeft' ? -1 : 0;
+      const dy = e.key === 'ArrowDown' ? 1 : e.key === 'ArrowUp' ? -1 : 0;
+      const destListIndex = vb.lists.indexOf(list) + dx;
+      const dest = vb.lists[destListIndex];
+      if (!dest || (item.kind === 'list' && !dx) || index + dy < 0) return;
+      const nextIndex = index + dy;
+      if (!runCommit(item, { listId: dest.id, index: nextIndex })) return;
+      pendingFocusRef.current = { kind: item.kind, id: item.item.id };
+      if (item.kind === 'list') {
+        setAnnouncement(
+          `Moved list ${item.item.title} to position ${destListIndex + 1} of ${vb.lists.length}.`,
+        );
+      } else {
+        const maxIndex = dest.cards.filter((c) => c.id !== item.item.id).length;
+        const clamped = Math.max(0, Math.min(nextIndex, maxIndex));
+        setAnnouncement(
+          `Moved card ${item.item.title} to position ${clamped + 1} in ${dest.title}.`,
+        );
+      }
+    },
+    [],
+  );
   const activeColumn = visibleBoard.lists.findIndex(
     (l) => l.id === active?.item.id,
   );
@@ -207,8 +241,12 @@ export default function BoardCanvas({
         setActive(e.active.data.current as DragItem);
         setTarget(undefined);
       }}
-      onDragMove={(e) => setTarget(targetFor(e))}
-      onDragOver={(e) => setTarget(targetFor(e))}
+      onDragMove={(e) =>
+        setTarget((prev) => nextDragTarget(prev, targetFor(e)))
+      }
+      onDragOver={(e) =>
+        setTarget((prev) => nextDragTarget(prev, targetFor(e)))
+      }
       onDragCancel={reset}
       onDragEnd={(e) => {
         const dest = targetFor(e);
@@ -233,57 +271,57 @@ export default function BoardCanvas({
         {announcement}
       </div>
       <div ref={canvas} className={s.canvas}>
-        {visibleBoard.lists.map((list, i) => (
-          <Lane
-            key={list.id}
-            list={list}
-            fullList={board.lists[i] ?? list}
-            allLists={board.lists}
-            locked={move.isPending}
-            marker={
-              active?.kind === 'list' && destColumn === i && activeColumn !== i
-                ? activeColumn < i
-                  ? 'right'
-                  : 'left'
-                : undefined
-            }
-            insertion={
-              active?.kind === 'card' && target?.listId === list.id
-                ? target.index
-                : undefined
-            }
-            draggedId={active?.item.id}
-            onEdit={onEdit}
-            onOpenCard={onOpenCard}
-            onToggleComplete={onToggleComplete}
-            onListOp={(path, body) => listOp.mutate({ path, body })}
-            canMoveLeft={i > 0}
-            canMoveRight={i < visibleBoard.lists.length - 1}
-            onMoveList={(dir) => moveListBy(list, dir)}
-            keyMove={keyMove}
-            add={() => setAdding(list.id)}
-            addButtonRef={(el) => {
-              if (el) addCardBtnRefs.current.set(list.id, el);
-              else addCardBtnRefs.current.delete(list.id);
-            }}
-          >
-            {adding === list.id && (
-              <Composer
-                boardId={board.id}
-                listId={list.id}
-                onError={onError}
-                close={() => {
-                  restoreAddCardListRef.current = list.id;
-                  setAdding(undefined);
-                }}
-                onCancel={() => {
-                  restoreAddCardListRef.current = list.id;
-                  setAdding(undefined);
-                }}
-              />
-            )}
-          </Lane>
-        ))}
+        {visibleBoard.lists.map((list, i) => {
+          const cardTarget =
+            active?.kind === 'card' && target?.listId === list.id
+              ? { index: target.index, id: active.item.id }
+              : undefined;
+          return (
+            <Lane
+              key={list.id}
+              list={list}
+              fullList={board.lists[i] ?? list}
+              allLists={board.lists}
+              locked={move.isPending}
+              today={resolvedToday}
+              marker={
+                active?.kind === 'list' && destColumn === i && activeColumn !== i
+                  ? activeColumn < i
+                    ? 'right'
+                    : 'left'
+                  : undefined
+              }
+              insertion={cardTarget?.index}
+              draggedId={cardTarget?.id}
+              onEdit={onEdit}
+              onOpenCard={onOpenCard}
+              onToggleComplete={onToggleComplete}
+              onListOp={handleListOp}
+              canMoveLeft={i > 0}
+              canMoveRight={i < visibleBoard.lists.length - 1}
+              onMoveList={moveListBy}
+              keyMove={keyMove}
+              onStartAdd={handleStartAdd}
+              onAddButtonRef={handleAddButtonRef}
+            >
+              {adding === list.id ? (
+                <Composer
+                  boardId={board.id}
+                  listId={list.id}
+                  onError={onError}
+                  close={() => {
+                    restoreAddCardListRef.current = list.id;
+                    setAdding(undefined);
+                  }}
+                  onCancel={() => {
+                    restoreAddCardListRef.current = list.id;
+                    setAdding(undefined);
+                  }}
+                />
+              ) : null}
+            </Lane>
+          );
+        })}
         <div className={s.add}>
           {adding === 'list' ? (
             <Composer
@@ -315,7 +353,7 @@ export default function BoardCanvas({
         {active && (
           <div className={s.overlay}>
             {active.kind === 'card' ? (
-              <CardFace card={active.item} />
+              <CardFace card={active.item} today={resolvedToday} />
             ) : (
               <>
                 <div className={s.heading}>
@@ -323,7 +361,7 @@ export default function BoardCanvas({
                   {active.item.title}
                 </div>
                 {active.item.cards.slice(0, 4).map((c) => (
-                  <CardFace key={c.id} card={c} />
+                  <CardFace key={c.id} card={c} today={resolvedToday} />
                 ))}
               </>
             )}
@@ -546,29 +584,31 @@ interface LaneProps
   fullList: Column;
   allLists: Column[];
   locked: boolean;
+  today: string;
   marker?: string;
   insertion?: number;
   draggedId?: string;
   onListOp: (path: string, body?: unknown) => void;
   canMoveLeft: boolean;
   canMoveRight: boolean;
-  onMoveList: (direction: -1 | 1) => void;
+  onMoveList: (list: Column, direction: -1 | 1) => void;
   keyMove: (
     e: KeyboardEvent,
     item: DragItem,
     list: Column,
     index: number,
   ) => void;
-  add: () => void;
-  addButtonRef?: (el: HTMLButtonElement | null) => void;
+  onStartAdd: (listId: string) => void;
+  onAddButtonRef?: (listId: string, el: HTMLButtonElement | null) => void;
   children: React.ReactNode;
 }
 
-function Lane({
+const Lane = memo(function Lane({
   list,
   fullList,
   allLists,
   locked,
+  today,
   marker,
   insertion,
   draggedId,
@@ -580,16 +620,28 @@ function Lane({
   canMoveRight,
   onMoveList,
   keyMove,
-  add,
-  addButtonRef,
+  onStartAdd,
+  onAddButtonRef,
   children,
 }: LaneProps) {
-  const item: DragItem = { kind: 'list', item: list };
+  const item = useMemo<DragItem>(() => ({ kind: 'list', item: list }), [list]);
   const { setNodeRef } = useDroppable({ id: list.id });
   const drag = useDraggable({ id: list.id, data: item, disabled: locked });
-  const before = insertion === undefined
-    ? undefined
-    : list.cards.filter((c) => c.id !== draggedId)[insertion]?.id;
+  const add = useCallback(() => onStartAdd(list.id), [onStartAdd, list.id]);
+  const addButtonRef = useCallback(
+    (el: HTMLButtonElement | null) => onAddButtonRef?.(list.id, el),
+    [onAddButtonRef, list.id],
+  );
+  const before = useMemo(() => {
+    if (insertion === undefined) return undefined;
+    let visibleIndex = 0;
+    for (const c of list.cards) {
+      if (c.id === draggedId) continue;
+      if (visibleIndex === insertion) return c.id;
+      visibleIndex++;
+    }
+    return undefined;
+  }, [insertion, list.cards, draggedId]);
   return (
     <section
       className={s.lane}
@@ -641,7 +693,7 @@ function Lane({
           locked={locked}
           canMoveLeft={canMoveLeft}
           canMoveRight={canMoveRight}
-          onMoveList={onMoveList}
+          onMoveList={(dir) => onMoveList(list, dir)}
           onRename={() => onEdit({ kind: 'list', item: fullList })}
           onArchive={() =>
             onEdit({ kind: 'list', item: fullList, archive: true })
@@ -654,13 +706,14 @@ function Lane({
           <Task
             key={card.id}
             card={card}
+            list={list}
+            index={index}
             locked={locked}
             before={before === card.id}
-            onOpen={(comments) => onOpenCard(card.id, comments)}
-            onToggleComplete={
-              onToggleComplete ? () => onToggleComplete(card) : undefined
-            }
-            onKey={(e) => keyMove(e, { kind: 'card', item: card }, list, index)}
+            today={today}
+            onOpenCard={onOpenCard}
+            onToggleComplete={onToggleComplete}
+            keyMove={keyMove}
           />
         ))}
         {insertion !== undefined && !before && <div className={s.end} />}
@@ -668,26 +721,41 @@ function Lane({
       </div>
     </section>
   );
-}
+});
 
-function Task({
+const Task = memo(function Task({
   card,
+  list,
+  index,
   locked,
   before,
-  onOpen,
+  today,
+  onOpenCard,
   onToggleComplete,
-  onKey,
+  keyMove,
 }: {
   card: Card;
+  list: Column;
+  index: number;
   locked: boolean;
   before: boolean;
-  onOpen: (comments?: boolean) => void;
-  onToggleComplete?: () => void;
-  onKey: (e: KeyboardEvent) => void;
+  today: string;
+  onOpenCard: (id: string, comments?: boolean) => void;
+  onToggleComplete?: (card: Card) => void;
+  keyMove: (
+    e: KeyboardEvent,
+    item: DragItem,
+    list: Column,
+    index: number,
+  ) => void;
 }) {
+  const dragData = useMemo<DragItem>(
+    () => ({ kind: 'card', item: card }),
+    [card],
+  );
   const drag = useDraggable({
     id: card.id,
-    data: { kind: 'card', item: card },
+    data: dragData,
     disabled: locked,
   });
   return (
@@ -701,41 +769,50 @@ function Task({
       onClick={(event) => {
         const target = event.target as Element;
         if (target.closest('button')) return;
-        onOpen(
+        onOpenCard(
+          card.id,
           opensComments(
             target,
             window.matchMedia('(max-width: 850px)').matches,
           ),
         );
       }}
-      onKeyDown={onKey}
+      onKeyDown={(e) => keyMove(e, dragData, list, index)}
     >
       <CardFace
         card={card}
-        onOpen={() => onOpen()}
-        onToggleComplete={onToggleComplete}
+        today={today}
+        onOpen={() => onOpenCard(card.id)}
+        onToggleComplete={
+          onToggleComplete ? () => onToggleComplete(card) : undefined
+        }
         dragDescribedBy={drag.attributes['aria-describedby']}
         disabled={locked}
       />
     </article>
   );
-}
+});
 
 function CardFace({
   card,
+  today,
   onOpen,
   onToggleComplete,
   dragDescribedBy,
   disabled,
 }: {
   card: Card;
+  today?: string;
   onOpen?: () => void;
   onToggleComplete?: () => void;
   dragDescribedBy?: string;
   disabled?: boolean;
 }) {
   const baseId = useId();
-  const description = cardPreview(card.description);
+  const description = useMemo(
+    () => cardPreview(card.description),
+    [card.description],
+  );
   const hasCover = !!(card.coverAttachmentId || card.coverColor);
   const hasLabels = !!card.badges?.labels.length;
   const meta = card.badges;
@@ -827,7 +904,7 @@ function CardFace({
         )}
         {hasBadges && (
           <span id={badgesId}>
-            <CardBadges card={card} />
+            <CardBadges card={card} today={today} />
           </span>
         )}
       </span>

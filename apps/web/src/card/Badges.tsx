@@ -63,7 +63,7 @@ export function Chip({ label }: { label: Label }) {
     </span>
   );
 }
-export function CardBadges({ card }: { card: Card }) {
+export function CardBadges({ card, today }: { card: Card; today?: string }) {
   const meta = card.badges;
   const assignees =
     meta?.assignees && meta.assignees.length > 0
@@ -82,7 +82,8 @@ export function CardBadges({ card }: { card: Card }) {
       !card.dueDate)
   )
     return null;
-  const overdue = card.dueDate && card.dueDate < localDay() && !card.completed;
+  const overdue =
+    card.dueDate && card.dueDate < (today ?? localDay()) && !card.completed;
   const dateLabel = cardDateLabel(card);
   return (
     <span className={`${s.badges} tabular`}>
