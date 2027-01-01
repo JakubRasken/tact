@@ -4,12 +4,16 @@ import { Link } from 'react-router-dom';
 import { ArrowLeft, RefreshCw } from 'lucide-react';
 import { AccessError, api } from './lib/api';
 import {
+  COLUMN_TASK_LIMIT,
+  COLUMN_TASK_STEP,
   columns,
+  columnTasks,
   duration,
-  taskColumn,
   quotaBar,
   quotaReset,
   runnerFreshness,
+  sliceColumnTasks,
+  type Column,
 } from './agentsOverview';
 import s from './Agents.module.css';
 
@@ -61,6 +65,7 @@ function Quota({
 }
 export default function Agents() {
   const [time, setTime] = useState(Date.now);
+  const [columnLimits, setColumnLimits] = useState<Partial<Record<Column, number>>>({});
   useEffect(() => {
     document.title = 'Agents · Tact';
   }, []);
@@ -125,17 +130,17 @@ export default function Agents() {
             {approve.error && <p role="alert">{approve.error.message}</p>}
             <div className={s.board}>
               {columns.map((label) => {
-                const tasks = data.tasks.filter((t) =>
-                  taskColumn(t.status) === label,
-                );
+                const tasks = columnTasks(data.tasks, label);
+                const { visible, total, nextBatch, canExpand, canCollapse } =
+                  sliceColumnTasks(tasks, columnLimits[label] ?? COLUMN_TASK_LIMIT);
                 return (
                   <section key={label} className={s.column} aria-label={label}>
                     <div className={s.row}>
                       <h3>{label}</h3>
-                      <span>{tasks.length}</span>
+                      <span className={s.count}>{total}</span>
                     </div>
-                    {!tasks.length && <p className={s.empty}>No tasks</p>}
-                    {tasks.map((t) => {
+                    {!total && <p className={s.empty}>No tasks</p>}
+                    {visible.map((t) => {
                       const summary = t.description || t.prompt_summary;
                       const title = t.title || summary?.split('\n')[0].slice(0, 90) || 'Task ' + t.id;
                       return (
@@ -212,6 +217,54 @@ export default function Agents() {
                         </article>
                       );
                     })}
+                    {(canExpand || canCollapse) && (
+                      <div className={s.columnFooter}>
+                        <span className={s.columnMeta}>
+                          {canExpand
+                            ? `Showing ${visible.length} of ${total}`
+                            : `Showing all ${total}`}
+                        </span>
+                        <div className={s.columnActions}>
+                          {canExpand && (
+                            <button
+                              type="button"
+                              className={s.moreButton}
+                              aria-label={`Show ${nextBatch} more in ${label}`}
+                              onClick={() =>
+                                setColumnLimits((prev) => {
+                                  const shown = Math.min(
+                                    prev[label] ?? COLUMN_TASK_LIMIT,
+                                    total,
+                                  );
+                                  return {
+                                    ...prev,
+                                    [label]: Math.min(total, shown + COLUMN_TASK_STEP),
+                                  };
+                                })
+                              }
+                            >
+                              Show {nextBatch} more
+                            </button>
+                          )}
+                          {canCollapse && (
+                            <button
+                              type="button"
+                              className={s.moreButton}
+                              aria-label={`Collapse ${label} to ${COLUMN_TASK_LIMIT} tasks`}
+                              onClick={() =>
+                                setColumnLimits((prev) => {
+                                  const next = { ...prev };
+                                  delete next[label];
+                                  return next;
+                                })
+                              }
+                            >
+                              Collapse
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    )}
                   </section>
                 );
               })}
