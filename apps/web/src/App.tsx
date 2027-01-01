@@ -1,3 +1,4 @@
+import { TrelloImport } from './components/TrelloImport';
 import { Login, Logout } from './Login';
 import { localDay, subscribeLocalDay } from './card/model';
 import { findBoardCard } from './board/selectors';
@@ -40,6 +41,7 @@ import {
   Star,
   Table2,
   Users,
+  Upload,
 } from 'lucide-react';
 import { AccessError, api, client } from './lib/api';
 import { Actions, Modal, Toast } from './components/Controls';
@@ -102,7 +104,7 @@ function Workspace() {
   const cache = useQueryClient();
   const [drawer, setDrawer] = useState(false);
   const [dialog, setDialog] = useState<
-    'share' | 'search' | 'archive' | 'archivedBoards'
+    'share' | 'search' | 'archive' | 'archivedBoards' | 'trello'
   >();
   const [edit, setEdit] = useState<Edit>();
   const [error, setError] = useState('');
@@ -636,11 +638,18 @@ function Workspace() {
                   <Plus aria-hidden="true" />
                   <span>Create board</span>
                 </button>
+                <button type="button" className={styles.newBoard} onClick={() => setDialog('trello')}>
+                  <Upload aria-hidden="true" />
+                  <span>Import from Trello</span>
+                </button>
               </div>
             </div>
           </div>
         )}
       </main>
+      {dialog === 'trello' && (
+        <TrelloImport close={() => setDialog(undefined)} archive={() => setDialog('archivedBoards')} />
+      )}
 
       {dialog === 'search' && <Search close={() => setDialog(undefined)} />}
       <Suspense

@@ -34,6 +34,7 @@ function hasOversizedArray(value: unknown): boolean {
 export async function readJson(
   ctx: Ctx,
   allowEmpty = false,
+  mode: 'standard' | 'trello' = 'standard',
 ): Promise<{ ok: true; value: unknown } | { ok: false; response: Response }> {
   // Optional copy requests may omit both the body and its content type.
   const isJson = ctx.req.header('content-type')?.split(';')[0].trim().toLowerCase() ===
@@ -53,18 +54,18 @@ export async function readJson(
       if (chunk.done) break;
       if (!isJson && chunk.value.byteLength) return unsupported();
       bytes += chunk.value.byteLength;
-      if (bytes > maxJsonBytes) {
+      if (bytes > (mode === 'trello' ? 8 * 1024 * 1024 : maxJsonBytes)) {
         void reader.cancel().catch(() => {});
         return {
           ok: false,
-          response: ctx.json(apiError('VALIDATION_ERROR', 'JSON body exceeds 128 KiB.'), 413),
+          response: ctx.json(apiError('VALIDATION_ERROR', mode === 'trello' ? 'Trello export exceeds 8 MiB.' : 'JSON body exceeds 128 KiB.'), 413),
         };
       }
       text += decoder.decode(chunk.value, { stream: true });
     }
     if (allowEmpty && !bytes) return { ok: true, value: {} };
     const value: unknown = JSON.parse(text + decoder.decode());
-    if (hasOversizedArray(value)) {
+    if (mode === 'standard' && hasOversizedArray(value)) {
       return {
         ok: false,
         response: ctx.json(apiError('VALIDATION_ERROR', 'Arrays may contain at most 100 items.'), 400),
