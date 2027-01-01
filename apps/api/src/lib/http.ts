@@ -51,7 +51,10 @@ export async function readJson(
     while (reader) {
       const chunk = await reader.read();
       if (chunk.done) break;
-      if (!isJson && chunk.value.byteLength) return unsupported();
+      if (!isJson && chunk.value.byteLength) {
+        void reader.cancel().catch(() => {});
+        return unsupported();
+      }
       bytes += chunk.value.byteLength;
       if (bytes > maxJsonBytes) {
         void reader.cancel().catch(() => {});
@@ -89,7 +92,8 @@ export function validationError(ctx: Ctx, error: ZodError): Response {
     const key = issue.path.length > 0 ? issue.path.map(String).join('.') : '_';
     // Zod includes caller-supplied property names in unrecognized-key messages.
     const message = issue.code === 'unrecognized_keys' ? 'Unexpected field.' : issue.message;
-    (fields[key] ??= []).push(message);
+    if (!Object.hasOwn(fields, key)) fields[key] = [];
+    fields[key].push(message);
   }
   return ctx.json(apiError('VALIDATION_ERROR', 'Invalid input.', fields), 400);
 }
