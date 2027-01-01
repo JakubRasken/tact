@@ -197,6 +197,12 @@ describe('Accessibility roles, labels, and focus styles', () => {
     expect(agents).toContain('aria-label={label}');
     expect(agents).toContain('aria-label={`Approve ${title}`}');
     expect(agents).toContain(
+      'aria-label={`Show ${nextBatch} more in ${label}`}',
+    );
+    expect(agents).toContain(
+      'aria-label={`Collapse ${label} to ${COLUMN_TASK_LIMIT} tasks`}',
+    );
+    expect(agents).toContain(
       'aria-label={`View PR for ${title} (opens in new tab)`}',
     );
   });
