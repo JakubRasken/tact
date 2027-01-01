@@ -2,7 +2,13 @@ import { cardTitle } from '../board/description';
 import { useRecoveryDraft } from '../Recovery';
 import { useEffect, useRef, useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import type { Card, BoardDetail, User, CardDetail } from '@tact/shared';
+import {
+  isCardOverdue,
+  type Card,
+  type BoardDetail,
+  type User,
+  type CardDetail,
+} from '@tact/shared';
 import { MAX_ATTACHMENT_BYTES } from '@tact/shared/constants';
 import {
   CheckCircle2,
@@ -23,8 +29,8 @@ import { Avatar, Chip } from './Badges';
 import {
   CardContext,
   cardDateLabel,
-  localDay,
   useCard,
+  useLocalDay,
   type Store,
   type Write,
 } from './model';
@@ -117,11 +123,12 @@ function Title() {
 
 function Properties() {
   const { card, open, activePanel } = useCard();
+  const today = useLocalDay();
   const assignedMembers = card.members.filter((m) =>
     card.assigneeIds.includes(m.id),
   );
-  const overdue = card.dueDate && card.dueDate < localDay() && !card.completed;
-  const dateText = cardDateLabel(card);
+  const overdue = isCardOverdue(card, today);
+  const dateText = cardDateLabel(card, today);
 
   return (
     <>

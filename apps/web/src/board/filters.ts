@@ -1,4 +1,9 @@
-import type { BoardDetail, Card } from '@tact/shared';
+import {
+  isCardDueSoon,
+  isCardOverdue,
+  type BoardDetail,
+  type Card,
+} from '@tact/shared';
 import { localDay } from '../card/model';
 
 export type DueFilter = 'overdue' | 'dueSoon' | 'noDate' | 'completed';
@@ -58,13 +63,9 @@ export function matchesFilter(card: Card, filter: BoardFilter, today = localDay(
     } else if (filter.due === 'noDate') {
       if (card.dueDate) return false;
     } else if (filter.due === 'overdue') {
-      if (!card.dueDate || card.completed || card.dueDate >= today) return false;
+      if (!isCardOverdue(card, today)) return false;
     } else if (filter.due === 'dueSoon') {
-      if (!card.dueDate || card.completed) return false;
-      const limit = new Date(today + 'T12:00:00');
-      limit.setDate(limit.getDate() + 7);
-      const weekOut = localDay(limit);
-      if (card.dueDate < today || card.dueDate > weekOut) return false;
+      if (!isCardDueSoon(card, today)) return false;
     }
   }
 

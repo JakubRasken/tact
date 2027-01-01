@@ -14,6 +14,7 @@ import {
   sql,
 } from 'drizzle-orm';
 import {
+  compareDueDates,
   CopyListInputSchema,
   CreateListInputSchema,
   MoveListCardsInputSchema,
@@ -589,10 +590,8 @@ listRoutes.post('/lists/:id/sort', async (c) => {
         return a.createdAt.localeCompare(b.createdAt);
       }
       // dueDate: soonest first, cards without due dates last
-      if (!a.dueDate && !b.dueDate) return a.position - b.position;
-      if (!a.dueDate) return 1;
-      if (!b.dueDate) return -1;
-      return a.dueDate.localeCompare(b.dueDate);
+      const dueOrder = compareDueDates(a.dueDate, b.dueDate);
+      return dueOrder !== 0 ? dueOrder : a.position - b.position;
     });
 
     // A sort is a full rebalance. Reject the entire plan if membership or

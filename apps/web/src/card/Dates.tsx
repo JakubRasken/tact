@@ -1,19 +1,19 @@
 import { useState } from 'react';
+import { calendarMonthDays } from '@tact/shared';
 import { ChevronLeft, ChevronRight } from 'lucide-react';
-import { initialDates, localDay, useCard } from './model';
+import { initialDates, localNoonDate, useCard, useLocalDay } from './model';
 import s from './Card.module.css';
 
 export function Dates() {
   const { card, patch, pending, dismiss } = useCard();
-  const today = localDay();
+  const today = useLocalDay();
   const [initial] = useState(() => initialDates(card, today));
   const [startDate, setStartDate] = useState(initial.startDate);
   const [dueDate, setDueDate] = useState(initial.dueDate);
   const [month, setMonth] = useState(initial.month);
   const year = month.getFullYear(),
     m = month.getMonth();
-  const first = new Date(year, m, 1).getDay();
-  const count = new Date(year, m + 1, 0).getDate();
+  const { firstWeekday: first, days } = calendarMonthDays(year, m);
 
   async function save(nextStart: string | null, nextDue: string | null) {
     if (await patch({ startDate: nextStart, dueDate: nextDue })) dismiss();
@@ -32,7 +32,7 @@ export function Dates() {
           type="button"
           className="icon"
           aria-label="Previous month"
-          onClick={() => setMonth(new Date(year, m - 1, 1))}
+          onClick={() => setMonth(new Date(year, m - 1, 1, 12))}
         >
           <ChevronLeft aria-hidden="true" />
         </button>
@@ -46,7 +46,7 @@ export function Dates() {
           type="button"
           className="icon"
           aria-label="Next month"
-          onClick={() => setMonth(new Date(year, m + 1, 1))}
+          onClick={() => setMonth(new Date(year, m + 1, 1, 12))}
         >
           <ChevronRight aria-hidden="true" />
         </button>
@@ -57,22 +57,19 @@ export function Dates() {
             {d}
           </span>
         ))}
-        {Array.from({ length: count }, (_, i) => {
-          const date = localDay(new Date(year, m, i + 1));
-          return (
-            <button
-              type="button"
-              key={date}
-              style={i === 0 ? { gridColumnStart: first + 1 } : undefined}
-              aria-label={date}
-              aria-pressed={dueDate === date}
-              aria-current={date === today ? 'date' : undefined}
-              onClick={() => setDueDate(date)}
-            >
-              {i + 1}
-            </button>
-          );
-        })}
+        {days.map(({ date, day }, i) => (
+          <button
+            type="button"
+            key={date}
+            style={i === 0 ? { gridColumnStart: first + 1 } : undefined}
+            aria-label={date}
+            aria-pressed={dueDate === date}
+            aria-current={date === today ? 'date' : undefined}
+            onClick={() => setDueDate(date)}
+          >
+            {day}
+          </button>
+        ))}
       </div>
       <label>
         Start date
@@ -90,7 +87,8 @@ export function Dates() {
           onChange={(e) => {
             const v = e.target.value;
             setDueDate(v);
-            if (v) setMonth(new Date(v + 'T12:00:00'));
+            const parsed = localNoonDate(v);
+            if (parsed) setMonth(parsed);
           }}
         />
       </label>
