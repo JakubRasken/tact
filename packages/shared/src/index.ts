@@ -53,6 +53,14 @@ export const AddMemberSchema = z
   .strict();
 export type BoardMember = Member & { role: Role };
 
+// Keep board filtering and SQLite search on the same Czech alphabet.
+export const czechSearchLetters = 'áčďéěíňóřšťúůýž';
+const searchLetterPattern = new RegExp(`[${czechSearchLetters}${czechSearchLetters.toUpperCase()}]`, 'g');
+
+export function foldCzechAccents(text: string): string {
+  return text.replace(searchLetterPattern, letter => letter.normalize('NFD')[0]!);
+}
+
 export const SearchQuerySchema = z.object({
   q: TitleSchema,
   offset: z.coerce.number().int().nonnegative().default(0),

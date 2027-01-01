@@ -2043,12 +2043,37 @@ describe('Card search, card details, and attachments', () => {
       expect(filtered.lists.flatMap(list => list.cards.map(card => card.id))).toEqual(ids);
     }
 
-    await expectMatches(' přílohy ', [accented.id]);
-    await expectMatches('prilohy', [plain.id]);
+    await expectMatches(' přílohy ', [accented.id, plain.id]);
+    await expectMatches('prilohy', [accented.id, plain.id]);
     await expectMatches('metadata', []);
     expect((await request(owner, path, jsonRequest('PATCH', { archived: true }))).status).toBe(204);
-    await expectMatches('přílohy', []);
+    await expectMatches('přílohy', [plain.id]);
     await expectMatches('prilohy', [plain.id]);
+  });
+
+  it('limits accent-free description matches to active cards on accessible boards', async () => {
+    const owner = 'owner@example.invalid';
+    const member = 'member@example.invalid';
+    const board = await createBoard(owner, 'Shared');
+    await addMember(owner, board.id, member);
+    const list = await createList(owner, board.id, 'Active');
+    const visible = await createCard(owner, list.id, 'Draft', 'ŘEŠENÍ');
+    const hidden = await createBoard(owner, 'Private');
+    const privateList = await createList(owner, hidden.id, 'Private');
+    await createCard(owner, privateList.id, 'Draft', 'ŘEŠENÍ');
+    const search = async () => {
+      const response = await request(member, '/api/search?q=reseni');
+      expect(response.status).toBe(200);
+      return (await readJson<SearchPage>(response)).results.map(card => card.id);
+    };
+
+    expect(await search()).toEqual([visible.id]);
+    for (const path of [`/api/lists/${list.id}`, `/api/boards/${board.id}`]) {
+      expect((await request(owner, path, jsonRequest('PATCH', { archived: true }))).status).toBe(204);
+      expect(await search()).toEqual([]);
+      expect((await request(owner, path + '/restore', { method: 'POST' })).status).toBe(200);
+      expect(await search()).toEqual([visible.id]);
+    }
   });
 
   it('searches across accessible boards, paginates results, and validates queries', async () => {

@@ -1,6 +1,6 @@
 import { Hono } from 'hono';
 import { and, asc, eq, isNull, or, sql } from 'drizzle-orm';
-import { SearchQuerySchema, type SearchPage } from '@tact/shared';
+import { czechSearchLetters, foldCzechAccents, SearchQuerySchema, type SearchPage } from '@tact/shared';
 import { boards, boardMembers, cards, lists } from '../db/schema';
 import type { AppEnv } from '../env';
 import { apiError } from '../errors';
@@ -16,17 +16,17 @@ searchRoutes.get('/search', async (c) => {
   if (offset > Number.MAX_SAFE_INTEGER - pageSize)
     return c.json(apiError('VALIDATION_ERROR', 'Invalid offset.'), 400);
   const { db, user } = await account(c);
-  // SQLite lower() only folds ASCII. Fold just the Czech letters present
-  // in the query, keeping accents significant and SQL depth bounded.
-  const letters = new Set(q.toLowerCase().match(/[áčďéěíňóřšťúůýž]/g));
-  let needle = q;
-  for (const letter of letters) {
-    needle = needle.replaceAll(letter.toUpperCase(), letter);
-  }
+  // SQLite lower() only folds ASCII. Replace both cases for the base
+  // letters needed by this query, before applying pagination.
+  const needle = foldCzechAccents(q);
+  const bases = new Set(needle.toLowerCase());
+  const letters = [...czechSearchLetters].filter(letter => bases.has(foldCzechAccents(letter)));
   function contains(column: typeof cards.title | typeof cards.description) {
     let text = sql`lower(${column})`;
     for (const letter of letters) {
-      text = sql`replace(${text}, ${letter.toUpperCase()}, ${letter})`;
+      const base = foldCzechAccents(letter);
+      // Inline only alphabet constants to stay under D1's parameter limit.
+      text = sql`replace(replace(${text}, ${letter}, ${base}), ${letter.toUpperCase()}, ${base})`.inlineParams();
     }
     // instr keeps punctuation literal and avoids D1's LIKE pattern limit.
     return sql`instr(${text}, lower(${needle})) > 0`;

@@ -68,7 +68,7 @@ flowchart LR
 
 ## 3. Text Matching Semantics (and Divergences)
 
-Both text matchers perform **literal contiguous substring matching** on `title` and `description`, after trimming leading/trailing whitespace (`SearchQuerySchema` uses `TitleSchema.trim()` in `packages/shared/src/index.ts`; `matchesFilter()` calls `filter.keyword.trim().toLowerCase()` in `apps/web/src/board/filters.ts`). Neither tokenizes multi-word queries, supports boolean operators/quotes, or strips diacritics.
+Both matchers trim the query and search for a **literal contiguous substring** in either title or description. They fold precomposed Czech letters to their base letters in both the query and card text. Neither matcher tokenizes words or interprets quotes or boolean operators.
 
 However, the two paths **diverge** in subtle ways:
 
@@ -76,9 +76,9 @@ However, the two paths **diverge** in subtle ways:
 | --- | --- | --- |
 | **Matching primitive** | SQLite `instr(text, lower(?)) > 0` (explicitly avoids `LIKE`/`GLOB` so `%`, `_`, `\` are literal and queries avoid D1's 50-byte `LIKE` limit) | JS `String.prototype.includes()` (all punctuation and regex characters are literal) |
 | **Max query length** | **200 chars** (enforced by `SearchQuerySchema` / `TitleSchema` and `<input maxLength={200}>` in `Search.tsx`) | **Unbounded** (no `maxLength` in `FilterMenu.tsx`; verified with 5,000-char keyword in `tests/filters.test.ts`) |
-| **Case folding** | SQLite ASCII `lower()` **plus** manual `replace()` for only the 14 Czech diacritic letters (`áčďéěíňóřšťúůýž`) present in `q` | Full Unicode `String.prototype.toLowerCase()` |
+| **Case folding** | SQLite ASCII `lower()` plus replacements for both cases of Czech letters whose base appears in the query | Unicode `String.prototype.toLowerCase()` |
 | **Non-Czech non-ASCII case** (e.g., `Ü/ü`, `Ł/ł`, `Ñ/ñ`, Cyrillic) | **Case-sensitive** (SQLite `lower()` only folds `A–Z` and `search.ts` only patches Czech letters) | **Case-insensitive** |
-| **Diacritics / accents** | Significant (`prilis` does not match `PŘÍLIŠ`) | Significant (`prilis` does not match `PŘÍLIŠ`) |
+| **Czech accents** | `prilis` matches `PŘÍLIŠ` and vice versa | Same as global search |
 | **Unicode NFC vs. NFD** | Not normalized (decomposed `e` + U+0301 will not match precomposed `é`) | Not normalized |
 | **Input debounce** | **180 ms** (`Search.tsx`) | **None** — runs synchronously on every keystroke (`FilterMenu.tsx`) |
 | **Result ordering** | `boards.title ASC, boards.id ASC, lists.position ASC, cards.position ASC, cards.id ASC` (no relevance ranking; title hits do not rank above description hits) | Preserves existing list/card `position` order (no relevance ranking) |
@@ -148,7 +148,7 @@ Exact semantics of each group:
    - There is **no FTS5 virtual table** or text index in `apps/api/migrations/` (`0001`–`0007`) or `apps/api/src/db/schema.ts`.
    - Every search joins `board_members` (`board_members_user_id_idx`) → `boards` → `lists` (`lists_board_id_idx`) → `cards` (`cards_list_id_idx`) and runs `instr(replace(...lower(col)...), lower(?)) > 0` across both `cards.title` (up to 200 chars) and `cards.description` (up to 20,000 chars) for **every active card** accessible to the user.
    - Ordering by `boards.title ASC, boards.id ASC, lists.position ASC, cards.position ASC, cards.id ASC` spans three tables and `boards` has no index on `(title, id)`, so SQLite must sort matching rows in a temporary B-tree. *(Exact `EXPLAIN QUERY PLAN` for `GET /api/search` and real D1 latency/CPU timings are **unverified** — no shell or D1 execution was run; `tests/api.test.ts` asserts `EXPLAIN QUERY PLAN` only for `lists`, `cards`, `comments`, and `checklist_items`.)*
-   - Bound parameter count stays safely below D1's 100-parameter cap even in the worst case: up to 14 distinct Czech letters × 2 params + 1 needle = 29 params per column × 2 columns = 58 + 3 (`userId`, `limit`, `offset`) = **61 bound parameters max** (tested under `assertD1Limits` in `tests/api.test.ts`).
+   - The query binds the search string once per column. Only fixed alphabet replacements are inlined, keeping the query below the D1 parameter limit.
    - Deep `OFFSET` pagination (`LIMIT 51 OFFSET ?`): each **Show more** click re-executes the full text scan and sort, discarding `offset` rows.
 
 2. **Sequential multi-page board loads + `OFFSET` cost (`apps/api/src/routes/boards.ts`, `apps/api/src/db/details.ts`, `apps/web/src/lib/api.ts`):**
@@ -189,8 +189,8 @@ Exact semantics of each group:
 4. **Unused board labels are missing from `FilterMenu`:** Because `GET /api/boards/:id` omits `availableLabels`, `FilterMenu.tsx` harvests labels only from cards currently active on the board (`card.badges?.labels`). A label that exists on the board (visible inside `CardDialog` → `Labels`) but has zero active cards — or is attached only to archived cards — cannot be selected in **Filter**.
 5. **Stale/ghost filter selections have no toggle to remove individually:** `App.tsx` does not prune `filter.labelIds` or `filter.memberIds` when board data or members refresh. If a user filters by a label and that label is deleted or removed from all active cards (or filters by a member who leaves/is removed), the filter stays active, keeps inflating the active-count badge, and disappears from the `FilterMenu` option list — only clicking **Clear filters** clears it.
 6. **Multi-word queries fail unless words appear verbatim in order:** Searching `"auth timeout"` does not match `"Fix auth token timeout"`. Both `search.ts` and `filters.ts` require an exact contiguous substring.
-7. **Diacritics are strict, and non-Czech Unicode case-folding diverges between Search and Board Filter:**
-   - Searching `"prilis"` or `"cafe"` will not match `"PŘÍLIŠ"` or `"Café"` in either surface.
+7. **Non-Czech Unicode case folding differs between global search and board filters**
+   - Both surfaces fold `áčďéěíňóřšťúůýž` and their uppercase forms. Other accents remain significant.
    - Searching `"über"` matches `"Über"` in the **Board Keyword** filter (`JS .toLowerCase()`), but returns **no match** in **Global Search** (`search.ts` only folds ASCII + Czech `[áčďéěíňóřšťúůýž]`).
 8. **Raw Markdown syntax breaks phrase searches:** Because both searchers match raw `cards.description`, a card containing `Check **billing** docs` will not match the query `"check billing"` or `"billing docs"`.
 9. **Due-date & completion filter gaps:**

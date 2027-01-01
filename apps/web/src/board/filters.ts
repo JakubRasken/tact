@@ -1,4 +1,5 @@
 import {
+  foldCzechAccents,
   isCardDueSoon,
   isCardOverdue,
   type BoardDetail,
@@ -36,10 +37,10 @@ export function activeFilterCount(f: BoardFilter): number {
 }
 
 export function matchesFilter(card: Card, filter: BoardFilter, today = localDay()): boolean {
-  const kw = filter.keyword.trim().toLowerCase();
+  const kw = foldCzechAccents(filter.keyword.trim()).toLowerCase();
   if (kw) {
-    const inTitle = card.title.toLowerCase().includes(kw);
-    const inDesc = card.description.toLowerCase().includes(kw);
+    const inTitle = foldCzechAccents(card.title).toLowerCase().includes(kw);
+    const inDesc = foldCzechAccents(card.description).toLowerCase().includes(kw);
     if (!inTitle && !inDesc) return false;
   }
 
